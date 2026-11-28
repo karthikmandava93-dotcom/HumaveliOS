@@ -275,11 +275,13 @@ async def authentication_middleware(request, call_next):
 # ============================================================
 # CORS
 # ============================================================
-# Allows local development and Vercel production deployments.
+# Allows local development, custom domain, and Vercel deployments.
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
+        "https://www.humavelios.cv",
+        "https://humavelios.cv",
         "http://localhost:3000",
         "http://127.0.0.1:3000",
     ],
@@ -3087,19 +3089,19 @@ def lifecycle_summary(db: Session = Depends(get_db)):
         insights.append({
             "type": "info",
             "title": "Add employees to track lifecycle",
-            "message": "PeopleOS needs employee records before lifecycle analytics can be generated.",
+            "message": "HumaveliOS needs employee records before lifecycle analytics can be generated.",
         })
     elif recorded_exits == 0:
         insights.append({
             "type": "info",
             "title": "No recorded exits yet",
-            "message": "Record exit dates and reasons when employees leave so PeopleOS can build evidence-based retention analytics.",
+            "message": "Record exit dates and reasons when employees leave so HumaveliOS can build evidence-based retention analytics.",
         })
     else:
         insights.append({
             "type": "info",
             "title": "Recorded exits",
-            "message": f"PeopleOS has {recorded_exits} employee exit record(s) with a recorded exit date.",
+            "message": f"HumaveliOS has {recorded_exits} employee exit record(s) with a recorded exit date.",
         })
 
     if recent_joiners_90_days:
@@ -3145,13 +3147,13 @@ def lifecycle_summary(db: Session = Depends(get_db)):
         retention_insights.append({
             "type": "info",
             "title": "No exit records yet",
-            "message": "PeopleOS needs recorded exit dates before retention and exit-pattern analytics can be calculated.",
+            "message": "HumaveliOS needs recorded exit dates before retention and exit-pattern analytics can be calculated.",
         })
     else:
         retention_insights.append({
             "type": "info",
             "title": "Recorded exit activity",
-            "message": f"PeopleOS has {recorded_exits} recorded employee exit(s).",
+            "message": f"HumaveliOS has {recorded_exits} recorded employee exit(s).",
         })
         if average_tenure_at_exit_months is not None:
             retention_insights.append({
@@ -3189,7 +3191,7 @@ def lifecycle_summary(db: Session = Depends(get_db)):
         "exit_location_breakdown": dict(sorted(exit_location_breakdown.items(), key=lambda item: item[1], reverse=True)),
         "insights": insights,
         "retention_insights": retention_insights,
-        "attrition_note": "PeopleOS does not calculate a historical attrition rate yet because it does not store workforce snapshots or full historical headcount records. The metrics below describe recorded exits and exit patterns only.",
+        "attrition_note": "HumaveliOS does not calculate a historical attrition rate yet because it does not store workforce snapshots or full historical headcount records. The metrics below describe recorded exits and exit patterns only.",
     }
 
 
@@ -3491,12 +3493,6 @@ def recruitment_summary(db: Session = Depends(get_db)):
     # ------------------------------------------------------------
     # FUNNEL INTELLIGENCE
     # ------------------------------------------------------------
-    # The current Candidate model stores the candidate's current stage,
-    # not a historical stage timeline. Therefore, funnel reach is a
-    # current-stage snapshot for candidates still in the recorded funnel
-    # (Applied → Screening → Interview → Offer → Hired). Rejected and
-    # Withdrawn records are excluded because their earlier stage cannot
-    # be reconstructed honestly from the current schema.
     funnel_stages = ["Applied", "Screening", "Interview", "Offer", "Hired"]
     funnel_candidates = [
         c for c in candidates
@@ -3733,9 +3729,6 @@ def get_analytics_summary(
         if total_employees else 0
     )
 
-    # Workforce trend metrics are based only on valid joining dates.
-    # They describe hiring activity recorded in the employee master data,
-    # rather than pretending we have a full historical headcount ledger.
     month_starts: list[date] = []
     anchor = date(today.year, today.month, 1)
     for offset in range(11, -1, -1):
@@ -3819,7 +3812,7 @@ def get_analytics_summary(
         insights.append({
             "type": "info",
             "title": "Add your first employee",
-            "message": "PeopleOS needs workforce data before meaningful analytics can be generated.",
+            "message": "HumaveliOS needs workforce data before meaningful analytics can be generated.",
         })
     else:
         if active_rate < 80:
@@ -3884,4 +3877,3 @@ def get_analytics_summary(
         "recruitment": recruitment_summary(db),
         "lifecycle": lifecycle_summary(db),
     }
-
