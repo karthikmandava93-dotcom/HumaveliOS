@@ -750,6 +750,27 @@ async function handleForgotPassword(event: FormEvent<HTMLFormElement>) {
         .humavelios-recovery-inline-cta:hover {
           background: #1d4ed8;
         }
+      
+        .humavelios-login-form button[type="submit"] {
+          background: #2563eb;
+          color: #ffffff;
+          border: none;
+          border-radius: 10px;
+          padding: 11px 16px;
+          font-size: 0.92rem;
+          font-weight: 600;
+          cursor: pointer;
+          transition: background 0.15s ease, opacity 0.15s ease;
+        }
+
+        .humavelios-login-form button[type="submit"]:hover:not(:disabled) {
+          background: #1d4ed8;
+        }
+
+        .humavelios-login-form button[type="submit"]:disabled {
+          opacity: 0.65;
+          cursor: not-allowed;
+        }
       `}</style>
     </>
   );
