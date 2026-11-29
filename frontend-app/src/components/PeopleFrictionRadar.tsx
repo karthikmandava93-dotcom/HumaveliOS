@@ -1,6 +1,17 @@
-﻿"use client";
+"use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+
+export type FrictionActionStatus = "open" | "in_progress" | "resolved";
+
+export interface FrictionAction {
+  status: FrictionActionStatus;
+  owner: string | null;
+  due_date: string | null;
+  notes: string | null;
+  updated_by: string | null;
+  updated_at: string | null;
+}
 
 export interface FrictionFinding {
   id: string;
@@ -17,6 +28,7 @@ export interface FrictionFinding {
   relevant_dates: Record<string, string | null>;
   elapsed_days: number;
   rule: string;
+  action?: FrictionAction;
 }
 
 export interface PeopleFrictionResponse {
@@ -35,8 +47,20 @@ export interface PeopleFrictionResponse {
       recruitment_bottleneck: number;
       performance_followup: number;
     };
+    by_status?: {
+      open: number;
+      in_progress: number;
+      resolved: number;
+    };
   };
   findings: FrictionFinding[];
+}
+
+interface ActionDraft {
+  status: FrictionActionStatus;
+  owner: string;
+  due_date: string;
+  notes: string;
 }
 
 interface PeopleFrictionRadarProps {
@@ -44,6 +68,15 @@ interface PeopleFrictionRadarProps {
   authToken?: string | null;
   userRole?: string | null;
 }
+
+const DEFAULT_ACTION: FrictionAction = {
+  status: "open",
+  owner: null,
+  due_date: null,
+  notes: null,
+  updated_by: null,
+  updated_at: null,
+};
 
 function resolveApiBase(explicit?: string): string {
   if (explicit && explicit.trim()) return explicit.trim().replace(/\/+$/, "");
@@ -78,6 +111,37 @@ function categoryLabel(cat: string): string {
   }
 }
 
+function statusLabel(status: string): string {
+  switch (status) {
+    case "in_progress":
+      return "In Progress";
+    case "resolved":
+      return "Resolved";
+    default:
+      return "Open";
+  }
+}
+
+function toDraft(action?: FrictionAction): ActionDraft {
+  const a = action ?? DEFAULT_ACTION;
+  return {
+    status: (a.status || "open") as FrictionActionStatus,
+    owner: a.owner ?? "",
+    due_date: a.due_date ?? "",
+    notes: a.notes ?? "",
+  };
+}
+
+function isDraftDirty(draft: ActionDraft, saved?: FrictionAction): boolean {
+  const base = toDraft(saved);
+  return (
+    draft.status !== base.status ||
+    draft.owner.trim() !== base.owner.trim() ||
+    draft.due_date.trim() !== base.due_date.trim() ||
+    draft.notes.trim() !== base.notes.trim()
+  );
+}
+
 export default function PeopleFrictionRadar({
   apiBaseUrl,
   authToken,
@@ -88,6 +152,11 @@ export default function PeopleFrictionRadar({
   const [error, setError] = useState<string | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [severityFilter, setSeverityFilter] = useState<string>("all");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+
+  const [drafts, setDrafts] = useState<Record<string, ActionDraft>>({});
+  const [savingIds, setSavingIds] = useState<Record<string, boolean>>({});
+  const [saveMessages, setSaveMessages] = useState<Record<string, { type: "ok" | "err"; text: string }>>({});
 
   const isAuthorized = !userRole || userRole === "admin" || userRole === "hr";
 
@@ -135,6 +204,13 @@ export default function PeopleFrictionRadar({
 
       const json: PeopleFrictionResponse = await res.json();
       setData(json);
+
+      const nextDrafts: Record<string, ActionDraft> = {};
+      for (const f of json.findings ?? []) {
+        nextDrafts[f.id] = toDraft(f.action);
+      }
+      setDrafts(nextDrafts);
+      setSaveMessages({});
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to load People Friction Radar.");
     } finally {
@@ -146,14 +222,122 @@ export default function PeopleFrictionRadar({
     fetchRadar();
   }, [fetchRadar]);
 
+  const updateDraft = (findingId: string, patch: Partial<ActionDraft>, fallback?: FrictionAction) => {
+    setDrafts((prev) => ({
+      ...prev,
+      [findingId]: {
+        ...(prev[findingId] ?? toDraft(fallback)),
+        ...patch,
+      },
+    }));
+    setSaveMessages((prev) => {
+      if (!prev[findingId]) return prev;
+      const copy = { ...prev };
+      delete copy[findingId];
+      return copy;
+    });
+  };
+
+  const handleSaveAction = async (finding: FrictionFinding) => {
+    const draft = drafts[finding.id] ?? toDraft(finding.action);
+    setSavingIds((prev) => ({ ...prev, [finding.id]: true }));
+    setSaveMessages((prev) => {
+      const copy = { ...prev };
+      delete copy[finding.id];
+      return copy;
+    });
+
+    try {
+      const base = resolveApiBase(apiBaseUrl);
+      const token = resolveToken(authToken);
+      const headers: Record<string, string> = {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      };
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+
+      const res = await fetch(`${base}/people-friction/actions/${encodeURIComponent(finding.id)}`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({
+          status: draft.status,
+          owner: draft.owner.trim() || null,
+          due_date: draft.due_date.trim() || null,
+          notes: draft.notes.trim() || null,
+        }),
+      });
+
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(text || `Failed to save action (${res.status})`);
+      }
+
+      const saved: FrictionAction = await res.json();
+
+      setData((prev) => {
+        if (!prev) return prev;
+        const updatedFindings = prev.findings.map((item) =>
+          item.id === finding.id ? { ...item, action: saved } : item
+        );
+        const byStatus = {
+          open: updatedFindings.filter((f) => (f.action?.status ?? "open") === "open").length,
+          in_progress: updatedFindings.filter((f) => f.action?.status === "in_progress").length,
+          resolved: updatedFindings.filter((f) => f.action?.status === "resolved").length,
+        };
+        return {
+          ...prev,
+          findings: updatedFindings,
+          summary: {
+            ...prev.summary,
+            by_status: byStatus,
+          },
+        };
+      });
+
+      setDrafts((prev) => ({
+        ...prev,
+        [finding.id]: toDraft(saved),
+      }));
+
+      setSaveMessages((prev) => ({
+        ...prev,
+        [finding.id]: { type: "ok", text: "Saved" },
+      }));
+    } catch (err: unknown) {
+      setSaveMessages((prev) => ({
+        ...prev,
+        [finding.id]: {
+          type: "err",
+          text: err instanceof Error ? err.message : "Failed to save action",
+        },
+      }));
+    } finally {
+      setSavingIds((prev) => ({ ...prev, [finding.id]: false }));
+    }
+  };
+
+  const statusCounts = useMemo(() => {
+    const list = data?.findings ?? [];
+    if (data?.summary?.by_status) return data.summary.by_status;
+    return {
+      open: list.filter((f) => (f.action?.status ?? "open") === "open").length,
+      in_progress: list.filter((f) => f.action?.status === "in_progress").length,
+      resolved: list.filter((f) => f.action?.status === "resolved").length,
+    };
+  }, [data]);
+
   const filteredFindings = useMemo(() => {
     const list = data?.findings ?? [];
     return list.filter((item) => {
       if (categoryFilter !== "all" && item.category !== categoryFilter) return false;
       if (severityFilter !== "all" && item.severity !== severityFilter) return false;
+      const itemStatus = item.action?.status ?? "open";
+      if (statusFilter !== "all" && itemStatus !== statusFilter) return false;
       return true;
     });
-  }, [data, categoryFilter, severityFilter]);
+  }, [data, categoryFilter, severityFilter, statusFilter]);
 
   const summary = data?.summary ?? {
     total_findings: 0,
@@ -196,12 +380,14 @@ export default function PeopleFrictionRadar({
           <div className="stat-value">{summary.critical_findings}</div>
         </div>
         <div className="stat-card">
-          <div className="stat-label">High Priority</div>
-          <div className="stat-value">{summary.high_priority}</div>
+          <div className="stat-label">Open / In Progress</div>
+          <div className="stat-value">
+            {statusCounts.open} / {statusCounts.in_progress}
+          </div>
         </div>
         <div className="stat-card">
-          <div className="stat-label">Needs Review</div>
-          <div className="stat-value">{summary.needs_review}</div>
+          <div className="stat-label">Resolved</div>
+          <div className="stat-value">{statusCounts.resolved}</div>
         </div>
       </div>
 
@@ -228,9 +414,23 @@ export default function PeopleFrictionRadar({
             className="input"
           >
             <option value="all">All Severities</option>
-            <option value="Critical">Critical</option>
-            <option value="High">High</option>
-            <option value="Needs Review">Needs Review</option>
+            <option value="Critical">Critical ({summary.critical_findings})</option>
+            <option value="High">High ({summary.high_priority})</option>
+            <option value="Needs Review">Needs Review ({summary.needs_review})</option>
+          </select>
+        </label>
+
+        <label style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+          <span>Action Status:</span>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="input"
+          >
+            <option value="all">All Statuses</option>
+            <option value="open">Open ({statusCounts.open})</option>
+            <option value="in_progress">In Progress ({statusCounts.in_progress})</option>
+            <option value="resolved">Resolved ({statusCounts.resolved})</option>
           </select>
         </label>
 
@@ -261,42 +461,158 @@ export default function PeopleFrictionRadar({
 
       {!loading && !error && filteredFindings.length > 0 && (
         <div style={{ display: "grid", gap: "12px" }}>
-          {filteredFindings.map((finding) => (
-            <article key={finding.id} className="panel" style={{ padding: "16px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px", flexWrap: "wrap" }}>
-                <div>
-                  <strong>{finding.title}</strong>
-                  <div className="muted" style={{ fontSize: "0.9rem", marginTop: "4px" }}>
-                    {categoryLabel(finding.category)} • {finding.subject_name}
-                    {finding.department ? ` • ${finding.department}` : ""} • {finding.elapsed_days}d elapsed
+          {filteredFindings.map((finding) => {
+            const savedAction = finding.action ?? DEFAULT_ACTION;
+            const draft = drafts[finding.id] ?? toDraft(savedAction);
+            const dirty = isDraftDirty(draft, savedAction);
+            const isSaving = Boolean(savingIds[finding.id]);
+            const feedback = saveMessages[finding.id];
+
+            return (
+              <article key={finding.id} className="panel" style={{ padding: "16px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px", flexWrap: "wrap" }}>
+                  <div>
+                    <strong>{finding.title}</strong>
+                    <div className="muted" style={{ fontSize: "0.9rem", marginTop: "4px" }}>
+                      {categoryLabel(finding.category)} ? {finding.subject_name}
+                      {finding.department ? ` ? ${finding.department}` : ""} ? {finding.elapsed_days}d elapsed
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                    <span className="badge">{statusLabel(savedAction.status)}</span>
+                    <span className="badge">{finding.severity}</span>
                   </div>
                 </div>
-                <span className="badge">{finding.severity}</span>
-              </div>
 
-              <p style={{ marginTop: "10px", marginBottom: "8px" }}>{finding.description}</p>
+                <p style={{ marginTop: "10px", marginBottom: "8px" }}>{finding.description}</p>
 
-              <div style={{ fontSize: "0.9rem", marginBottom: "6px" }}>
-                <strong>Evidence:</strong> {finding.evidence}
-              </div>
+                <div style={{ fontSize: "0.9rem", marginBottom: "6px" }}>
+                  <strong>Evidence:</strong> {finding.evidence}
+                </div>
 
-              <div style={{ fontSize: "0.9rem", marginBottom: "8px" }}>
-                <strong>Recommended Action:</strong> {finding.recommended_action}
-              </div>
+                <div style={{ fontSize: "0.9rem", marginBottom: "8px" }}>
+                  <strong>Recommended Action:</strong> {finding.recommended_action}
+                </div>
 
-              <div className="muted" style={{ fontSize: "0.8rem", display: "flex", gap: "16px", flexWrap: "wrap" }}>
-                <span>Rule: {finding.rule}</span>
-                <span>Source: {finding.source_record_type} #{finding.source_record_id}</span>
-                {Object.entries(finding.relevant_dates || {})
-                  .filter(([, v]) => Boolean(v))
-                  .map(([k, v]) => (
-                    <span key={k}>
-                      {k}: {v}
-                    </span>
-                  ))}
-              </div>
-            </article>
-          ))}
+                <div className="muted" style={{ fontSize: "0.8rem", display: "flex", gap: "16px", flexWrap: "wrap", marginBottom: "12px" }}>
+                  <span>Rule: {finding.rule}</span>
+                  <span>Source: {finding.source_record_type} #{finding.source_record_id}</span>
+                  {Object.entries(finding.relevant_dates || {})
+                    .filter(([, v]) => Boolean(v))
+                    .map(([k, v]) => (
+                      <span key={k}>
+                        {k}: {v}
+                      </span>
+                    ))}
+                </div>
+
+                <div
+                  style={{
+                    borderTop: "1px solid rgba(148, 163, 184, 0.25)",
+                    paddingTop: "12px",
+                    display: "grid",
+                    gap: "10px",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
+                      gap: "10px",
+                    }}
+                  >
+                    <label style={{ display: "grid", gap: "4px", fontSize: "0.85rem" }}>
+                      <span className="muted">Status</span>
+                      <select
+                        className="input"
+                        value={draft.status}
+                        onChange={(e) =>
+                          updateDraft(
+                            finding.id,
+                            { status: e.target.value as FrictionActionStatus },
+                            savedAction
+                          )
+                        }
+                      >
+                        <option value="open">Open</option>
+                        <option value="in_progress">In Progress</option>
+                        <option value="resolved">Resolved</option>
+                      </select>
+                    </label>
+
+                    <label style={{ display: "grid", gap: "4px", fontSize: "0.85rem" }}>
+                      <span className="muted">Owner</span>
+                      <input
+                        type="text"
+                        className="input"
+                        placeholder="Assign name or email"
+                        value={draft.owner}
+                        onChange={(e) =>
+                          updateDraft(finding.id, { owner: e.target.value }, savedAction)
+                        }
+                      />
+                    </label>
+
+                    <label style={{ display: "grid", gap: "4px", fontSize: "0.85rem" }}>
+                      <span className="muted">Due Date</span>
+                      <input
+                        type="date"
+                        className="input"
+                        value={draft.due_date}
+                        onChange={(e) =>
+                          updateDraft(finding.id, { due_date: e.target.value }, savedAction)
+                        }
+                      />
+                    </label>
+                  </div>
+
+                  <label style={{ display: "grid", gap: "4px", fontSize: "0.85rem" }}>
+                    <span className="muted">Action Notes</span>
+                    <textarea
+                      className="input"
+                      rows={2}
+                      placeholder="Log follow-up context, blockers, or resolution summary..."
+                      value={draft.notes}
+                      onChange={(e) =>
+                        updateDraft(finding.id, { notes: e.target.value }, savedAction)
+                      }
+                    />
+                  </label>
+
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+                    <div className="muted" style={{ fontSize: "0.8rem" }}>
+                      {savedAction.updated_at
+                        ? `Updated ${new Date(savedAction.updated_at).toLocaleString()}${
+                            savedAction.updated_by ? ` by ${savedAction.updated_by}` : ""
+                          }`
+                        : "No action logged yet"}
+                    </div>
+
+                    <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                      {feedback && (
+                        <span
+                          style={{
+                            fontSize: "0.85rem",
+                            color: feedback.type === "err" ? "#dc2626" : "#16a34a",
+                          }}
+                        >
+                          {feedback.text}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => handleSaveAction(finding)}
+                        disabled={isSaving || !dirty}
+                      >
+                        {isSaving ? "Saving..." : dirty ? "Save Action" : "Saved"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
     </section>

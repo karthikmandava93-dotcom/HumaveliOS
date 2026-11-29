@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from database import Base, SessionLocal, engine, get_db
 from models import (
     PasswordResetToken,
+    PeopleFrictionAction,
     AuditLog,
     Candidate,
     Employee,
@@ -2661,6 +2662,27 @@ def get_people_friction(
             "rule": f"incomplete_goal_stale_days>={goal_stale_days}_or_overdue",
         })
 
+    finding_ids = [f["id"] for f in findings]
+    action_map: dict[str, PeopleFrictionAction] = {}
+    if finding_ids:
+        stored_actions = (
+            db.query(PeopleFrictionAction)
+            .filter(PeopleFrictionAction.finding_id.in_(finding_ids))
+            .all()
+        )
+        action_map = {row.finding_id: row for row in stored_actions}
+
+    for f in findings:
+        act = action_map.get(f["id"])
+        f["action"] = {
+            "status": act.status if act else "open",
+            "owner": act.owner if act else None,
+            "due_date": act.due_date if act else None,
+            "notes": act.notes if act else None,
+            "updated_by": act.updated_by if act else None,
+            "updated_at": (act.updated_at.isoformat() + "Z") if (act and act.updated_at) else None,
+        }
+
     severity_rank = {"Critical": 0, "High": 1, "Needs Review": 2}
     findings.sort(key=lambda item: (severity_rank.get(item["severity"], 9), -item["elapsed_days"], item["id"]))
 
@@ -2674,6 +2696,11 @@ def get_people_friction(
             "recruitment_bottleneck": sum(1 for f in findings if f["category"] == "recruitment_bottleneck"),
             "performance_followup": sum(1 for f in findings if f["category"] == "performance_followup"),
         },
+        "by_status": {
+            "open": sum(1 for f in findings if f["action"]["status"] == "open"),
+            "in_progress": sum(1 for f in findings if f["action"]["status"] == "in_progress"),
+            "resolved": sum(1 for f in findings if f["action"]["status"] == "resolved"),
+        },
     }
 
     return {
@@ -2685,6 +2712,107 @@ def get_people_friction(
         "summary": summary,
         "findings": findings,
     }
+
+
+VALID_FRICTION_STATUSES = {"open", "in_progress", "resolved"}
+
+
+class FrictionActionUpsert(BaseModel):
+    status: str = "open"
+    owner: str | None = None
+    due_date: str | None = None
+    notes: str | None = None
+
+
+def _serialize_friction_action(row: PeopleFrictionAction) -> dict:
+    return {
+        "finding_id": row.finding_id,
+        "status": row.status,
+        "owner": row.owner,
+        "due_date": row.due_date,
+        "notes": row.notes,
+        "updated_by": row.updated_by,
+        "updated_at": (row.updated_at.isoformat() + "Z") if row.updated_at else None,
+    }
+
+
+@app.get("/people-friction/actions")
+def list_people_friction_actions(
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    role = getattr(request.state, "user", {}).get("role")
+    if role not in {"admin", "hr"}:
+        raise HTTPException(status_code=403, detail="Administrator or HR access required")
+
+    rows = db.query(PeopleFrictionAction).order_by(PeopleFrictionAction.updated_at.desc()).all()
+    return {"actions": [_serialize_friction_action(r) for r in rows]}
+
+
+@app.put("/people-friction/actions/{finding_id}")
+def upsert_people_friction_action(
+    finding_id: str,
+    payload: FrictionActionUpsert,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    user = getattr(request.state, "user", {}) or {}
+    role = user.get("role")
+    if role not in {"admin", "hr"}:
+        raise HTTPException(status_code=403, detail="Administrator or HR access required")
+
+    clean_finding_id = finding_id.strip()
+    if not clean_finding_id or len(clean_finding_id) > 120:
+        raise HTTPException(status_code=400, detail="Invalid finding_id")
+
+    normalized_status = (payload.status or "open").strip().lower()
+    if normalized_status not in VALID_FRICTION_STATUSES:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid status. Allowed values: open, in_progress, resolved",
+        )
+
+    clean_due_date: str | None = None
+    if payload.due_date and payload.due_date.strip():
+        try:
+            clean_due_date = date.fromisoformat(payload.due_date.strip()).isoformat()
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid due_date format. Use YYYY-MM-DD")
+
+    clean_owner = payload.owner.strip() if payload.owner and payload.owner.strip() else None
+    clean_notes = payload.notes.strip() if payload.notes and payload.notes.strip() else None
+    actor = user.get("email") or user.get("username") or user.get("sub") or role
+
+    row = (
+        db.query(PeopleFrictionAction)
+        .filter(PeopleFrictionAction.finding_id == clean_finding_id)
+        .first()
+    )
+    now_dt = datetime.utcnow()
+
+    if row is None:
+        row = PeopleFrictionAction(
+            finding_id=clean_finding_id,
+            status=normalized_status,
+            owner=clean_owner,
+            due_date=clean_due_date,
+            notes=clean_notes,
+            updated_by=actor,
+            created_at=now_dt,
+            updated_at=now_dt,
+        )
+        db.add(row)
+    else:
+        row.status = normalized_status
+        row.owner = clean_owner
+        row.due_date = clean_due_date
+        row.notes = clean_notes
+        row.updated_by = actor
+        row.updated_at = now_dt
+
+    db.commit()
+    db.refresh(row)
+    return _serialize_friction_action(row)
 
 
 # ============================================================
