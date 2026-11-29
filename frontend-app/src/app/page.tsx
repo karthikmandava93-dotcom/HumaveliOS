@@ -798,6 +798,13 @@ function NavIcon({ name }: { name: string }) {
           <path d="M15 17v-2" />
         </svg>
       );
+    case "friction":
+      return (
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 7v5l3 3" />
+        </svg>
+      );
     case "audit":
       return (
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -850,6 +857,7 @@ const NAV_ITEMS = [
   { id: "lifecycle", label: "Lifecycle & Exits", icon: "lifecycle", description: "Employee status transitions & retention analytics" },
   { id: "users", label: "Users & Access", icon: "users", description: "Manage system accounts, roles & security permissions" },
   { id: "audit", label: "Activity Logs", icon: "audit", description: "Audit trail and administrative security logs" },
+  { id: "friction", label: "Friction Radar", icon: "friction", description: "People Friction Radar across onboarding, recruitment & goals" },
 ] as const;
 
 
@@ -858,6 +866,8 @@ type ViewId = (typeof NAV_ITEMS)[number]["id"];
 /* ============================================================
    PAGE
    ============================================================ */
+
+import PeopleFrictionRadar from "@/components/PeopleFrictionRadar";
 
 export default function Home() {
 
@@ -5316,7 +5326,11 @@ const [
             <div className="role-permission-note"><strong>Access model</strong><span><b>Admin</b>: full access + user management · <b>HR</b>: employees, analytics, recruitment and lifecycle · <b>Manager</b>: overview, employees and people analytics · <b>Employee</b>: personal profile only.</span></div>
           </section>
 
-          <section className={`panel employee-panel view-section ${activeView === "employees" ? "view-section-active" : "view-section-hidden"}`}>
+          <section className={`view-section ${activeView === "friction" ? "view-section-active" : "view-section-hidden"}`}>
+        <PeopleFrictionRadar />
+      </section>
+
+      <section className={`panel employee-panel view-section ${activeView === "employees" ? "view-section-active" : "view-section-hidden"}`}>
 
             <div className="employee-panel-header">
 

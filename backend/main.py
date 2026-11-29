@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from database import Base, SessionLocal, engine, get_db
 from models import (
+    PasswordResetToken,
     AuditLog,
     Candidate,
     Employee,
@@ -46,6 +47,9 @@ app = FastAPI(
 AUTH_TOKEN_TTL_SECONDS = int(os.getenv("PEOPLEOS_SESSION_TTL_SECONDS", "28800"))
 AUTH_SECRET = os.getenv("PEOPLEOS_JWT_SECRET") or secrets.token_urlsafe(32)
 AUTH_PUBLIC_PATHS = {
+    "/auth/forgot-password",
+    "/auth/reset-password",
+    "/auth/forgot-username",
     "/",
     "/health",
     "/auth/login",
@@ -248,6 +252,9 @@ async def authentication_middleware(request, call_next):
         else:
             allowed = role in {"admin", "hr", "manager"}
 
+    elif path.startswith("/people-friction"):
+        allowed = role in {"admin", "hr"}
+
     elif path.startswith("/analytics"):
         allowed = role in {"admin", "hr", "manager"}
 
@@ -395,6 +402,13 @@ class CandidateImportResponse(BaseModel):
     failed: int
     errors: list[str] = []
     candidates: list[CandidateResponse] = []
+
+
+class EmployeeLifecycleUpdate(BaseModel):
+    lifecycle_status: str
+    exit_date: Optional[date] = None
+    exit_reason: Optional[str] = None
+    exit_notes: Optional[str] = None
 
 
 class EmployeeLifecycleResponse(BaseModel):
@@ -665,6 +679,120 @@ def logout(request: Request, db: Session = Depends(get_db)):
     )
     return {"message": "Logged out successfully"}
 
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    new_password: str
+
+
+class ForgotUsernameRequest(BaseModel):
+    identifier: str
+
+
+def _hash_reset_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+@app.post("/auth/forgot-password")
+def forgot_password(payload: ForgotPasswordRequest, request: Request, db: Session = Depends(get_db)):
+    email_norm = payload.email.strip().lower()
+    user = db.query(User).filter(User.email == email_norm, User.is_active == True).first()
+    reset_token_plain = None
+    if user:
+        raw_tok = secrets.token_urlsafe(24)
+        rec = PasswordResetToken(
+            user_id=user.id,
+            token_hash=_hash_reset_token(raw_tok),
+            expires_at=datetime.utcnow() + timedelta(minutes=30),
+        )
+        db.add(rec)
+        log_audit(
+            db,
+            request,
+            "PASSWORD_RESET_REQUESTED",
+            "Authentication",
+            target_type="User",
+            target_id=str(user.id),
+            details="Password reset requested",
+            actor_user_id=user.id,
+            actor_email=user.email,
+        )
+        db.commit()
+        reset_token_plain = raw_tok
+    return {
+        "message": "If an active account matches that email, a password reset token has been generated.",
+        "expires_in_minutes": 30,
+        "reset_token": reset_token_plain,
+    }
+
+
+@app.post("/auth/reset-password")
+def reset_password(payload: ResetPasswordRequest, request: Request, db: Session = Depends(get_db)):
+    if len(payload.new_password or "") < 8:
+        raise HTTPException(status_code=400, detail="New password must be at least 8 characters long")
+    tok_hash = _hash_reset_token((payload.token or "").strip())
+    now_dt = datetime.utcnow()
+    token_row = (
+        db.query(PasswordResetToken)
+        .filter(
+            PasswordResetToken.token_hash == tok_hash,
+            PasswordResetToken.used_at.is_(None),
+            PasswordResetToken.expires_at > now_dt,
+        )
+        .first()
+    )
+    if not token_row:
+        raise HTTPException(status_code=400, detail="Invalid or expired password reset token")
+    user = db.query(User).filter(User.id == token_row.user_id, User.is_active == True).first()
+    if not user:
+        raise HTTPException(status_code=400, detail="Account is inactive or not found")
+    salt_bytes = secrets.token_bytes(16)
+    user.password_salt = base64.urlsafe_b64encode(salt_bytes).decode("ascii")
+    user.password_hash = hash_password(payload.new_password, salt_bytes)
+    token_row.used_at = now_dt
+    log_audit(
+        db,
+        request,
+        "PASSWORD_RESET_COMPLETED",
+        "Authentication",
+        target_type="User",
+        target_id=str(user.id),
+        details="Password reset completed via token",
+        actor_user_id=user.id,
+        actor_email=user.email,
+    )
+    db.commit()
+    return {"message": "Password has been reset successfully. You can now sign in with your new password."}
+
+
+@app.post("/auth/forgot-username")
+def forgot_username(payload: ForgotUsernameRequest, db: Session = Depends(get_db)):
+    ident = (payload.identifier or "").strip()
+    if not ident:
+        raise HTTPException(status_code=400, detail="Please provide your employee ID or registered email")
+    matched_email = None
+    emp = (
+        db.query(Employee)
+        .filter((Employee.employee_id.ilike(ident)) | (Employee.email.ilike(ident)))
+        .first()
+    )
+    if emp and emp.email:
+        u = db.query(User).filter(User.email.ilike(emp.email), User.is_active == True).first()
+        if u:
+            matched_email = u.email
+    if not matched_email:
+        u = db.query(User).filter(User.email.ilike(ident), User.is_active == True).first()
+        if u:
+            matched_email = u.email
+    return {
+        "message": "If a matching active account exists, its sign-in username (email) is shown below.",
+        "username": matched_email,
+    }
 
 @app.get("/audit-logs", response_model=list[AuditLogResponse])
 def get_audit_logs(
@@ -2321,6 +2449,200 @@ def delete_onboarding_plan(
     )
 
     return {"message": "Onboarding plan deleted successfully", "plan_id": plan_id}
+
+from datetime import timedelta
+
+@app.get("/people-friction")
+def get_people_friction(
+    request: Request,
+    recruitment_stale_days: int = Query(default=14, ge=1, le=180),
+    goal_stale_days: int = Query(default=30, ge=1, le=365),
+    db: Session = Depends(get_db),
+):
+    role = getattr(request.state, "user", {}).get("role")
+    if role not in {"admin", "hr"}:
+        raise HTTPException(status_code=403, detail="Administrator or HR access required")
+
+    now = datetime.utcnow()
+    today = date.today()
+    findings: list[dict] = []
+
+    def to_date(val):
+        if val is None:
+            return None
+        if isinstance(val, datetime):
+            return val.date()
+        if isinstance(val, date):
+            return val
+        return None
+
+    def to_dt(val):
+        if val is None:
+            return None
+        if isinstance(val, datetime):
+            return val
+        if isinstance(val, date):
+            return datetime.combine(val, datetime.min.time())
+        return None
+
+    employees = {e.id: e for e in db.query(Employee).all()}
+
+    # 1. Onboarding delays (incomplete tasks past valid calculated deadline)
+    plans = db.query(OnboardingPlan).all()
+    plans_by_id = {p.id: p for p in plans}
+    for task in db.query(OnboardingTask).filter(OnboardingTask.is_completed == False).all():
+        plan = plans_by_id.get(task.plan_id)
+        if not plan:
+            continue
+        emp = employees.get(plan.employee_id)
+        if emp and emp.is_active is False:
+            continue
+
+        join_dt = to_dt(emp.date_of_joining) if emp else None
+        phase_target = None
+        if task.phase == "day_30" and plan.target_date_30:
+            phase_target = to_dt(plan.target_date_30)
+        elif task.phase == "day_60" and plan.target_date_60:
+            phase_target = to_dt(plan.target_date_60)
+        elif task.phase == "day_90" and plan.target_date_90:
+            phase_target = to_dt(plan.target_date_90)
+
+        if phase_target is not None:
+            due_dt = phase_target
+        elif join_dt is not None and isinstance(task.due_day, int) and task.due_day >= 0:
+            due_dt = join_dt + timedelta(days=task.due_day)
+        else:
+            continue
+
+        due_d = due_dt.date()
+        if due_d >= today:
+            continue
+
+        overdue_days = (today - due_d).days
+        if overdue_days <= 0:
+            continue
+
+        severity = "Critical" if overdue_days >= 14 else ("High" if overdue_days >= 5 else "Needs Review")
+        emp_name = emp.full_name if emp else f"Employee #{plan.employee_id}"
+        dept = clean_dimension(plan.department) or (clean_dimension(emp.department) if emp else None)
+
+        findings.append({
+            "id": f"onboarding_task:{task.id}",
+            "category": "onboarding_delay",
+            "severity": severity,
+            "title": f"Overdue onboarding task: {task.title}",
+            "description": f"Onboarding task '{task.title}' ({task.phase}) for {emp_name} is {overdue_days} day(s) past its due date ({due_d.isoformat()}).",
+            "evidence": f"Task is incomplete (is_completed=False), calculated due date {due_d.isoformat()} is {overdue_days} day(s) before {today.isoformat()}.",
+            "recommended_action": f"Follow up with {emp_name}, assigned mentor ({plan.mentor_name or 'unassigned'}), or manager to unblock and complete '{task.title}'.",
+            "source_record_type": "OnboardingTask",
+            "source_record_id": task.id,
+            "subject_name": emp_name,
+            "department": dept,
+            "relevant_dates": {"due_date": due_d.isoformat()},
+            "elapsed_days": overdue_days,
+            "rule": "incomplete_task_past_due_date",
+        })
+
+    # 2. Recruitment bottlenecks (active candidates un-updated past threshold; exclude Hired/Rejected/Withdrawn)
+    excluded_stages = {"Hired", "Rejected", "Withdrawn"}
+    for cand in db.query(Candidate).all():
+        stage = (cand.stage or "").strip()
+        if stage in excluded_stages:
+            continue
+        last_dt = to_dt(cand.updated_at) or to_dt(cand.created_at) or to_dt(cand.applied_date)
+        if last_dt is None or last_dt > now:
+            continue
+        stale_days = (now - last_dt).days
+        if stale_days < recruitment_stale_days:
+            continue
+
+        severity = "Critical" if stale_days >= recruitment_stale_days * 2 else ("High" if stale_days >= recruitment_stale_days + 7 else "Needs Review")
+        dept = clean_dimension(cand.department)
+        findings.append({
+            "id": f"candidate_stage:{cand.id}",
+            "category": "recruitment_bottleneck",
+            "severity": severity,
+            "title": f"Stalled candidate in {stage}: {cand.full_name}",
+            "description": f"Candidate {cand.full_name} ({cand.role}) has remained in stage '{stage}' for {stale_days} day(s) without updates.",
+            "evidence": f"Stage is '{stage}' (active pipeline) with last recorded update at {last_dt.date().isoformat()} ({stale_days} day(s) elapsed vs {recruitment_stale_days}-day threshold).",
+            "recommended_action": f"Check pipeline status with recruiter ({cand.recruiter or 'unassigned'}) or hiring manager to advance or close out {cand.full_name}'s application.",
+            "source_record_type": "Candidate",
+            "source_record_id": cand.id,
+            "subject_name": cand.full_name,
+            "department": dept,
+            "relevant_dates": {
+                "applied_date": to_date(cand.applied_date).isoformat() if to_date(cand.applied_date) else None,
+                "last_updated_at": last_dt.date().isoformat(),
+            },
+            "elapsed_days": stale_days,
+            "rule": f"active_candidate_stale_days>={recruitment_stale_days}",
+        })
+
+    # 3. Performance follow-ups (incomplete goals not updated past threshold; exclude Completed/On Hold)
+    excluded_goal_statuses = {"Completed", "On Hold"}
+    for goal in db.query(PerformanceGoal).all():
+        g_status = (goal.status or "").strip()
+        if g_status in excluded_goal_statuses or goal.progress >= 100:
+            continue
+        last_dt = to_dt(goal.updated_at) or to_dt(goal.created_at)
+        if last_dt is None or last_dt > now:
+            continue
+        stale_days = (now - last_dt).days
+        due_d = to_date(goal.due_date)
+        is_overdue = due_d is not None and due_d < today
+        if stale_days < goal_stale_days and not is_overdue:
+            continue
+
+        emp = employees.get(goal.employee_id)
+        emp_name = emp.full_name if emp else f"Employee #{goal.employee_id}"
+        dept = clean_dimension(emp.department) if emp else None
+        severity = "Critical" if (stale_days >= goal_stale_days * 2 or (is_overdue and (today - due_d).days >= 14)) else ("High" if (stale_days >= goal_stale_days + 15 or is_overdue) else "Needs Review")
+
+        findings.append({
+            "id": f"performance_goal:{goal.id}",
+            "category": "performance_followup",
+            "severity": severity,
+            "title": f"Goal follow-up needed: {goal.title}",
+            "description": f"Goal '{goal.title}' ({goal.progress}% complete, status '{g_status}') for {emp_name} has not been updated for {stale_days} day(s).",
+            "evidence": f"Status is '{g_status}' with {goal.progress}% progress; last updated {last_dt.date().isoformat()} ({stale_days} day(s) elapsed vs {goal_stale_days}-day threshold)" + (f"; due {due_d.isoformat()}" if due_d else "") + ".",
+            "recommended_action": f"Schedule a check-in with {emp_name} and manager ({emp.manager if emp and emp.manager else 'assigned manager'}) to update progress or adjust goal scope.",
+            "source_record_type": "PerformanceGoal",
+            "source_record_id": goal.id,
+            "subject_name": emp_name,
+            "department": dept,
+            "relevant_dates": {
+                "last_updated_at": last_dt.date().isoformat(),
+                "due_date": due_d.isoformat() if due_d else None,
+            },
+            "elapsed_days": stale_days,
+            "rule": f"incomplete_goal_stale_days>={goal_stale_days}_or_overdue",
+        })
+
+    severity_rank = {"Critical": 0, "High": 1, "Needs Review": 2}
+    findings.sort(key=lambda item: (severity_rank.get(item["severity"], 9), -item["elapsed_days"], item["id"]))
+
+    summary = {
+        "total_findings": len(findings),
+        "critical_findings": sum(1 for f in findings if f["severity"] == "Critical"),
+        "high_priority": sum(1 for f in findings if f["severity"] == "High"),
+        "needs_review": sum(1 for f in findings if f["severity"] == "Needs Review"),
+        "by_category": {
+            "onboarding_delay": sum(1 for f in findings if f["category"] == "onboarding_delay"),
+            "recruitment_bottleneck": sum(1 for f in findings if f["category"] == "recruitment_bottleneck"),
+            "performance_followup": sum(1 for f in findings if f["category"] == "performance_followup"),
+        },
+    }
+
+    return {
+        "generated_at": now.isoformat() + "Z",
+        "thresholds": {
+            "recruitment_stale_days": recruitment_stale_days,
+            "goal_stale_days": goal_stale_days,
+        },
+        "summary": summary,
+        "findings": findings,
+    }
+
 
 # ============================================================
 # ROOT

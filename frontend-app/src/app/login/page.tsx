@@ -18,6 +18,15 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [mode, setMode] = useState<"login" | "forgot-password" | "reset-password" | "forgot-username">("login");
+  const [recoveryEmail, setRecoveryEmail] = useState("");
+  const [resetToken, setResetToken] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [lookupIdentifier, setLookupIdentifier] = useState("");
+  const [recoveryMessage, setRecoveryMessage] = useState("");
+  const [issuedToken, setIssuedToken] = useState("");
+  const [foundUsername, setFoundUsername] = useState("");
+  const [recoveryLoading, setRecoveryLoading] = useState(false);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -70,6 +79,83 @@ export default function LoginPage() {
     }
   }
 
+async function handleForgotPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setRecoveryMessage("");
+    setIssuedToken("");
+    setRecoveryLoading(true);
+    try {
+      const response = await fetch(`${API_URL}/auth/forgot-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ email: recoveryEmail.trim() }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data && typeof data === "object" && "detail" in data ? String(data.detail) : "Unable to request password reset.");
+      }
+      setRecoveryMessage(data.message || "Reset token generated.");
+      if (data.reset_token) {
+        setIssuedToken(String(data.reset_token));
+        setResetToken(String(data.reset_token));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Password reset request failed.");
+    } finally {
+      setRecoveryLoading(false);
+    }
+  }
+
+  async function handleResetPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setRecoveryMessage("");
+    setRecoveryLoading(true);
+    try {
+      const response = await fetch(`${API_URL}/auth/reset-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ token: resetToken.trim(), new_password: newPassword }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data && typeof data === "object" && "detail" in data ? String(data.detail) : "Unable to reset password.");
+      }
+      setRecoveryMessage(data.message || "Password has been reset successfully.");
+      setNewPassword("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Password reset failed.");
+    } finally {
+      setRecoveryLoading(false);
+    }
+  }
+
+  async function handleForgotUsername(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setRecoveryMessage("");
+    setFoundUsername("");
+    setRecoveryLoading(true);
+    try {
+      const response = await fetch(`${API_URL}/auth/forgot-username`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ identifier: lookupIdentifier.trim() }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data && typeof data === "object" && "detail" in data ? String(data.detail) : "Unable to look up username.");
+      }
+      setRecoveryMessage(data.message || "Lookup complete.");
+      setFoundUsername(data.username ? String(data.username) : "");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Username lookup failed.");
+    } finally {
+      setRecoveryLoading(false);
+    }
+  }
+
   return (
     <>
       <main className="humavelios-login-page">
@@ -110,40 +196,131 @@ export default function LoginPage() {
               </div>
             )}
 
-            <form className="humavelios-login-form" onSubmit={handleSubmit}>
-              <label>
-                <span>Email</span>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  placeholder="admin@yourcompany.com"
-                  autoComplete="username"
-                  disabled={loading}
-                />
-              </label>
+            
 
-              <label>
-                <span>Password</span>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  placeholder="Enter your password"
-                  autoComplete="current-password"
-                  disabled={loading}
-                />
-              </label>
+      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "14px" }}>
+        <button type="button" onClick={() => { setMode("login"); setError(""); setRecoveryMessage(""); }}>
+          Sign In
+        </button>
+        <button type="button" onClick={() => { setMode("forgot-password"); setError(""); setRecoveryMessage(""); }}>
+          Forgot Password
+        </button>
+        <button type="button" onClick={() => { setMode("reset-password"); setError(""); setRecoveryMessage(""); }}>
+          Reset Password
+        </button>
+        <button type="button" onClick={() => { setMode("forgot-username"); setError(""); setRecoveryMessage(""); }}>
+          Forgot Username
+        </button>
+      </div>
 
-              <button
-                className="humavelios-login-button"
-                type="submit"
-                disabled={loading}
-              >
-                {loading ? "Signing in..." : "Sign in"}
-                <span aria-hidden="true">→</span>
-              </button>
-            </form>
+      {recoveryMessage && (
+        <div role="status" style={{ marginBottom: "12px", padding: "10px", borderRadius: "8px" }}>
+          <div>{recoveryMessage}</div>
+          {issuedToken && (
+            <div style={{ marginTop: "6px", wordBreak: "break-all" }}>
+              <strong>Reset Token:</strong> <code>{issuedToken}</code>
+            </div>
+          )}
+          {foundUsername && (
+            <div style={{ marginTop: "6px" }}>
+              <strong>Sign-in Username (Email):</strong> <code>{foundUsername}</code>
+            </div>
+          )}
+        </div>
+      )}
+
+      {mode === "login" && (
+        <form className="humavelios-login-form" onSubmit={handleSubmit}>
+          <label>
+            <span>Email</span>
+            <input
+              type="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="admin@yourcompany.com"
+              required
+            />
+          </label>
+          <label>
+            <span>Password</span>
+            <input
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="Enter your password"
+              required
+            />
+          </label>
+          <button type="submit" disabled={loading}>
+            {loading ? "Signing in..." : "Sign In"}
+          </button>
+        </form>
+      )}
+
+      {mode === "forgot-password" && (
+        <form className="humavelios-login-form" onSubmit={handleForgotPassword}>
+          <label>
+            <span>Registered Account Email</span>
+            <input
+              type="email"
+              value={recoveryEmail}
+              onChange={(event) => setRecoveryEmail(event.target.value)}
+              placeholder="you@company.com"
+              required
+            />
+          </label>
+          <button type="submit" disabled={recoveryLoading}>
+            {recoveryLoading ? "Requesting Token..." : "Send Reset Token"}
+          </button>
+        </form>
+      )}
+
+      {mode === "reset-password" && (
+        <form className="humavelios-login-form" onSubmit={handleResetPassword}>
+          <label>
+            <span>Reset Token</span>
+            <input
+              type="text"
+              value={resetToken}
+              onChange={(event) => setResetToken(event.target.value)}
+              placeholder="Paste reset token"
+              required
+            />
+          </label>
+          <label>
+            <span>New Password (min 8 chars)</span>
+            <input
+              type="password"
+              value={newPassword}
+              onChange={(event) => setNewPassword(event.target.value)}
+              placeholder="Enter new password"
+              minLength={8}
+              required
+            />
+          </label>
+          <button type="submit" disabled={recoveryLoading}>
+            {recoveryLoading ? "Updating Password..." : "Reset Password"}
+          </button>
+        </form>
+      )}
+
+      {mode === "forgot-username" && (
+        <form className="humavelios-login-form" onSubmit={handleForgotUsername}>
+          <label>
+            <span>Employee ID or Email</span>
+            <input
+              type="text"
+              value={lookupIdentifier}
+              onChange={(event) => setLookupIdentifier(event.target.value)}
+              placeholder="e.g. EMP-101 or name@company.com"
+              required
+            />
+          </label>
+          <button type="submit" disabled={recoveryLoading}>
+            {recoveryLoading ? "Looking Up..." : "Find Account Username"}
+          </button>
+        </form>
+      )}
 
             <p className="humavelios-login-note">
               HumaveliOS access is controlled by the administrator account
