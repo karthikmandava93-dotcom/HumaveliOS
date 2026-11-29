@@ -95,7 +95,7 @@ async function handleForgotPassword(event: FormEvent<HTMLFormElement>) {
       if (!response.ok) {
         throw new Error(data && typeof data === "object" && "detail" in data ? String(data.detail) : "Unable to request password reset.");
       }
-      setRecoveryMessage(data.message || "If an active account matches that email, a password reset token has been sent to your email.");
+      setRecoveryMessage(data.message || "Please contact your HumaveliOS administrator to reset your password.");
       if (data.reset_token) {
         setIssuedToken(String(data.reset_token));
         setResetToken(String(data.reset_token));

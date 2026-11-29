@@ -753,14 +753,20 @@ def forgot_password(payload: ForgotPasswordRequest, request: Request, db: Sessio
             actor_email=user.email,
         )
         db.commit()
+        email_sent = False
         try:
-            _send_reset_email(user.email, raw_tok, expires_minutes=30)
-        except Exception:
-            pass
+            email_sent = _send_reset_email(user.email, raw_tok, expires_minutes=30)
+        except Exception as smtp_err:
+            print(f"[SMTP_RESET_ERROR] {type(smtp_err).__name__}: {smtp_err}", flush=True)
         if os.getenv("EXPOSE_RESET_TOKEN", "").strip().lower() in ("1", "true", "yes"):
             reset_token_plain = raw_tok
+    msg_text = (
+        "Password reset token has been sent to your email."
+        if ("email_sent" in locals() and email_sent)
+        else "Automated email reset is currently unavailable. Please contact your HumaveliOS administrator to reset your password."
+    )
     resp = {
-        "message": "If an active account matches that email, a password reset token has been sent to your email.",
+        "message": msg_text,
         "expires_in_minutes": 30,
     }
     if reset_token_plain:
