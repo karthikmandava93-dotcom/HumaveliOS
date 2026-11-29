@@ -2618,7 +2618,7 @@ def get_people_friction(
                 "applied_date": to_date(cand.applied_date).isoformat() if to_date(cand.applied_date) else None,
                 "last_updated_at": last_dt.date().isoformat(),
             },
-            "elapsed_days": stale_days,
+            "elapsed_days": max(stale_days, (today - due_d).days) if (is_overdue and due_d) else stale_days,
             "rule": f"active_candidate_stale_days>={recruitment_stale_days}",
         })
 
@@ -2647,7 +2647,11 @@ def get_people_friction(
             "category": "performance_followup",
             "severity": severity,
             "title": f"Goal follow-up needed: {goal.title}",
-            "description": f"Goal '{goal.title}' ({goal.progress}% complete, status '{g_status}') for {emp_name} has not been updated for {stale_days} day(s).",
+            "description": (
+                f"Goal '{goal.title}' ({goal.progress}% complete, status '{g_status}') for {emp_name} is overdue by {(today - due_d).days} day(s) (due {due_d.isoformat()})."
+                if (is_overdue and due_d and stale_days < goal_stale_days)
+                else f"Goal '{goal.title}' ({goal.progress}% complete, status '{g_status}') for {emp_name} has not been updated for {stale_days} day(s)."
+            ),
             "evidence": f"Status is '{g_status}' with {goal.progress}% progress; last updated {last_dt.date().isoformat()} ({stale_days} day(s) elapsed vs {goal_stale_days}-day threshold)" + (f"; due {due_d.isoformat()}" if due_d else "") + ".",
             "recommended_action": f"Schedule a check-in with {emp_name} and manager ({emp.manager if emp and emp.manager else 'assigned manager'}) to update progress or adjust goal scope.",
             "source_record_type": "PerformanceGoal",
@@ -2674,14 +2678,49 @@ def get_people_friction(
 
     for f in findings:
         act = action_map.get(f["id"])
+        act_status = act.status if act else "open"
+        act_due = act.due_date if act else None
         f["action"] = {
-            "status": act.status if act else "open",
+            "status": act_status,
             "owner": act.owner if act else None,
-            "due_date": act.due_date if act else None,
+            "due_date": act_due,
             "notes": act.notes if act else None,
             "updated_by": act.updated_by if act else None,
             "updated_at": (act.updated_at.isoformat() + "Z") if (act and act.updated_at) else None,
+            "is_overdue": _is_action_overdue(act_status, act_due, today),
         }
+
+    available_owners: list[dict] = []
+    seen_owners: set[str] = set()
+    for emp in employees.values():
+        full_name = (getattr(emp, "full_name", None) or "").strip()
+        email = (getattr(emp, "email", None) or "").strip()
+        dept = clean_dimension(getattr(emp, "department", None))
+        if not full_name and not email:
+            continue
+        value = f"{full_name} ({email})" if (full_name and email) else (full_name or email)
+        key = value.lower()
+        if key in seen_owners:
+            continue
+        seen_owners.add(key)
+        available_owners.append({
+            "value": value,
+            "name": full_name or email,
+            "email": email or None,
+            "department": dept,
+        })
+
+    current_user = getattr(request.state, "user", {}) or {}
+    actor_email = (current_user.get("email") or current_user.get("username") or "").strip()
+    if actor_email and all((o["email"] or "").lower() != actor_email.lower() for o in available_owners):
+        available_owners.append({
+            "value": actor_email,
+            "name": actor_email,
+            "email": actor_email,
+            "department": "Current User",
+        })
+
+    available_owners.sort(key=lambda o: o["name"].lower())
 
     severity_rank = {"Critical": 0, "High": 1, "Needs Review": 2}
     findings.sort(key=lambda item: (severity_rank.get(item["severity"], 9), -item["elapsed_days"], item["id"]))
@@ -2691,6 +2730,7 @@ def get_people_friction(
         "critical_findings": sum(1 for f in findings if f["severity"] == "Critical"),
         "high_priority": sum(1 for f in findings if f["severity"] == "High"),
         "needs_review": sum(1 for f in findings if f["severity"] == "Needs Review"),
+        "overdue_actions": sum(1 for f in findings if f["action"]["is_overdue"]),
         "by_category": {
             "onboarding_delay": sum(1 for f in findings if f["category"] == "onboarding_delay"),
             "recruitment_bottleneck": sum(1 for f in findings if f["category"] == "recruitment_bottleneck"),
@@ -2710,6 +2750,7 @@ def get_people_friction(
             "goal_stale_days": goal_stale_days,
         },
         "summary": summary,
+        "available_owners": available_owners,
         "findings": findings,
     }
 
@@ -2724,6 +2765,15 @@ class FrictionActionUpsert(BaseModel):
     notes: str | None = None
 
 
+def _is_action_overdue(status: str | None, due_date_str: str | None, ref_today: date | None = None) -> bool:
+    if (status or "open") == "resolved" or not due_date_str:
+        return False
+    try:
+        return date.fromisoformat(due_date_str) < (ref_today or date.today())
+    except ValueError:
+        return False
+
+
 def _serialize_friction_action(row: PeopleFrictionAction) -> dict:
     return {
         "finding_id": row.finding_id,
@@ -2733,6 +2783,7 @@ def _serialize_friction_action(row: PeopleFrictionAction) -> dict:
         "notes": row.notes,
         "updated_by": row.updated_by,
         "updated_at": (row.updated_at.isoformat() + "Z") if row.updated_at else None,
+        "is_overdue": _is_action_overdue(row.status, row.due_date),
     }
 
 

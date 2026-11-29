@@ -11,6 +11,14 @@ export interface FrictionAction {
   notes: string | null;
   updated_by: string | null;
   updated_at: string | null;
+  is_overdue?: boolean;
+}
+
+export interface OwnerOption {
+  value: string;
+  name: string;
+  email: string | null;
+  department: string | null;
 }
 
 export interface FrictionFinding {
@@ -42,6 +50,7 @@ export interface PeopleFrictionResponse {
     critical_findings: number;
     high_priority: number;
     needs_review: number;
+    overdue_actions?: number;
     by_category: {
       onboarding_delay: number;
       recruitment_bottleneck: number;
@@ -53,6 +62,7 @@ export interface PeopleFrictionResponse {
       resolved: number;
     };
   };
+  available_owners?: OwnerOption[];
   findings: FrictionFinding[];
 }
 
@@ -76,6 +86,7 @@ const DEFAULT_ACTION: FrictionAction = {
   notes: null,
   updated_by: null,
   updated_at: null,
+  is_overdue: false,
 };
 
 function resolveApiBase(explicit?: string): string {
@@ -96,6 +107,19 @@ function resolveToken(explicit?: string | null): string | null {
     if (val && val.trim()) return val.trim();
   }
   return null;
+}
+
+function getTodayLocalIso(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function computeIsOverdue(status?: string | null, dueDate?: string | null): boolean {
+  if ((status || "open") === "resolved" || !dueDate || !dueDate.trim()) return false;
+  return dueDate.trim() < getTodayLocalIso();
 }
 
 function categoryLabel(cat: string): string {
@@ -119,6 +143,28 @@ function statusLabel(status: string): string {
       return "Resolved";
     default:
       return "Open";
+  }
+}
+
+function statusBadgeClass(status: string): string {
+  switch (status) {
+    case "resolved":
+      return "status-badge completed";
+    case "in_progress":
+      return "status-badge in-progress";
+    default:
+      return "status-badge not-started";
+  }
+}
+
+function severityBadgeClass(severity: string): string {
+  switch (severity) {
+    case "Critical":
+      return "status-badge high";
+    case "High":
+      return "status-badge on-hold";
+    default:
+      return "status-badge medium";
   }
 }
 
@@ -153,6 +199,7 @@ export default function PeopleFrictionRadar({
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [severityFilter, setSeverityFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [overdueOnly, setOverdueOnly] = useState<boolean>(false);
 
   const [drafts, setDrafts] = useState<Record<string, ActionDraft>>({});
   const [savingIds, setSavingIds] = useState<Record<string, boolean>>({});
@@ -275,30 +322,39 @@ export default function PeopleFrictionRadar({
       }
 
       const saved: FrictionAction = await res.json();
+      const savedWithOverdue: FrictionAction = {
+        ...saved,
+        is_overdue: saved.is_overdue ?? computeIsOverdue(saved.status, saved.due_date),
+      };
 
       setData((prev) => {
         if (!prev) return prev;
         const updatedFindings = prev.findings.map((item) =>
-          item.id === finding.id ? { ...item, action: saved } : item
+          item.id === finding.id ? { ...item, action: savedWithOverdue } : item
         );
         const byStatus = {
           open: updatedFindings.filter((f) => (f.action?.status ?? "open") === "open").length,
           in_progress: updatedFindings.filter((f) => f.action?.status === "in_progress").length,
           resolved: updatedFindings.filter((f) => f.action?.status === "resolved").length,
         };
+        const overdueActions = updatedFindings.filter((f) =>
+          computeIsOverdue(f.action?.status, f.action?.due_date)
+        ).length;
+
         return {
           ...prev,
           findings: updatedFindings,
           summary: {
             ...prev.summary,
             by_status: byStatus,
+            overdue_actions: overdueActions,
           },
         };
       });
 
       setDrafts((prev) => ({
         ...prev,
-        [finding.id]: toDraft(saved),
+        [finding.id]: toDraft(savedWithOverdue),
       }));
 
       setSaveMessages((prev) => ({
@@ -328,6 +384,15 @@ export default function PeopleFrictionRadar({
     };
   }, [data]);
 
+  const overdueCount = useMemo(() => {
+    const list = data?.findings ?? [];
+    return list.filter((f) =>
+      f.action?.is_overdue ?? computeIsOverdue(f.action?.status, f.action?.due_date)
+    ).length;
+  }, [data]);
+
+  const ownerOptions = useMemo(() => data?.available_owners ?? [], [data]);
+
   const filteredFindings = useMemo(() => {
     const list = data?.findings ?? [];
     return list.filter((item) => {
@@ -335,9 +400,12 @@ export default function PeopleFrictionRadar({
       if (severityFilter !== "all" && item.severity !== severityFilter) return false;
       const itemStatus = item.action?.status ?? "open";
       if (statusFilter !== "all" && itemStatus !== statusFilter) return false;
+      const itemOverdue =
+        item.action?.is_overdue ?? computeIsOverdue(item.action?.status, item.action?.due_date);
+      if (overdueOnly && !itemOverdue) return false;
       return true;
     });
-  }, [data, categoryFilter, severityFilter, statusFilter]);
+  }, [data, categoryFilter, severityFilter, statusFilter, overdueOnly]);
 
   const summary = data?.summary ?? {
     total_findings: 0,
@@ -353,7 +421,24 @@ export default function PeopleFrictionRadar({
 
   return (
     <section className="panel" aria-label="People Friction Radar">
-      <div className="panel-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+      <datalist id="friction-owner-options">
+        {ownerOptions.map((opt) => (
+          <option key={opt.value} value={opt.value}>
+            {opt.department ? `${opt.name} - ${opt.department}` : opt.name}
+          </option>
+        ))}
+      </datalist>
+
+      <div
+        className="panel-header"
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: "12px",
+          flexWrap: "wrap",
+        }}
+      >
         <div>
           <h2>People Friction Radar</h2>
           <p className="muted">
@@ -386,8 +471,19 @@ export default function PeopleFrictionRadar({
           </div>
         </div>
         <div className="stat-card">
+          <div className="stat-label">Overdue Actions</div>
+          <div
+            className="stat-value"
+            style={{ color: overdueCount > 0 ? "#dc2626" : undefined }}
+          >
+            {overdueCount}
+          </div>
+        </div>
+        <div className="stat-card">
           <div className="stat-label">Resolved</div>
-          <div className="stat-value">{statusCounts.resolved}</div>
+          <div className="stat-value" style={{ color: "#15803d" }}>
+            {statusCounts.resolved}
+          </div>
         </div>
       </div>
 
@@ -434,6 +530,15 @@ export default function PeopleFrictionRadar({
           </select>
         </label>
 
+        <label style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
+          <input
+            type="checkbox"
+            checked={overdueOnly}
+            onChange={(e) => setOverdueOnly(e.target.checked)}
+          />
+          <span>Overdue Only ({overdueCount})</span>
+        </label>
+
         {data?.generated_at && (
           <span className="muted" style={{ marginLeft: "auto", fontSize: "0.85rem" }}>
             Last evaluated: {new Date(data.generated_at).toLocaleString()}
@@ -467,20 +572,48 @@ export default function PeopleFrictionRadar({
             const dirty = isDraftDirty(draft, savedAction);
             const isSaving = Boolean(savingIds[finding.id]);
             const feedback = saveMessages[finding.id];
+            const isOverdue =
+              savedAction.is_overdue ?? computeIsOverdue(savedAction.status, savedAction.due_date);
+            const draftOverdue = computeIsOverdue(draft.status, draft.due_date);
 
             return (
-              <article key={finding.id} className="panel" style={{ padding: "16px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px", flexWrap: "wrap" }}>
+              <article
+                key={finding.id}
+                className="panel"
+                style={{
+                  padding: "16px",
+                  borderLeft: isOverdue ? "4px solid #dc2626" : undefined,
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "flex-start",
+                    gap: "12px",
+                    flexWrap: "wrap",
+                  }}
+                >
                   <div>
                     <strong>{finding.title}</strong>
                     <div className="muted" style={{ fontSize: "0.9rem", marginTop: "4px" }}>
-                      {categoryLabel(finding.category)} ? {finding.subject_name}
-                      {finding.department ? ` ? ${finding.department}` : ""} ? {finding.elapsed_days}d elapsed
+                      {categoryLabel(finding.category)} &bull; {finding.subject_name}
+                      {finding.department ? (
+                        <>
+                          {" "}&bull; {finding.department}
+                        </>
+                      ) : null}{" "}
+                      &bull; {finding.elapsed_days}d elapsed
                     </div>
                   </div>
                   <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
-                    <span className="badge">{statusLabel(savedAction.status)}</span>
-                    <span className="badge">{finding.severity}</span>
+                    {isOverdue && <span className="status-badge high">Overdue</span>}
+                    <span className={statusBadgeClass(savedAction.status)}>
+                      {statusLabel(savedAction.status)}
+                    </span>
+                    <span className={severityBadgeClass(finding.severity)}>
+                      {finding.severity}
+                    </span>
                   </div>
                 </div>
 
@@ -494,9 +627,20 @@ export default function PeopleFrictionRadar({
                   <strong>Recommended Action:</strong> {finding.recommended_action}
                 </div>
 
-                <div className="muted" style={{ fontSize: "0.8rem", display: "flex", gap: "16px", flexWrap: "wrap", marginBottom: "12px" }}>
+                <div
+                  className="muted"
+                  style={{
+                    fontSize: "0.8rem",
+                    display: "flex",
+                    gap: "16px",
+                    flexWrap: "wrap",
+                    marginBottom: "12px",
+                  }}
+                >
                   <span>Rule: {finding.rule}</span>
-                  <span>Source: {finding.source_record_type} #{finding.source_record_id}</span>
+                  <span>
+                    Source: {finding.source_record_type} #{finding.source_record_id}
+                  </span>
                   {Object.entries(finding.relevant_dates || {})
                     .filter(([, v]) => Boolean(v))
                     .map(([k, v]) => (
@@ -544,8 +688,9 @@ export default function PeopleFrictionRadar({
                       <span className="muted">Owner</span>
                       <input
                         type="text"
+                        list="friction-owner-options"
                         className="input"
-                        placeholder="Assign name or email"
+                        placeholder="Search employee or type email"
                         value={draft.owner}
                         onChange={(e) =>
                           updateDraft(finding.id, { owner: e.target.value }, savedAction)
@@ -554,10 +699,18 @@ export default function PeopleFrictionRadar({
                     </label>
 
                     <label style={{ display: "grid", gap: "4px", fontSize: "0.85rem" }}>
-                      <span className="muted">Due Date</span>
+                      <span
+                        className="muted"
+                        style={{ color: draftOverdue ? "#dc2626" : undefined }}
+                      >
+                        Due Date {draftOverdue ? "(Overdue)" : ""}
+                      </span>
                       <input
                         type="date"
                         className="input"
+                        style={{
+                          borderColor: draftOverdue ? "#dc2626" : undefined,
+                        }}
                         value={draft.due_date}
                         onChange={(e) =>
                           updateDraft(finding.id, { due_date: e.target.value }, savedAction)
@@ -579,7 +732,15 @@ export default function PeopleFrictionRadar({
                     />
                   </label>
 
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: "12px",
+                      flexWrap: "wrap",
+                    }}
+                  >
                     <div className="muted" style={{ fontSize: "0.8rem" }}>
                       {savedAction.updated_at
                         ? `Updated ${new Date(savedAction.updated_at).toLocaleString()}${
