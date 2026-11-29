@@ -694,6 +694,36 @@ class ForgotUsernameRequest(BaseModel):
     identifier: str
 
 
+import os
+import smtplib
+from email.message import EmailMessage
+
+def _send_reset_email(to_email: str, raw_token: str, expires_minutes: int = 30) -> bool:
+    smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()
+    smtp_port = int(os.getenv("SMTP_PORT", "587").strip() or "587")
+    smtp_user = os.getenv("SMTP_USER", "").strip()
+    smtp_pass = os.getenv("SMTP_PASS", "").strip()
+    smtp_from = os.getenv("SMTP_FROM", smtp_user).strip()
+    if not smtp_user or not smtp_pass:
+        return False
+
+    msg = EmailMessage()
+    msg["Subject"] = "HumaveliOS Password Reset Token"
+    msg["From"] = smtp_from
+    msg["To"] = to_email
+    msg.set_content(
+        f"Hello,\n\n"
+        f"A password reset was requested for your HumaveliOS account.\n"
+        f"Your single-use reset token (valid for {expires_minutes} minutes) is:\n\n"
+        f"{raw_token}\n\n"
+        f"If you did not request this, you can safely ignore this email.\n"
+    )
+    with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
+        server.starttls()
+        server.login(smtp_user, smtp_pass)
+        server.send_message(msg)
+    return True
+
 def _hash_reset_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
@@ -723,12 +753,19 @@ def forgot_password(payload: ForgotPasswordRequest, request: Request, db: Sessio
             actor_email=user.email,
         )
         db.commit()
-        reset_token_plain = raw_tok
-    return {
-        "message": "If an active account matches that email, a password reset token has been generated.",
+        try:
+            _send_reset_email(user.email, raw_tok, expires_minutes=30)
+        except Exception:
+            pass
+        if os.getenv("EXPOSE_RESET_TOKEN", "").strip().lower() in ("1", "true", "yes"):
+            reset_token_plain = raw_tok
+    resp = {
+        "message": "If an active account matches that email, a password reset token has been sent to your email.",
         "expires_in_minutes": 30,
-        "reset_token": reset_token_plain,
     }
+    if reset_token_plain:
+        resp["reset_token"] = reset_token_plain
+    return resp
 
 
 @app.post("/auth/reset-password")

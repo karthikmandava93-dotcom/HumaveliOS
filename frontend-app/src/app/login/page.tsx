@@ -95,7 +95,7 @@ async function handleForgotPassword(event: FormEvent<HTMLFormElement>) {
       if (!response.ok) {
         throw new Error(data && typeof data === "object" && "detail" in data ? String(data.detail) : "Unable to request password reset.");
       }
-      setRecoveryMessage(data.message || "Reset token generated.");
+      setRecoveryMessage(data.message || "If an active account matches that email, a password reset token has been sent to your email.");
       if (data.reset_token) {
         setIssuedToken(String(data.reset_token));
         setResetToken(String(data.reset_token));
