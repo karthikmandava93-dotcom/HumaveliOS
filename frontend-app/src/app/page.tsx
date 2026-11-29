@@ -3417,7 +3417,6 @@ const [
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
-            <kbd className="search-shortcut">⌘K</kbd>
           </div>
         </div>
 
@@ -4866,7 +4865,7 @@ const [
                       <div className="funnel-signal-card attention">
                         <strong>Largest recorded drop</strong>
                         <span>
-                          {analytics.recruitment.funnel_intelligence.largest_drop.from_stage} â†’ {analytics.recruitment.funnel_intelligence.largest_drop.to_stage}
+                          {analytics.recruitment.funnel_intelligence.largest_drop.from_stage} → {analytics.recruitment.funnel_intelligence.largest_drop.to_stage}
                         </span>
                         <small>
                           {analytics.recruitment.funnel_intelligence.largest_drop.drop_count} candidate(s) · {analytics.recruitment.funnel_intelligence.largest_drop.drop_rate}% drop
@@ -5387,9 +5386,7 @@ const [
 
               <div className="search-box">
 
-                <span>
-                  âŒ•
-                </span>
+                <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg></span>
 
                 <input
                   type="text"
@@ -5718,7 +5715,7 @@ const [
       {showUserModal && (
         <div className="modal-overlay" onMouseDown={() => !userSaving && setShowUserModal(false)}>
           <div className="modal small-modal" onMouseDown={(event) => event.stopPropagation()}>
-            <div className="modal-header"><div><span className="eyebrow">Administration</span><h2>Create User</h2><p>Create a login account with a role and temporary password.</p></div><button type="button" className="close-button" onClick={() => setShowUserModal(false)} disabled={userSaving}>Ã—</button></div>
+            <div className="modal-header"><div><span className="eyebrow">Administration</span><h2>Create User</h2><p>Create a login account with a role and temporary password.</p></div><button type="button" className="close-button" onClick={() => setShowUserModal(false)} disabled={userSaving}>×</button></div>
             <form className="form-grid" onSubmit={saveUser}>
               <div className="form-field"><label>Email</label><input type="email" required value={userForm.email} onChange={(event) => setUserForm((current) => ({ ...current, email: event.target.value }))} /></div>
               <div className="form-field"><label>Role</label><select value={userForm.role} onChange={(event) => setUserForm((current) => ({ ...current, role: event.target.value, employee_id: event.target.value === "employee" ? current.employee_id : "" }))}>{USER_ROLES.map((role) => <option key={role} value={role}>{role}</option>)}</select></div>
@@ -5739,7 +5736,7 @@ const [
                 <h2>Import Candidates</h2>
                 <p>Review your CSV before adding candidates to HumaveliOS.</p>
               </div>
-              <button className="close-button" onClick={closeImportModal} aria-label="Close import">Ã—</button>
+              <button className="close-button" onClick={closeImportModal} aria-label="Close import">×</button>
             </div>
 
             {importMessage && <div className={importRows.length || importMessage.includes("imported") ? "import-message" : "form-error"}>{importMessage}</div>}
@@ -5798,7 +5795,7 @@ const [
       {showCandidateModal && (
         <div className="modal-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) closeCandidateModal(); }}>
           <div className="modal">
-            <div className="modal-header"><div><h2>{editingCandidate ? "Edit Candidate" : "Add Candidate"}</h2><p>Candidate pipeline record</p></div><button className="close-button" onClick={closeCandidateModal} aria-label="Close candidate form">Ã—</button></div>
+            <div className="modal-header"><div><h2>{editingCandidate ? "Edit Candidate" : "Add Candidate"}</h2><p>Candidate pipeline record</p></div><button className="close-button" onClick={closeCandidateModal} aria-label="Close candidate form">×</button></div>
             {candidateError && <div className="form-error">{candidateError}</div>}
             <form onSubmit={handleCandidateSubmit}>
               <div className="form-grid">
@@ -5851,7 +5848,7 @@ const [
                 onClick={closeEmployeeProfile}
                 aria-label="Close employee profile"
               >
-                Ã—
+                ×
               </button>
 
             </div>
@@ -6007,7 +6004,7 @@ const [
                 <h2>Manage Employee Lifecycle</h2>
                 <p>{displayText(viewingEmployee.full_name, "Employee")} · recorded lifecycle information</p>
               </div>
-              <button className="close-button" onClick={closeLifecycleModal} aria-label="Close lifecycle form">Ã—</button>
+              <button className="close-button" onClick={closeLifecycleModal} aria-label="Close lifecycle form">×</button>
             </div>
 
             {lifecycleError && <div className="form-error">{lifecycleError}</div>}
@@ -6371,7 +6368,7 @@ const [
                   saving
                 }
               >
-                Ã—
+                ×
               </button>
 
             </div>
