@@ -827,6 +827,7 @@ const NAV_GROUPS = [
       { id: "overview", label: "Overview", icon: "overview", description: "Executive workforce summary & live indicators" },
       { id: "employees", label: "Employees 360", icon: "employees", description: "Workforce directory, profiles & org hierarchy" },
       { id: "analytics", label: "People Analytics", icon: "analytics", description: "Workforce trends, tenure & performance distributions" },
+      { id: "friction", label: "Friction Radar", icon: "friction", description: "People Friction Radar across onboarding, recruitment & goals" },
     ],
   },
   {
@@ -5327,7 +5328,7 @@ const [
           </section>
 
           <section className={`view-section ${activeView === "friction" ? "view-section-active" : "view-section-hidden"}`}>
-        <PeopleFrictionRadar />
+        <PeopleFrictionRadar userRole={authUser?.role ?? null} />
       </section>
 
       <section className={`panel employee-panel view-section ${activeView === "employees" ? "view-section-active" : "view-section-hidden"}`}>
