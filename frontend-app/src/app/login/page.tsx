@@ -198,63 +198,128 @@ async function handleForgotPassword(event: FormEvent<HTMLFormElement>) {
 
             
 
-      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "14px" }}>
-        <button type="button" onClick={() => { setMode("login"); setError(""); setRecoveryMessage(""); }}>
-          Sign In
-        </button>
-        <button type="button" onClick={() => { setMode("forgot-password"); setError(""); setRecoveryMessage(""); }}>
-          Forgot Password
-        </button>
-        <button type="button" onClick={() => { setMode("reset-password"); setError(""); setRecoveryMessage(""); }}>
-          Reset Password
-        </button>
-        <button type="button" onClick={() => { setMode("forgot-username"); setError(""); setRecoveryMessage(""); }}>
-          Forgot Username
-        </button>
-      </div>
+      {mode !== "login" && (
+        <div className="humavelios-recovery-tabs" role="tablist" aria-label="Account recovery options">
+          <button
+            type="button"
+            className={`humavelios-recovery-tab ${mode === "forgot-password" ? "is-active" : ""}`}
+            onClick={() => { setMode("forgot-password"); setError(""); setRecoveryMessage(""); }}
+          >
+            Forgot Password
+          </button>
+          <button
+            type="button"
+            className={`humavelios-recovery-tab ${mode === "reset-password" ? "is-active" : ""}`}
+            onClick={() => { setMode("reset-password"); setError(""); setRecoveryMessage(""); }}
+          >
+            Reset Password
+          </button>
+          <button
+            type="button"
+            className={`humavelios-recovery-tab ${mode === "forgot-username" ? "is-active" : ""}`}
+            onClick={() => { setMode("forgot-username"); setError(""); setRecoveryMessage(""); }}
+          >
+            Forgot Username
+          </button>
+          <button
+            type="button"
+            className="humavelios-recovery-tab"
+            onClick={() => { setMode("login"); setError(""); setRecoveryMessage(""); }}
+          >
+            Back to Sign In
+          </button>
+        </div>
+      )}
 
       {recoveryMessage && (
-        <div role="status" style={{ marginBottom: "12px", padding: "10px", borderRadius: "8px" }}>
-          <div>{recoveryMessage}</div>
+        <div className="humavelios-recovery-status" role="status">
+          <p className="humavelios-recovery-status-text">{recoveryMessage}</p>
           {issuedToken && (
-            <div style={{ marginTop: "6px", wordBreak: "break-all" }}>
-              <strong>Reset Token:</strong> <code>{issuedToken}</code>
+            <div className="humavelios-recovery-token-box">
+              <div className="humavelios-recovery-token-label">Reset Token</div>
+              <code className="humavelios-recovery-token-code">{issuedToken}</code>
+              <button
+                type="button"
+                className="humavelios-recovery-inline-cta"
+                onClick={() => {
+                  if (typeof navigator !== "undefined" && navigator.clipboard) {
+                    navigator.clipboard.writeText(issuedToken).catch(() => {});
+                  }
+                  setResetToken(issuedToken);
+                  setMode("reset-password");
+                  setError("");
+                }}
+              >
+                Use Token &amp; Reset Password &rarr;
+              </button>
             </div>
           )}
           {foundUsername && (
-            <div style={{ marginTop: "6px" }}>
-              <strong>Sign-in Username (Email):</strong> <code>{foundUsername}</code>
+            <div className="humavelios-recovery-token-box">
+              <div className="humavelios-recovery-token-label">Sign-in Username (Email)</div>
+              <code className="humavelios-recovery-token-code">{foundUsername}</code>
+              <button
+                type="button"
+                className="humavelios-recovery-inline-cta"
+                onClick={() => {
+                  setEmail(foundUsername);
+                  setMode("login");
+                  setError("");
+                  setRecoveryMessage("");
+                }}
+              >
+                Fill Email &amp; Sign In &rarr;
+              </button>
             </div>
           )}
         </div>
       )}
 
       {mode === "login" && (
-        <form className="humavelios-login-form" onSubmit={handleSubmit}>
-          <label>
-            <span>Email</span>
-            <input
-              type="email"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              placeholder="admin@yourcompany.com"
-              required
-            />
-          </label>
-          <label>
-            <span>Password</span>
-            <input
-              type="password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              placeholder="Enter your password"
-              required
-            />
-          </label>
-          <button type="submit" disabled={loading}>
-            {loading ? "Signing in..." : "Sign In"}
-          </button>
-        </form>
+        <>
+          <form className="humavelios-login-form" onSubmit={handleSubmit}>
+            <label>
+              <span>Email</span>
+              <input
+                type="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                placeholder="admin@yourcompany.com"
+                required
+              />
+            </label>
+            <label>
+              <span>Password</span>
+              <input
+                type="password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                placeholder="Enter your password"
+                required
+              />
+            </label>
+            <button type="submit" disabled={loading}>
+              {loading ? "Signing in..." : "Sign In"}
+            </button>
+          </form>
+          <div className="humavelios-login-links">
+            <button
+              type="button"
+              className="humavelios-link-btn"
+              onClick={() => { setMode("forgot-password"); setError(""); setRecoveryMessage(""); }}
+            >
+              Forgot password?
+            </button>
+            <span aria-hidden="true">&middot;</span>
+            <button
+              type="button"
+              className="humavelios-link-btn"
+              onClick={() => { setMode("forgot-username"); setError(""); setRecoveryMessage(""); }}
+            >
+              Forgot username?
+            </button>
+          </div>
+        </>
       )}
 
       {mode === "forgot-password" && (
@@ -558,6 +623,132 @@ async function handleForgotPassword(event: FormEvent<HTMLFormElement>) {
             height: 60px;
             border-radius: 16px;
           }
+        }
+      
+        .humavelios-login-links {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 10px;
+          margin-top: 14px;
+          font-size: 0.85rem;
+          color: #64748b;
+        }
+
+        .humavelios-link-btn {
+          background: none;
+          border: none;
+          padding: 0;
+          color: #2563eb;
+          font-size: 0.85rem;
+          font-weight: 500;
+          cursor: pointer;
+          transition: color 0.15s ease;
+        }
+
+        .humavelios-link-btn:hover {
+          color: #1d4ed8;
+          text-decoration: underline;
+        }
+
+        .humavelios-recovery-tabs {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 6px;
+          padding: 5px;
+          margin-bottom: 16px;
+          background: #f1f5f9;
+          border: 1px solid #e2e8f0;
+          border-radius: 12px;
+        }
+
+        .humavelios-recovery-tab {
+          appearance: none;
+          border: 1px solid transparent;
+          background: transparent;
+          color: #475569;
+          font-size: 0.8rem;
+          font-weight: 600;
+          padding: 8px 10px;
+          border-radius: 8px;
+          cursor: pointer;
+          text-align: center;
+          transition: all 0.15s ease;
+        }
+
+        .humavelios-recovery-tab:hover {
+          color: #0f172a;
+          background: rgba(255, 255, 255, 0.65);
+        }
+
+        .humavelios-recovery-tab.is-active {
+          background: #ffffff;
+          color: #2563eb;
+          border-color: #dbeafe;
+          box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+        }
+
+        .humavelios-recovery-status {
+          margin-bottom: 16px;
+          padding: 12px 14px;
+          background: #eff6ff;
+          border: 1px solid #bfdbfe;
+          border-radius: 12px;
+          color: #1e3a8a;
+          font-size: 0.85rem;
+        }
+
+        .humavelios-recovery-status-text {
+          margin: 0;
+          line-height: 1.45;
+        }
+
+        .humavelios-recovery-token-box {
+          margin-top: 10px;
+          padding: 10px;
+          background: #ffffff;
+          border: 1px solid #dbeafe;
+          border-radius: 8px;
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+        }
+
+        .humavelios-recovery-token-label {
+          font-size: 0.72rem;
+          font-weight: 700;
+          text-transform: uppercase;
+          letter-spacing: 0.04em;
+          color: #64748b;
+        }
+
+        .humavelios-recovery-token-code {
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+          font-size: 0.8rem;
+          color: #0f172a;
+          word-break: break-all;
+          background: #f8fafc;
+          padding: 6px 8px;
+          border-radius: 6px;
+          border: 1px solid #e2e8f0;
+        }
+
+        .humavelios-recovery-inline-cta {
+          align-self: flex-start;
+          margin-top: 2px;
+          background: #2563eb;
+          color: #ffffff;
+          border: none;
+          border-radius: 7px;
+          padding: 6px 11px;
+          font-size: 0.78rem;
+          font-weight: 600;
+          cursor: pointer;
+          transition: background 0.15s ease;
+        }
+
+        .humavelios-recovery-inline-cta:hover {
+          background: #1d4ed8;
         }
       `}</style>
     </>
