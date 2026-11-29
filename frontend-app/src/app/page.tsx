@@ -5328,7 +5328,13 @@ const [
           </section>
 
           <section className={`view-section ${activeView === "friction" ? "view-section-active" : "view-section-hidden"}`}>
-        <PeopleFrictionRadar userRole={authUser?.role ?? null} />
+        {activeView === "friction" ? (
+          <PeopleFrictionRadar
+            apiBaseUrl={API_URL}
+            authToken={typeof window !== "undefined" ? localStorage.getItem(AUTH_TOKEN_KEY) : null}
+            userRole={authUser?.role ?? null}
+          />
+        ) : null}
       </section>
 
       <section className={`panel employee-panel view-section ${activeView === "employees" ? "view-section-active" : "view-section-hidden"}`}>

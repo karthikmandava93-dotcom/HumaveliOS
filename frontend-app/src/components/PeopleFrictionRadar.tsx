@@ -91,7 +91,7 @@ function resolveApiBase(explicit?: string): string {
 function resolveToken(explicit?: string | null): string | null {
   if (explicit) return explicit;
   if (typeof window === "undefined") return null;
-  for (const key of ["humavelios_token", "peopleos_token", "access_token", "token"]) {
+  for (const key of ["peopleos_access_token", "humavelios_token", "peopleos_token", "access_token", "token"]) {
     const val = window.localStorage.getItem(key);
     if (val && val.trim()) return val.trim();
   }
