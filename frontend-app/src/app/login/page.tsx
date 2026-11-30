@@ -36,7 +36,7 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (localStorage.getItem(AUTH_TOKEN_KEY)) {
-      router.replace("/");
+      router.replace("/app");
     }
   }, [router]);
 
@@ -74,9 +74,10 @@ export default function LoginPage() {
         );
       }
 
+      document.cookie = "humavelios_session=1; Path=/; Max-Age=604800; SameSite=Lax";
       localStorage.setItem(AUTH_TOKEN_KEY, data.access_token);
       localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
-      router.replace("/");
+      router.replace("/app");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to sign in.");
     } finally {
