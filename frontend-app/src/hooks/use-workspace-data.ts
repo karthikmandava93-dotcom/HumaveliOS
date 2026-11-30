@@ -270,3 +270,39 @@ export function useDeleteWorkspaceUser() {
     },
   });
 }
+
+export function useCandidates() {
+  const { markSynced } = useAuth();
+  return useQuery({
+    queryKey: WORKSPACE_KEYS.candidates,
+    queryFn: async () => {
+      const state = loadStore();
+      markSynced();
+      return state.candidates;
+    },
+  });
+}
+
+export function useGoals() {
+  const { markSynced } = useAuth();
+  return useQuery({
+    queryKey: WORKSPACE_KEYS.goals,
+    queryFn: async () => {
+      const state = loadStore();
+      markSynced();
+      return state.goals;
+    },
+  });
+}
+
+export function useAuditLogs() {
+  const { markSynced } = useAuth();
+  return useQuery({
+    queryKey: WORKSPACE_KEYS.auditLogs,
+    queryFn: async () => {
+      const state = loadStore();
+      markSynced();
+      return state.auditLogs;
+    },
+  });
+}
