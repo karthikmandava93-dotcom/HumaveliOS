@@ -60,7 +60,59 @@ export function Topbar({ onOpenMobileNav, onOpenCommand }: TopbarProps) {
   return (
     <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-border bg-surface/95 px-4 backdrop-blur-sm lg:px-6">
       <div className="flex min-w-0 items-center gap-3">
-        <button
+        
+
+          {notifOpen && (
+            <div className="absolute right-0 mt-2 w-80 rounded-lg border border-border bg-surface-elevated p-2 shadow-md z-50">
+              <div className="flex items-center justify-between px-2 py-1.5 border-b border-border">
+                <span className="text-xs font-semibold text-foreground">
+                  Notifications
+                </span>
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={markAllRead}
+                    className="text-xs font-medium text-primary hover:underline"
+                  >
+                    Mark all read
+                  </button>
+                )}
+              </div>
+              <ul className="mt-1 space-y-1 max-h-64 overflow-y-auto">
+                {notifications.map((item) => (
+                  <li key={item.id}>
+                    <Link
+                      href={item.href}
+                      onClick={() => setNotifOpen(false)}
+                      className="block rounded-md p-2 transition-colors hover:bg-surface-subtle"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-foreground">
+                          {item.title}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground">
+                          {formatRelativeTime(item.createdAt)}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        {item.description}
+                      </p>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+
+        {currentNav.primaryAction && (
+          <Button size="sm" onClick={triggerPrimaryAction}>
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">{currentNav.primaryAction.label}</span>
+          </Button>
+        )}
+      </div>  <ThemeToggle />
+      <button
           type="button"
           onClick={onOpenMobileNav}
           aria-label="Open navigation menu"
@@ -130,57 +182,6 @@ export function Topbar({ onOpenMobileNav, onOpenCommand }: TopbarProps) {
               <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-primary" />
             )}
           </button>
-
-          {notifOpen && (
-            <div className="absolute right-0 mt-2 w-80 rounded-lg border border-border bg-surface-elevated p-2 shadow-md z-50">
-              <div className="flex items-center justify-between px-2 py-1.5 border-b border-border">
-                <span className="text-xs font-semibold text-foreground">
-                  Notifications
-                </span>
-                {unreadCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={markAllRead}
-                    className="text-xs font-medium text-primary hover:underline"
-                  >
-                    Mark all read
-                  </button>
-                )}
-              </div>
-              <ul className="mt-1 space-y-1 max-h-64 overflow-y-auto">
-                {notifications.map((item) => (
-                  <li key={item.id}>
-                    <Link
-                      href={item.href}
-                      onClick={() => setNotifOpen(false)}
-                      className="block rounded-md p-2 transition-colors hover:bg-surface-subtle"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-medium text-foreground">
-                          {item.title}
-                        </span>
-                        <span className="text-[11px] text-muted-foreground">
-                          {formatRelativeTime(item.createdAt)}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        {item.description}
-                      </p>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-
-        {currentNav.primaryAction && (
-          <Button size="sm" onClick={triggerPrimaryAction}>
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">{currentNav.primaryAction.label}</span>
-          </Button>
-        )}
-      </div>  <ThemeToggle />
 
     </header>
   );
