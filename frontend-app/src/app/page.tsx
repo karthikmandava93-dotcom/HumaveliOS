@@ -4,7 +4,7 @@ import Image from "next/image";
 import "./landing.css";
 
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://www.humavelios.cv").replace(/\/+$/, "");
-const DEMO_URL = process.env.NEXT_PUBLIC_DEMO_URL || "mailto:founders@humavelios.cv?subject=HumaveliOS%20Demo%20Request";
+const DEMO_URL = process.env.NEXT_PUBLIC_DEMO_URL || "https://agoutsite.pages.dev";
 
 export const metadata: Metadata = {
   title: "HumaveliOS — People, Work & Operational Intelligence for Growing Teams",

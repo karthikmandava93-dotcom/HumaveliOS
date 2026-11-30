@@ -10,7 +10,7 @@
 ## Environment Variables (`frontend-app/.env.local` & Vercel)
 - `NEXT_PUBLIC_API_URL` — Backend API base URL (default: `https://peopleos-7c5b.onrender.com`).
 - `NEXT_PUBLIC_SITE_URL` — Canonical public URL for metadata, `sitemap.xml`, and `robots.txt` (default: `https://www.humavelios.cv`).
-- `NEXT_PUBLIC_DEMO_URL` — Booking link or `mailto:` URL used by the **Book a demo** buttons (default: `mailto:founders@humavelios.cv?subject=HumaveliOS%20Demo%20Request`).
+- `NEXT_PUBLIC_DEMO_URL` — Booking link or `mailto:` URL used by the **Book a demo** buttons (default: `https://agoutsite.pages.dev`).
 
 ## Placeholders to Replace Before Launch
 1. **Demo Booking Link:** Set `NEXT_PUBLIC_DEMO_URL` to your Calendly / Cal.com scheduling link.
