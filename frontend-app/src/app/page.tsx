@@ -519,22 +519,45 @@ async function apiRequest<T>(
   options?: RequestInit
 ): Promise<T> {
 
-  const response = await fetch(
-    `${API_URL}${path}`,
-    {
-      ...options,
+  const controller = new AbortController();
+  const timeoutId =
+    typeof window !== "undefined"
+      ? window.setTimeout(() => controller.abort(), 15000)
+      : null;
 
-      cache: "no-store",
-
-      headers: {
-        Accept: "application/json",
-        ...(typeof window !== "undefined" && localStorage.getItem(AUTH_TOKEN_KEY)
-          ? { Authorization: `Bearer ${localStorage.getItem(AUTH_TOKEN_KEY)}` }
-          : {}),
-        ...(options?.headers || {}),
-      },
+  let response: Response;
+  try {
+    response = await fetch(
+      `${API_URL}${path}`,
+      {
+        ...options,
+        signal: options?.signal ?? controller.signal,
+        cache: "no-store",
+        headers: {
+          Accept: "application/json",
+          ...(typeof window !== "undefined" && localStorage.getItem(AUTH_TOKEN_KEY)
+            ? { Authorization: `Bearer ${localStorage.getItem(AUTH_TOKEN_KEY)}` }
+            : {}),
+          ...(options?.headers || {}),
+        },
+      }
+    );
+  } catch (err) {
+    if (timeoutId !== null) window.clearTimeout(timeoutId);
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new Error(`Request to ${path} timed out after 15s.`);
     }
-  );
+    throw err;
+  } finally {
+    if (timeoutId !== null) window.clearTimeout(timeoutId);
+  }
+
+  if (response.status === 401 && typeof window !== "undefined") {
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+    localStorage.removeItem(AUTH_USER_KEY);
+    window.location.replace("/login");
+    throw new Error("Session expired. Redirecting to login...");
+  }
 
 
   let data: unknown = null;
