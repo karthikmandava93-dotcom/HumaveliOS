@@ -4110,10 +4110,10 @@ td {
 
 /* === HUMAVELIOS UNIFIED UI POLISH START === */
 :root {
-  --canvas-bg: #080c16;
+  --canvas-bg: #090d16;
   --surface-card: #111827;
   --surface-subtle: #162033;
-  --surface-muted: #1d2940;
+  --surface-muted: #1e293b;
   --ink-primary: #f8fafc;
   --ink-secondary: #cbd5e1;
   --ink-muted: #94a3b8;
@@ -4122,7 +4122,6 @@ td {
   --brand-indigo: #6366f1;
   --brand-indigo-dark: #4f46e5;
   --brand-tint: rgba(99, 102, 241, 0.18);
-  --card-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
 }
 
 *,
@@ -4158,9 +4157,8 @@ body {
   gap: 18px;
 }
 
-/* Sidebar */
 .sidebar {
-  background: linear-gradient(180deg, #070b14 0%, #0c1322 100%);
+  background: #0b101d;
   border-right: 1px solid var(--line-soft);
   box-shadow: none;
   padding: 16px 12px 14px;
@@ -4196,24 +4194,21 @@ body {
 }
 
 .nav-item {
-  border-radius: 9px;
+  border-radius: 8px;
   padding: 8px 12px;
   color: var(--ink-muted);
 }
 
 .nav-item.active,
 .sidebar button.active {
-  background: linear-gradient(90deg, rgba(99, 102, 241, 0.28) 0%, rgba(79, 70, 229, 0.14) 100%) !important;
+  background: rgba(99, 102, 241, 0.2) !important;
   color: #ffffff !important;
-  border-color: rgba(129, 140, 248, 0.45) !important;
+  border-color: rgba(129, 140, 248, 0.4) !important;
   box-shadow: none !important;
 }
 
-/* Topbar */
 .topbar {
-  background: rgba(13, 19, 34, 0.92) !important;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: #0e1525 !important;
   border-bottom: 1px solid var(--line-soft) !important;
   box-shadow: none !important;
   padding: 13px 24px;
@@ -4240,7 +4235,11 @@ body {
 .trend-summary strong,
 .onboarding-kpi-value,
 .recruitment-kpi strong,
-.role-summary-card strong {
+.role-summary-card strong,
+.insight-item strong,
+.mini-breakdown-row strong,
+.status-summary-item strong,
+.breakdown-line strong {
   color: var(--ink-primary) !important;
 }
 
@@ -4259,8 +4258,17 @@ body {
 .onboarding-card-role,
 .onboarding-card-meta,
 .employee-meta,
+.insight-item p,
+.mini-breakdown-row,
+.status-summary-item span,
 th {
   color: var(--ink-muted) !important;
+}
+
+.stat-icon {
+  background: var(--surface-subtle) !important;
+  border: 1px solid var(--line-medium) !important;
+  color: #a5b4fc !important;
 }
 
 .global-search-bar {
@@ -4292,22 +4300,12 @@ th {
   cursor: pointer;
 }
 
-.topbar-action-btn:hover,
-.secondary-button:hover,
-.btn-secondary:hover:not(:disabled),
-.table-action-button:hover:not(:disabled),
-.audit-page-button:hover,
-.category-chip:hover {
-  background: var(--surface-muted) !important;
-  color: var(--ink-primary) !important;
-}
-
 .topbar-primary-btn,
 .btn-primary,
 .add-button,
 .save-button {
   height: 36px;
-  background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%) !important;
+  background: var(--brand-indigo) !important;
   border: 1px solid #818cf8 !important;
   color: #ffffff !important;
   padding: 0 14px;
@@ -4317,10 +4315,9 @@ th {
   white-space: nowrap;
 }
 
-/* KPI cards & panels */
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
   gap: 14px;
   margin-bottom: 18px;
 }
@@ -4339,7 +4336,7 @@ th {
   background: var(--surface-card) !important;
   border: 1px solid var(--line-soft) !important;
   border-radius: 12px;
-  box-shadow: var(--card-shadow);
+  box-shadow: none;
 }
 
 .stat-card,
@@ -4365,6 +4362,7 @@ th {
 .onboarding-card-item,
 .onboarding-milestone-pill,
 .insight-item,
+.insight-item.attention,
 .mini-breakdown-row,
 .conversion-item,
 .source-effectiveness-item,
@@ -4384,6 +4382,28 @@ th {
   box-shadow: none !important;
 }
 
+.data-quality-note,
+.insight-item.attention,
+.funnel-signal-card.attention,
+.funnel-insight.attention {
+  background: rgba(245, 158, 11, 0.08) !important;
+  border: 1px solid rgba(245, 158, 11, 0.28) !important;
+  color: var(--ink-secondary) !important;
+}
+
+.data-quality-note strong,
+.data-quality-list span {
+  color: #fbbf24 !important;
+}
+
+.data-quality-note > span {
+  color: var(--ink-muted) !important;
+}
+
+.data-quality-list span {
+  background: rgba(245, 158, 11, 0.16) !important;
+}
+
 .onboarding-card-item.active {
   background: var(--brand-tint) !important;
   border-color: rgba(129, 140, 248, 0.55) !important;
@@ -4397,7 +4417,6 @@ th {
   border-color: var(--line-soft) !important;
 }
 
-/* Tables */
 .table-container,
 .users-table-wrap {
   border-color: var(--line-soft) !important;
@@ -4424,11 +4443,6 @@ td,
   font-variant-numeric: tabular-nums;
 }
 
-tbody tr:hover {
-  background: rgba(255, 255, 255, 0.03) !important;
-}
-
-/* Inputs & selects */
 .input,
 .search-box,
 .filters select,
@@ -4448,18 +4462,6 @@ tbody tr:hover {
   color: var(--ink-primary) !important;
 }
 
-.input:focus,
-.filters select:focus,
-.search-box:focus-within,
-.form-field input:focus,
-.form-field select:focus,
-.form-field textarea:focus {
-  outline: none;
-  border-color: var(--brand-indigo) !important;
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.22) !important;
-}
-
-/* Progress bars */
 .bar-track,
 .goal-progress-track,
 .onboarding-progress-bar-wrapper {
