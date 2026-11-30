@@ -1273,25 +1273,24 @@ const [
       setLoading(true);
       setError("");
 
-      const employeeData = await apiRequest<Employee[]>("/employees?skip=0&limit=100");
-      const analyticsData = await apiRequest<Analytics>("/analytics/summary");
+      const [employeeData, analyticsData, candidatesData, usersData] = await Promise.all([
+        apiRequest<Employee[]>("/employees?skip=0&limit=100"),
+        apiRequest<Analytics>("/analytics/summary"),
+        role === "admin" || role === "hr"
+          ? apiRequest<Candidate[]>("/candidates?skip=0&limit=100")
+          : Promise.resolve([] as Candidate[]),
+        role === "admin"
+          ? apiRequest<AppUser[]>("/users")
+          : Promise.resolve([] as AppUser[]),
+      ]);
       setEmployees(employeeData);
       setAnalytics(analyticsData);
-            await loadGoals();
-
-      if (role === "admin" || role === "hr") {
-        setCandidates(await apiRequest<Candidate[]>("/candidates?skip=0&limit=100"));
-      } else {
-        setCandidates([]);
-      }
-
-      if (role === "admin") {
-        setUsers(await apiRequest<AppUser[]>("/users"));
-        await loadAuditLogs();
-      } else {
-        setUsers([]);
+      setCandidates(candidatesData);
+      setUsers(usersData);
+      if (role !== "admin") {
         setAuditLogs([]);
       }
+      void loadGoals();
     } catch (err) {
       console.error("HumaveliOS API error:", err);
       setError(err instanceof Error ? `${err.message} — API: ${API_URL}` : `Unable to connect to HumaveliOS API — API: ${API_URL}`);
