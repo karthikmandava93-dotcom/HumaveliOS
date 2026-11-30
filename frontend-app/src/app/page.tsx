@@ -153,6 +153,7 @@ export default function LandingPage() {
             <a href="#use-cases">Use cases</a>
             <a href="#security">Security</a>
             <a href="#faq">FAQ</a>
+            <a href="#contact">Contact</a>
           </nav>
 
           <div className="mkt-nav-actions">
@@ -393,6 +394,27 @@ export default function LandingPage() {
             </div>
           </div>
         </section>
+
+        {/* CONTACT US */}
+        <section id="contact" className="mkt-section" style={{ borderBottom: 0, paddingTop: 0 }}>
+          <div className="mkt-wrap">
+            <div className="mkt-card" style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "16px" }}>
+              <div>
+                <h2 style={{ margin: "0 0 6px", fontSize: "20px", letterSpacing: "-0.015em" }}>Contact Us</h2>
+                <p style={{ margin: 0, color: "#94a3b8", fontSize: "14px" }}>
+                  Questions about HumaveliOS, onboarding, or team access? Reach us directly at 
+                  <a href="mailto:contact.lagout@gmail.com" style={{ color: "#6ee7b7", textDecoration: "none", fontWeight: 600 }}>
+                    contact.lagout@gmail.com
+                  </a>
+                  .
+                </p>
+              </div>
+              <a href="mailto:contact.lagout@gmail.com" className="mkt-btn mkt-btn-secondary">
+                Email contact.lagout@gmail.com
+              </a>
+            </div>
+          </div>
+        </section>
       </main>
 
       <footer className="mkt-footer">
@@ -403,6 +425,7 @@ export default function LandingPage() {
           <div className="mkt-footer-links">
             <Link href="/privacy">Privacy Policy</Link>
             <Link href="/terms">Terms of Service</Link>
+            <a href="mailto:contact.lagout@gmail.com">Contact Us</a>
             <Link href="/login">Sign In</Link>
           </div>
         </div>

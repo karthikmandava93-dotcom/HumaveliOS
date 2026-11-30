@@ -14,5 +14,5 @@
 
 ## Placeholders to Replace Before Launch
 1. **Demo Booking Link:** Set `NEXT_PUBLIC_DEMO_URL` to your Calendly / Cal.com scheduling link.
-2. **Contact Emails:** Replace `founders@humavelios.cv`, `privacy@humavelios.cv`, and `legal@humavelios.cv` in `src/app/page.tsx`, `src/app/privacy/page.tsx`, and `src/app/terms/page.tsx` with your monitored inboxes.
+2. **Contact Emails:** Replace `contact.lagout@gmail.com`, `privacy@humavelios.cv`, and `legal@humavelios.cv` in `src/app/page.tsx`, `src/app/privacy/page.tsx`, and `src/app/terms/page.tsx` with your monitored inboxes.
 3. **Sample Metrics in Hero Mockup:** Update the illustrative numbers (`142` Active Workforce, `96.4%` Retention Rate) in `src/app/page.tsx` or swap in a static `next/image` capture if desired.

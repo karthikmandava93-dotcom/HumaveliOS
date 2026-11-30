@@ -21,7 +21,7 @@ export default function TermsPage() {
         </p>
         <h2>Account Responsibilities</h2>
         <p style={{ color: "#94a3b8" }}>
-          Workspace administrators are responsible for assigning appropriate user roles and safeguarding login credentials. Contact legal@humavelios.cv with questions.
+          Workspace administrators are responsible for assigning appropriate user roles and safeguarding login credentials. Contact contact.lagout@gmail.com with questions.
         </p>
       </main>
     </div>

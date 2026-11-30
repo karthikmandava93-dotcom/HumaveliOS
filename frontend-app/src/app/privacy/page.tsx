@@ -21,7 +21,7 @@ export default function PrivacyPage() {
         </p>
         <h2>Access &amp; Security</h2>
         <p style={{ color: "#94a3b8" }}>
-          Access is restricted by role-based permissions (Admin, HR, Manager, Employee) and transmitted over encrypted HTTPS connections. Contact privacy@humavelios.cv for data export or deletion inquiries.
+          Access is restricted by role-based permissions (Admin, HR, Manager, Employee) and transmitted over encrypted HTTPS connections. Contact contact.lagout@gmail.com for data export or deletion inquiries.
         </p>
       </main>
     </div>
