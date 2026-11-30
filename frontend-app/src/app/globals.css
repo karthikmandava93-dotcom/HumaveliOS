@@ -4109,6 +4109,23 @@ td {
 }
 
 /* === HUMAVELIOS UNIFIED UI POLISH START === */
+:root {
+  --bg-canvas: #eef2f7;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f8fafc;
+  --bg-tint: #f4f7fb;
+  --border-hairline: rgba(15, 23, 42, 0.08);
+  --border-subtle: rgba(15, 23, 42, 0.13);
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --accent-primary: #4f46e5;
+  --accent-primary-hover: #4338ca;
+  --accent-soft: #eef2ff;
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 18px rgba(15, 23, 42, 0.035);
+  --shadow-elevated: 0 10px 28px rgba(15, 23, 42, 0.08);
+}
+
 *,
 *::before,
 *::after {
@@ -4116,8 +4133,8 @@ td {
 }
 
 body {
-  background: #e9eef5;
-  color: #0f172a;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
@@ -4132,35 +4149,35 @@ body {
 
 .app-layout {
   overflow-x: clip;
-  background: #e9eef5;
+  background: var(--bg-canvas);
 }
 
 .dashboard-content {
-  background: #e9eef5;
+  background: var(--bg-canvas);
 }
 
 .content-area {
-  padding: 20px 24px 44px;
-  gap: 18px;
+  padding: 22px 26px 48px;
+  gap: 20px;
 }
 
-/* Executive dark slate sidebar */
+/* Modern SaaS sidebar */
 .sidebar {
-  background: linear-gradient(180deg, #090e1a 0%, #0f172a 55%, #111c33 100%);
-  border-right: 1px solid rgba(148, 163, 184, 0.16);
-  box-shadow: 2px 0 14px rgba(15, 23, 42, 0.08);
-  padding: 16px 12px 14px;
+  background: linear-gradient(180deg, #0b1020 0%, #111827 60%, #0f172a 100%);
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 4px 0 24px rgba(15, 23, 42, 0.08);
+  padding: 18px 12px 14px;
 }
 
 .sidebar:not(.sidebar-collapsed) {
-  width: 248px;
-  min-width: 248px;
+  width: 252px;
+  min-width: 252px;
 }
 
 .sidebar.sidebar-collapsed {
   width: 72px;
   min-width: 72px;
-  padding: 16px 8px 14px;
+  padding: 18px 8px 14px;
 }
 
 .sidebar.sidebar-collapsed .sidebar-brand {
@@ -4182,7 +4199,7 @@ body {
 }
 
 .brand-logo {
-  box-shadow: 0 2px 10px rgba(37, 99, 235, 0.35);
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.35);
 }
 
 .brand-subtitle {
@@ -4190,32 +4207,34 @@ body {
 }
 
 .nav-item {
-  border-radius: 8px;
-  padding: 8px 11px;
+  border-radius: 9px;
+  padding: 9px 12px;
   font-weight: 500;
 }
 
 .nav-item-badge {
-  background: rgba(59, 130, 246, 0.2);
-  color: #93c5fd;
-  border: 1px solid rgba(96, 165, 250, 0.35);
+  background: rgba(99, 102, 241, 0.2);
+  color: #c7d2fe;
+  border: 1px solid rgba(129, 140, 248, 0.35);
   box-shadow: none;
 }
 
 .nav-item.active,
 .sidebar button.active {
-  background: linear-gradient(90deg, rgba(37, 99, 235, 0.32) 0%, rgba(79, 70, 229, 0.18) 100%) !important;
+  background: linear-gradient(90deg, rgba(79, 70, 229, 0.32) 0%, rgba(99, 102, 241, 0.16) 100%) !important;
   color: #ffffff !important;
-  border-color: rgba(96, 165, 250, 0.45) !important;
+  border-color: rgba(129, 140, 248, 0.45) !important;
   box-shadow: none !important;
 }
 
-/* Crisp top header bar */
+/* Executive topbar */
 .topbar {
-  background: linear-gradient(180deg, #ffffff 0%, #f8faff 100%);
-  border-bottom: 1px solid #d5dfec;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
-  padding: 13px 24px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--border-hairline);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  padding: 14px 26px;
   gap: 16px;
 }
 
@@ -4226,129 +4245,101 @@ body {
 }
 
 .topbar-title-row h1 {
-  font-size: 18px;
+  font-size: 19px;
   font-weight: 700;
-  letter-spacing: -0.02em;
-  color: #0f172a;
+  letter-spacing: -0.025em;
+  color: var(--text-primary);
 }
 
 .topbar-desc {
-  color: #64748b;
+  color: var(--text-muted);
   font-size: 12px;
 }
 
 .global-search-bar {
-  background: #f1f5f9;
-  border: 1px solid #cbd5e1;
-  border-radius: 9px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
   padding: 6px 12px;
 }
 
 .topbar-action-btn {
   height: 36px;
   padding: 0 13px;
-  border-radius: 8px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  color: #1e293b;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .topbar-action-btn:hover {
-  background: #f1f5f9;
-  border-color: #94a3b8;
+  background: var(--bg-subtle);
+  border-color: rgba(15, 23, 42, 0.22);
+  color: var(--text-primary);
 }
 
 .topbar-primary-btn {
   height: 36px;
-  background: linear-gradient(135deg, #2563eb 0%, #3b82f6 100%);
-  border: 1px solid #1d4ed8;
+  background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%);
+  border: 1px solid #4338ca;
   color: #ffffff;
-  padding: 0 14px;
-  border-radius: 8px;
+  padding: 0 15px;
+  border-radius: 9px;
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
-  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.24);
+  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.25);
   transition: background 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
 
 .topbar-primary-btn:hover {
-  background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%);
+  background: linear-gradient(135deg, #4338ca 0%, #4f46e5 100%);
   transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
+  box-shadow: 0 6px 14px rgba(79, 70, 229, 0.3);
 }
 
-/* All KPI grids across Overview, Onboarding, Recruitment & Users */
+/* Modern SaaS KPI cards */
 .stats-grid,
 .onboarding-kpis,
 .recruitment-kpi-grid,
 .role-summary-grid,
 .lifecycle-kpi-grid {
   min-width: 0;
-  gap: 14px;
-  margin-bottom: 18px;
+  gap: 16px;
+  margin-bottom: 20px;
 }
 
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
 }
 
 .stat-card,
 .onboarding-kpi-card,
 .recruitment-kpi,
 .role-summary-card {
+  position: relative;
   min-width: 0;
-  background: linear-gradient(180deg, #ffffff 0%, #f8faff 100%);
-  border: 1px solid #d5dfec;
-  border-top: 3px solid #2563eb;
-  border-radius: 12px;
-  padding: 16px 18px;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.stats-grid .stat-card:nth-child(2),
-.onboarding-kpis .onboarding-kpi-card:nth-child(2),
-.recruitment-kpi-grid .recruitment-kpi:nth-child(2),
-.role-summary-grid .role-summary-card:nth-child(2) {
-  border-top-color: #10b981;
-  background: linear-gradient(180deg, #ffffff 0%, #f5fcf8 100%);
-}
-
-.stats-grid .stat-card:nth-child(3),
-.onboarding-kpis .onboarding-kpi-card:nth-child(3),
-.recruitment-kpi-grid .recruitment-kpi:nth-child(3),
-.role-summary-grid .role-summary-card:nth-child(3) {
-  border-top-color: #6366f1;
-  background: linear-gradient(180deg, #ffffff 0%, #f7f8ff 100%);
-}
-
-.stats-grid .stat-card:nth-child(4),
-.onboarding-kpis .onboarding-kpi-card:nth-child(4),
-.recruitment-kpi-grid .recruitment-kpi:nth-child(4),
-.role-summary-grid .role-summary-card:nth-child(4) {
-  border-top-color: #f59e0b;
-  background: linear-gradient(180deg, #ffffff 0%, #fffaf2 100%);
-}
-
-.stats-grid .stat-card:nth-child(5),
-.recruitment-kpi-grid .recruitment-kpi:nth-child(5) {
-  border-top-color: #0ea5e9;
-  background: linear-gradient(180deg, #ffffff 0%, #f4fafe 100%);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+  padding: 18px 20px;
+  box-shadow: var(--shadow-card);
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
 }
 
 .stat-card:hover,
 .onboarding-kpi-card:hover,
 .recruitment-kpi:hover,
 .role-summary-card:hover {
-  border-color: #b4c5dc;
-  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.07);
+  transform: translateY(-1px);
+  border-color: var(--border-subtle);
+  box-shadow: var(--shadow-elevated);
 }
 
 .stat-label,
@@ -4358,7 +4349,7 @@ body {
 .role-summary-card span {
   font-size: 12px;
   font-weight: 600;
-  color: #475569;
+  color: var(--text-muted);
 }
 
 .stat-value,
@@ -4369,30 +4360,30 @@ body {
 .recruitment-kpi strong,
 .role-summary-card strong {
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
 }
 
 .stat-value {
-  margin-top: 8px;
-  font-size: 28px;
+  margin-top: 10px;
+  font-size: 30px;
   font-weight: 700;
-  line-height: 1.1;
-  color: #0f172a;
+  line-height: 1.05;
+  color: var(--text-primary);
 }
 
-/* Main panels & nested sub-cards across all tabs */
+/* Panels, insights, and nested cards */
 .panel,
 .onboarding-sidebar-panel,
 .onboarding-detail-panel {
   min-width: 0;
-  background: #ffffff;
-  border: 1px solid #d5dfec;
-  border-radius: 12px;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+  box-shadow: var(--shadow-card);
 }
 
 .panel {
-  padding: 20px 22px;
+  padding: 22px 24px;
 }
 
 .employee-panel,
@@ -4403,23 +4394,34 @@ body {
 .panel .panel,
 .pipeline-stage,
 .onboarding-card-item,
-.onboarding-milestone-pill,
-.insight-item {
-  background: #f4f7fb;
-  border: 1px solid #cbd5e1;
+.onboarding-milestone-pill {
+  background: var(--bg-tint);
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
   box-shadow: none;
 }
 
 .panel .panel:hover,
 .pipeline-stage:hover,
 .onboarding-card-item:hover {
-  background: #eaf0f8;
-  border-color: #94a3b8;
+  background: #edf2f9;
+  border-color: var(--border-subtle);
 }
 
 .onboarding-card-item.active {
-  background: #eff6ff;
-  border-color: #2563eb;
+  background: var(--accent-soft);
+  border-color: rgba(79, 70, 229, 0.35);
+}
+
+.insight-item {
+  background: linear-gradient(135deg, #f8faff 0%, #f3f6fc 100%);
+  border: 1px solid rgba(79, 70, 229, 0.12);
+  border-radius: 12px;
+}
+
+.insight-item.attention {
+  background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);
+  border-color: rgba(217, 119, 6, 0.24);
 }
 
 .mini-breakdown-row,
@@ -4427,38 +4429,39 @@ body {
 .source-effectiveness-item,
 .status-summary-item,
 .audit-summary {
-  background: #f1f5f9;
-  border: 1px solid #d5dfec;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
 }
 
 .panel-header,
 .onboarding-panel-header,
 .onboarding-detail-header {
-  margin-bottom: 16px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid #e2e8f0;
+  margin-bottom: 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-hairline);
 }
 
 .panel-header h2,
 .onboarding-detail-header h2 {
   font-size: 16px;
   font-weight: 700;
-  letter-spacing: -0.015em;
-  color: #0f172a;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
 }
 
 .panel-header p,
 .muted {
-  color: #64748b;
+  color: var(--text-muted);
 }
 
-/* Sleeker progress bars */
+/* Sleek modern progress bars */
 .bar-track,
 .goal-progress-track,
 .onboarding-progress-bar-wrapper {
   height: 6px;
   border-radius: 999px;
-  background: #e2e8f0;
+  background: #e6ecf4;
 }
 
 .status-progress {
@@ -4474,10 +4477,17 @@ body {
   border-radius: 999px;
 }
 
-/* Cleaner tables & pills */
+/* Tables & badges */
 thead {
-  background: #f1f5f9;
-  border-bottom: 1px solid #cbd5e1;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+th {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
 }
 
 tbody tr:hover {
@@ -4485,7 +4495,7 @@ tbody tr:hover {
 }
 
 td {
-  border-top: 1px solid #e2e8f0;
+  border-top: 1px solid var(--border-hairline);
   font-variant-numeric: tabular-nums;
 }
 
@@ -4497,7 +4507,7 @@ td {
   letter-spacing: 0.01em;
 }
 
-/* Shared button & form tokens */
+/* Buttons & inputs */
 .btn {
   height: 36px;
   display: inline-flex;
@@ -4505,7 +4515,7 @@ td {
   justify-content: center;
   gap: 6px;
   padding: 0 14px;
-  border-radius: 8px;
+  border-radius: 9px;
   font-size: 12.5px;
   font-weight: 600;
   line-height: 1.2;
@@ -4520,44 +4530,43 @@ td {
 }
 
 .btn-primary {
-  background: #2563eb;
+  background: var(--accent-primary);
   color: #ffffff;
-  border-color: #1d4ed8;
+  border-color: var(--accent-primary-hover);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: #1d4ed8;
+  background: var(--accent-primary-hover);
 }
 
 .btn-secondary {
-  background: #f8fafc;
-  color: #1e293b;
-  border-color: #cbd5e1;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  border-color: var(--border-subtle);
 }
 
 .btn-secondary:hover:not(:disabled) {
-  background: #eef2f7;
-  border-color: #94a3b8;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
 }
 
 .input {
   min-height: 36px;
   appearance: auto;
-  background: #f8fafc;
-  color: #0f172a;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
   padding: 6px 10px;
   font-size: 12.5px;
   line-height: 1.4;
-  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .input:focus {
   outline: none;
-  background: #ffffff;
-  border-color: #2563eb;
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.14);
 }
 
 textarea.input {
@@ -4573,8 +4582,8 @@ textarea.input {
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
-  background: #e0ecff;
-  color: #1d4ed8;
+  background: var(--accent-soft);
+  color: var(--accent-primary);
 }
 
 @media (max-width: 760px) {
@@ -4583,7 +4592,7 @@ textarea.input {
   }
 
   .content-area {
-    padding: 16px 14px 32px;
+    padding: 16px 14px 36px;
   }
 }
 /* === HUMAVELIOS UNIFIED UI POLISH END === */
