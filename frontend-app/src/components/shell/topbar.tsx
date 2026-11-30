@@ -112,7 +112,8 @@ export function Topbar({ onOpenMobileNav, onOpenCommand }: TopbarProps) {
           </Button>
         )}
       </div>  <ThemeToggle />
-      <button
+        </div>
+        <button
           type="button"
           onClick={onOpenMobileNav}
           aria-label="Open navigation menu"
