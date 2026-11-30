@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import * as React from "react";
 import Link from "next/link";
@@ -9,6 +9,7 @@ import { useAuth } from "@/components/providers/app-providers";
 import { Button } from "@/components/ui/button";
 import { formatRelativeTime } from "@/lib/utils";
 import type { NotificationItem } from "@/types/domain";
+import { ThemeToggle } from "@/components/ui/theme-toggle";
 
 const INITIAL_NOTIFICATIONS: NotificationItem[] = [
   {
@@ -179,7 +180,8 @@ export function Topbar({ onOpenMobileNav, onOpenCommand }: TopbarProps) {
             <span className="hidden sm:inline">{currentNav.primaryAction.label}</span>
           </Button>
         )}
-      </div>
+      </div>  <ThemeToggle />
+
     </header>
   );
 }
