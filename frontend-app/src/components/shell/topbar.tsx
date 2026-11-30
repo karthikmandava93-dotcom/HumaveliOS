@@ -111,7 +111,8 @@ export function Topbar({ onOpenMobileNav, onOpenCommand }: TopbarProps) {
             <span className="hidden sm:inline">{currentNav.primaryAction.label}</span>
           </Button>
         )}
-      </div>  <ThemeToggle />
+      </div>
+        <ThemeToggle />
         </div>
         <button
           type="button"
@@ -121,7 +122,7 @@ export function Topbar({ onOpenMobileNav, onOpenCommand }: TopbarProps) {
         >
           <Menu className="h-4 w-4" />
         </button>
-
+        </div>
         <nav aria-label="Breadcrumb" className="min-w-0">
           <ol className="flex items-center gap-1.5 text-sm">
             <li className="hidden sm:inline text-muted-foreground">
