@@ -15,7 +15,48 @@ export const ALLOWED_STATUS_TRANSITIONS: Record<EmployeeStatus, EmployeeStatus[]
   Exited: [],
 };
 
-export type EmploymentType = "Full-Time" | "Part-Time" | "Contract" | "Intern";
+export const DEPARTMENTS = [
+  "Engineering",
+  "Product",
+  "Design",
+  "People & Ops",
+  "Sales",
+] as const;
+
+export const LOCATIONS = ["Bengaluru", "Pune", "Hyderabad"] as const;
+
+export const EMPLOYMENT_TYPES = [
+  "Full-Time",
+  "Part-Time",
+  "Contract",
+  "Intern",
+] as const;
+
+export const DESIGNATIONS = [
+  "VP of Engineering",
+  "Engineering Manager",
+  "Staff Engineer",
+  "Senior Backend Engineer",
+  "Frontend Engineer",
+  "QA Engineer",
+  "Head of Product",
+  "Senior Product Manager",
+  "Product Manager",
+  "Lead Product Designer",
+  "Product Designer",
+  "Head of People",
+  "People Operations Partner",
+  "Talent Acquisition Lead",
+  "VP of Sales",
+  "Account Executive",
+  "Customer Success Manager",
+  "Engineering Intern",
+] as const;
+
+export type Department = (typeof DEPARTMENTS)[number];
+export type WorkLocation = (typeof LOCATIONS)[number];
+export type EmploymentType = (typeof EMPLOYMENT_TYPES)[number];
+export type Designation = (typeof DESIGNATIONS)[number];
 
 export type CandidateStage =
   | "Applied"
@@ -41,6 +82,22 @@ export interface SessionUser {
   avatarInitials: string;
 }
 
+export interface EmployeeDocument {
+  id: string;
+  title: string;
+  category: "Contract" | "Policy" | "Tax" | "Review";
+  uploadedAt: string;
+  sizeLabel: string;
+}
+
+export interface EmployeeTimelineEvent {
+  id: string;
+  date: string;
+  title: string;
+  description: string;
+  actor: string;
+}
+
 export interface Employee {
   id: string;
   employeeCode: string;
@@ -56,9 +113,23 @@ export interface Employee {
   dateOfJoining: string;
   exitDate: string | null;
   exitReason: string | null;
-  performanceScore: number | null;
+  performanceScore: number | null; // null = Not rated (never 0)
   compensationBand: string | null;
+  baseSalaryInr: number | null;
   skills: string[];
+  documents?: EmployeeDocument[];
+  timeline?: EmployeeTimelineEvent[];
+}
+
+export interface WorkspaceUser {
+  id: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  employeeId: string | null;
+  active: boolean;
+  createdAt: string;
+  lastLoginAt: string | null;
 }
 
 export interface Candidate {
@@ -69,7 +140,7 @@ export interface Candidate {
   department: string;
   location: string;
   stage: CandidateStage;
-  source: string;
+  source: "LinkedIn" | "Referral" | "Careers Page" | "Agency" | "GitHub";
   appliedAt: string;
   updatedAt: string;
   resumeUrl: string | null;
@@ -83,7 +154,7 @@ export interface PerformanceGoal {
   employeeName: string;
   department: string;
   title: string;
-  category: string;
+  category: "Delivery" | "Quality" | "Customer" | "Growth" | "Operations";
   cycle: string;
   priority: GoalPriority;
   progress: number;
@@ -105,6 +176,27 @@ export interface FrictionFinding {
   dueDate: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  actorEmail: string;
+  action: string;
+  module:
+    | "Employees"
+    | "Users & Access"
+    | "Recruitment"
+    | "Performance"
+    | "Friction Radar"
+    | "Onboarding"
+    | "Lifecycle"
+    | "Settings";
+  target: string;
+  summary: string;
+  before?: Record<string, unknown> | null;
+  after?: Record<string, unknown> | null;
+  ipAddress: string;
 }
 
 export interface NotificationItem {
