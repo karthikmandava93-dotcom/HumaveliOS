@@ -122,7 +122,7 @@ export default function LandingPage() {
     "@type": "Organization",
     name: "HumaveliOS",
     url: SITE_URL,
-    logo: `${SITE_URL}/icon.svg`,
+    logo: `${SITE_URL}/humavelios-logo.png`,
     description:
       "HumaveliOS is a people, work, and operational-intelligence workspace for growing teams.",
   };
@@ -141,9 +141,14 @@ export default function LandingPage() {
       <header className="mkt-nav">
         <div className="mkt-wrap mkt-nav-inner">
           <Link href="/" className="mkt-brand" aria-label="HumaveliOS Home">
-            <span className="mkt-brand-mark" aria-hidden="true">
-              H
-            </span>
+            <Image
+              src="/humavelios-logo.png"
+              alt="HumaveliOS"
+              width={30}
+              height={30}
+              priority
+              style={{ borderRadius: "7px", objectFit: "cover" }}
+            />
             <span>HumaveliOS</span>
           </Link>
 
