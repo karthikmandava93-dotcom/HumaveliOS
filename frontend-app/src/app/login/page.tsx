@@ -15,6 +15,11 @@ const AUTH_USER_KEY = "peopleos_auth_user";
 
 export default function LoginPage() {
   const router = useRouter();
+
+  useEffect(() => {
+    void fetch(`${API_URL}/health`, { cache: "no-store" }).catch(() => {});
+  }, []);
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
