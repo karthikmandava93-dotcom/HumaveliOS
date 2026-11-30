@@ -112,6 +112,122 @@ export function Topbar({ onOpenMobileNav, onOpenCommand }: TopbarProps) {
           </Button>
         )}
       </div>
+        </div>
+        <button
+          type="button"
+          onClick={onOpenMobileNav}
+          aria-label="Open navigation menu"
+          className="flex h-8 w-8 items-center justify-center rounded-md border border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-foreground lg:hidden"
+        >
+          <Menu className="h-4 w-4" />
+        </button>
+        </div>
+        <nav aria-label="Breadcrumb" className="min-w-0">
+          <ol className="flex items-center gap-1.5 text-sm">
+            <li className="hidden sm:inline text-muted-foreground">
+              {currentNav.group}
+            </li>
+            <li className="hidden sm:inline text-muted-foreground/60" aria-hidden="true">
+              /
+            </li>
+            <li className="truncate font-semibold text-foreground" aria-current="page">
+              {currentNav.label}
+            </li>
+          </ol>
+        </nav>
+      </div>
+
+      <button
+        type="button"
+        onClick={onOpenCommand}
+        aria-label="Search workspace (Ctrl+K)"
+        className="hidden md:flex w-full max-w-xs items-center justify-between gap-2 rounded-md border border-border bg-surface-subtle px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+      >
+        <span className="flex items-center gap-2 truncate">
+          <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          Search people, candidates, goals...
+        </span>
+        <kbd className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] font-medium">
+          ⌘K
+        </kbd>
+      </button>
+
+      <div className="flex items-center gap-2">
+        <span
+          className="hidden xl:inline-flex items-center gap-1.5 text-xs text-muted-foreground mr-1"
+          title={`Last synced at ${lastSyncedAt.toLocaleTimeString()}`}
+        >
+          <span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden="true" />
+          Synced {formatRelativeTime(lastSyncedAt)}
+        </span>
+
+        <button
+          type="button"
+          onClick={onOpenCommand}
+          aria-label="Open search"
+          className="flex h-9 w-9 items-center justify-center rounded-md border border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-foreground md:hidden"
+        >
+          <Search className="h-4 w-4" />
+        </button>
+
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setNotifOpen((prev) => !prev)}
+            aria-label={`Notifications (${unreadCount} unread)`}
+            aria-expanded={notifOpen}
+            className="relative flex h-9 w-9 items-center justify-center rounded-md border border-border bg-surface text-muted-foreground transition-colors hover:bg-surface-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <Bell className="h-4 w-4" />
+            {unreadCount > 0 && (
+              <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-primary" />
+            )}
+          </button>
+      <div className="ml-auto flex items-center gap-2">
+        <ThemeToggle />
+        <button
+                    type="button"
+                    onClick={markAllRead}
+                    className="text-xs font-medium text-primary hover:underline"
+                  >
+                    Mark all read
+                  </button>
+                )}
+              </div>
+              <ul className="mt-1 space-y-1 max-h-64 overflow-y-auto">
+                {notifications.map((item) => (
+                  <li key={item.id}>
+                    <Link
+                      href={item.href}
+                      onClick={() => setNotifOpen(false)}
+                      className="block rounded-md p-2 transition-colors hover:bg-surface-subtle"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-foreground">
+                          {item.title}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground">
+                          {formatRelativeTime(item.createdAt)}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        {item.description}
+                      </p>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+
+        {currentNav.primaryAction && (
+          <Button size="sm" onClick={triggerPrimaryAction}>
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">{currentNav.primaryAction.label}</span>
+          </Button>
+        )}
+      </div>
         <ThemeToggle />
         </div>
         <button
@@ -184,6 +300,8 @@ export function Topbar({ onOpenMobileNav, onOpenCommand }: TopbarProps) {
               <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-primary" />
             )}
           </button>
+      </div>
+
 
     </header>
   );
