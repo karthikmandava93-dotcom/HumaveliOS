@@ -4497,4 +4497,52 @@ td,
     padding: 16px 14px 32px;
   }
 }
+
+/* Clean progress bars and dark count pills */
+.bar-track,
+.goal-progress-track,
+.onboarding-progress-bar-wrapper {
+  height: 5px !important;
+  border-radius: 999px !important;
+  background: rgba(148, 163, 184, 0.14) !important;
+  overflow: hidden !important;
+}
+
+.status-progress {
+  height: 6px !important;
+  border-radius: 999px !important;
+  background: rgba(148, 163, 184, 0.14) !important;
+  overflow: hidden !important;
+}
+
+.bar-fill,
+.goal-progress-fill,
+.onboarding-progress-bar-fill,
+.status-progress-active {
+  height: 100% !important;
+  min-width: 0 !important;
+  border-radius: 999px !important;
+  transition: width 0.25s ease !important;
+}
+
+.bar-fill[style*="width: 0%"],
+.bar-fill[style*="width:0%"],
+.goal-progress-fill[style*="width: 0%"],
+.goal-progress-fill[style*="width:0%"] {
+  width: 0 !important;
+  opacity: 0 !important;
+}
+
+.chart-item-top strong,
+.funnel-stage-row-top strong {
+  background: #1e293b !important;
+  color: #f8fafc !important;
+  border: 1px solid rgba(148, 163, 184, 0.2) !important;
+  border-radius: 6px !important;
+  padding: 2px 8px !important;
+  min-width: 26px !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  font-variant-numeric: tabular-nums !important;
+}
 /* === HUMAVELIOS UNIFIED UI POLISH END === */
