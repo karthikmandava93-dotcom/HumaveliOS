@@ -1,4 +1,4 @@
-﻿import {
+import {
   SEED_AUDIT_LOGS,
   SEED_CANDIDATES,
   SEED_EMPLOYEES,
@@ -79,4 +79,7 @@ export function appendAudit(
 export function resetStoreToSeed(): WorkspaceStoreState {
   const fresh = getDefaultState();
   return saveStore(fresh);
+}
+export function resetStore(): WorkspaceStoreState {
+  return resetStoreToSeed();
 }
