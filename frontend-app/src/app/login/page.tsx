@@ -54,6 +54,34 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
+      const provisioned = authenticateProvisionedUser(identifier, password);
+      if (provisioned) {
+        const initials =
+          provisioned.name
+            .split(" ")
+            .filter(Boolean)
+            .slice(0, 2)
+            .map((part) => part[0]?.toUpperCase() ?? "")
+            .join("") || "HV";
+
+        document.cookie = "humavelios_session=1; Path=/; Max-Age=604800; SameSite=Lax";
+        localStorage.setItem(AUTH_TOKEN_KEY, `local-session-${provisioned.id}`);
+        localStorage.setItem(
+          AUTH_USER_KEY,
+          JSON.stringify({
+            id: provisioned.id,
+            email: provisioned.email,
+            name: provisioned.name,
+            role: provisioned.role,
+            employeeId: provisioned.employeeId,
+            avatarInitials: initials,
+          })
+        );
+        window.dispatchEvent(new Event("humavelios:auth-changed"));
+        router.replace("/app");
+        return;
+      }
+
       const response = await fetch(`${API_URL}/auth/login`, {
         method: "POST",
         headers: {
@@ -73,32 +101,7 @@ export default function LoginPage() {
         document.cookie = "humavelios_session=1; Path=/; Max-Age=604800; SameSite=Lax";
         localStorage.setItem(AUTH_TOKEN_KEY, data.access_token);
         localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
-        router.replace("/app");
-        return;
-      }
-
-      const provisioned = authenticateProvisionedUser(identifier, password);
-      if (provisioned) {
-        const initials = provisioned.name
-          .split(" ")
-          .filter(Boolean)
-          .slice(0, 2)
-          .map((part) => part[0]?.toUpperCase() ?? "")
-          .join("") || "HV";
-
-        document.cookie = "humavelios_session=1; Path=/; Max-Age=604800; SameSite=Lax";
-        localStorage.setItem(AUTH_TOKEN_KEY, `local-session-${provisioned.id}`);
-        localStorage.setItem(
-          AUTH_USER_KEY,
-          JSON.stringify({
-            id: provisioned.id,
-            email: provisioned.email,
-            name: provisioned.name,
-            role: provisioned.role,
-            employeeId: provisioned.employeeId,
-            avatarInitials: initials,
-          })
-        );
+        window.dispatchEvent(new Event("humavelios:auth-changed"));
         router.replace("/app");
         return;
       }
@@ -811,4 +814,5 @@ async function handleForgotPassword(event: FormEvent<HTMLFormElement>) {
     </>
   );
 }
+
 

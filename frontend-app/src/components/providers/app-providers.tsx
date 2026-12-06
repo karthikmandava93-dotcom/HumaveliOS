@@ -4,6 +4,7 @@ import * as React from "react";
 import { ThemeProvider } from "next-themes";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "sonner";
+import { loadStore } from "@/lib/store";
 import type { SessionUser, UserRole } from "@/types/domain";
 
 const AUTH_TOKEN_KEY = "peopleos_access_token";
@@ -38,27 +39,45 @@ function parseStoredUser(): SessionUser {
   try {
     const raw = localStorage.getItem(AUTH_USER_KEY);
     if (!raw) return DEFAULT_USER;
-    const parsed = JSON.parse(raw) as { email?: string; role?: string; name?: string; id?: string };
-    const email = parsed.email || DEFAULT_USER.email;
-    const role = (["admin", "hr", "manager", "employee"].includes(
-      (parsed.role || "").toLowerCase()
-    )
-      ? (parsed.role || "admin").toLowerCase()
+    const parsed = JSON.parse(raw) as {
+      id?: string;
+      email?: string;
+      role?: string;
+      name?: string;
+      employeeId?: string | null;
+      employee_id?: string | null;
+    };
+
+    const store = loadStore();
+    const workspaceMatch = store.users.find(
+      (u) =>
+        (parsed.id && u.id === parsed.id) ||
+        (parsed.email && u.email.toLowerCase() === parsed.email.toLowerCase())
+    );
+
+    const email = workspaceMatch?.email || parsed.email || DEFAULT_USER.email;
+    const rawRole = (workspaceMatch?.role || parsed.role || "admin").toLowerCase();
+    const role = (["admin", "hr", "manager", "employee"].includes(rawRole)
+      ? rawRole
       : "admin") as UserRole;
-    const name = parsed.name || email.split("@")[0];
-    const initials = name
-      .split(/[\s._-]+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((part) => part[0]?.toUpperCase() ?? "")
-      .join("") || "U";
+    const name = workspaceMatch?.name || parsed.name || email.split("@")[0];
+    const employeeId =
+      workspaceMatch?.employeeId ?? parsed.employeeId ?? parsed.employee_id ?? null;
+
+    const initials =
+      name
+        .split(/[\s._-]+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((part) => part[0]?.toUpperCase() ?? "")
+        .join("") || "U";
 
     return {
-      id: parsed.id || DEFAULT_USER.id,
+      id: workspaceMatch?.id || parsed.id || DEFAULT_USER.id,
       email,
       name,
       role,
-      employeeId: null,
+      employeeId,
       avatarInitials: initials,
     };
   } catch {
@@ -84,7 +103,14 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   const [lastSyncedAt, setLastSyncedAt] = React.useState<Date>(() => new Date());
 
   React.useEffect(() => {
-    setUser(parseStoredUser());
+    const syncUser = () => setUser(parseStoredUser());
+    syncUser();
+    window.addEventListener("storage", syncUser);
+    window.addEventListener("humavelios:auth-changed", syncUser);
+    return () => {
+      window.removeEventListener("storage", syncUser);
+      window.removeEventListener("humavelios:auth-changed", syncUser);
+    };
   }, []);
 
   const markSynced = React.useCallback(() => {
