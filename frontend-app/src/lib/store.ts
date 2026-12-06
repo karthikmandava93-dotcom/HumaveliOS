@@ -1,4 +1,4 @@
-import {
+﻿import {
   SEED_AUDIT_LOGS,
   SEED_CANDIDATES,
   SEED_EMPLOYEES,
@@ -74,6 +74,37 @@ export function appendAudit(
     ipAddress: "127.0.0.1",
   };
   return [record, ...state.auditLogs].slice(0, 500);
+}
+
+export function authenticateProvisionedUser(
+  identifier: string,
+  password: string
+): WorkspaceUser | null {
+  const cleanId = identifier.trim().toLowerCase();
+  if (!cleanId || !password) return null;
+  const state = loadStore();
+  const matched = state.users.find((u) => {
+    if (!u.active || !u.initialPassword) return false;
+    const byEmail = u.email.toLowerCase() === cleanId;
+    const byEmpId = (u.employeeId ?? "").toLowerCase() === cleanId;
+    return (byEmail || byEmpId) && u.initialPassword === password;
+  });
+  if (!matched) return null;
+
+  const updatedUser: WorkspaceUser = {
+    ...matched,
+    lastLoginAt: new Date().toISOString(),
+  };
+  const users = state.users.map((u) => (u.id === matched.id ? updatedUser : u));
+  const auditLogs = appendAudit(state, {
+    actorEmail: updatedUser.email,
+    action: "USER_LOGIN",
+    module: "Users & Access",
+    target: updatedUser.employeeId ? `${updatedUser.email} (${updatedUser.employeeId})` : updatedUser.email,
+    summary: "Signed in with assigned workspace credentials.",
+  });
+  saveStore({ ...state, users, auditLogs });
+  return updatedUser;
 }
 
 export function resetStoreToSeed(): WorkspaceStoreState {

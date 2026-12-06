@@ -1,7 +1,8 @@
-"use client";
+﻿"use client";
 
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { authenticateProvisionedUser } from "@/lib/store";
 
 const API_URL = (
   process.env.NEXT_PUBLIC_API_URL ||
@@ -44,8 +45,9 @@ export default function LoginPage() {
     event.preventDefault();
     setError("");
 
-    if (!email.trim() || !password) {
-      setError("Email and password are required.");
+    const identifier = email.trim();
+    if (!identifier || !password) {
+      setError("Employee ID or email and password are required.");
       return;
     }
 
@@ -59,25 +61,53 @@ export default function LoginPage() {
           Accept: "application/json",
         },
         body: JSON.stringify({
-          email: email.trim(),
+          email: identifier,
+          employee_id: identifier,
           password,
         }),
       });
 
       const data = await response.json().catch(() => null);
 
-      if (!response.ok) {
-        throw new Error(
-          data && typeof data === "object" && "detail" in data
-            ? String(data.detail)
-            : "Unable to sign in."
-        );
+      if (response.ok && data?.access_token) {
+        document.cookie = "humavelios_session=1; Path=/; Max-Age=604800; SameSite=Lax";
+        localStorage.setItem(AUTH_TOKEN_KEY, data.access_token);
+        localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
+        router.replace("/app");
+        return;
       }
 
-      document.cookie = "humavelios_session=1; Path=/; Max-Age=604800; SameSite=Lax";
-      localStorage.setItem(AUTH_TOKEN_KEY, data.access_token);
-      localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
-      router.replace("/app");
+      const provisioned = authenticateProvisionedUser(identifier, password);
+      if (provisioned) {
+        const initials = provisioned.name
+          .split(" ")
+          .filter(Boolean)
+          .slice(0, 2)
+          .map((part) => part[0]?.toUpperCase() ?? "")
+          .join("") || "HV";
+
+        document.cookie = "humavelios_session=1; Path=/; Max-Age=604800; SameSite=Lax";
+        localStorage.setItem(AUTH_TOKEN_KEY, `local-session-${provisioned.id}`);
+        localStorage.setItem(
+          AUTH_USER_KEY,
+          JSON.stringify({
+            id: provisioned.id,
+            email: provisioned.email,
+            name: provisioned.name,
+            role: provisioned.role,
+            employeeId: provisioned.employeeId,
+            avatarInitials: initials,
+          })
+        );
+        router.replace("/app");
+        return;
+      }
+
+      throw new Error(
+        data && typeof data === "object" && "detail" in data
+          ? String(data.detail)
+          : "Invalid Employee ID/email or password."
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to sign in.");
     } finally {
@@ -169,7 +199,7 @@ async function handleForgotPassword(event: FormEvent<HTMLFormElement>) {
           <img
             className="humavelios-login-banner"
             src="/humavelios-banner.png"
-            alt="HumaveliOS — People. Work. Intelligence."
+            alt="HumaveliOS â€” People. Work. Intelligence."
           />
         </section>
 
@@ -285,12 +315,12 @@ async function handleForgotPassword(event: FormEvent<HTMLFormElement>) {
         <>
           <form className="humavelios-login-form" onSubmit={handleSubmit}>
             <label>
-              <span>Email</span>
+              <span>Employee ID or Email</span>
               <input
-                type="email"
+                type="text"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
-                placeholder="admin@yourcompany.com"
+                placeholder="EMP-1031 or name@company.com"
                 required
               />
             </label>
@@ -781,3 +811,4 @@ async function handleForgotPassword(event: FormEvent<HTMLFormElement>) {
     </>
   );
 }
+

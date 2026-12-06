@@ -206,14 +206,14 @@ export function useUpsertWorkspaceUser() {
 
       const auditLogs = appendAudit(state, {
         actorEmail: actor.email,
-        action: isEdit ? "USER_UPDATED" : "USER_INVITED",
+        action: isEdit ? "USER_UPDATED" : "USER_PROVISIONED",
         module: "Users & Access",
-        target: nextUser.email,
+        target: nextUser.employeeId ? `${nextUser.email} (${nextUser.employeeId})` : nextUser.email,
         summary: isEdit
           ? `Updated access for ${nextUser.email} (${nextUser.role.toUpperCase()}).`
-          : `Invited ${nextUser.email} as ${nextUser.role.toUpperCase()}.`,
-        before: existing ? { role: existing.role, active: existing.active } : null,
-        after: { role: nextUser.role, active: nextUser.active },
+          : `Created account for ${nextUser.email} (${nextUser.role.toUpperCase()}) with initial password.`,
+        before: existing ? { role: existing.role, active: existing.active, employeeId: existing.employeeId } : null,
+        after: { role: nextUser.role, active: nextUser.active, employeeId: nextUser.employeeId },
       });
 
       saveStore({ ...state, users, auditLogs });
@@ -226,7 +226,7 @@ export function useUpsertWorkspaceUser() {
       toast.success(
         isEdit
           ? `Updated access for ${nextUser.email}`
-          : `Invitation created for ${nextUser.email}`
+          : `Account created for ${nextUser.email}`
       );
     },
   });
@@ -306,3 +306,4 @@ export function useAuditLogs() {
     },
   });
 }
+

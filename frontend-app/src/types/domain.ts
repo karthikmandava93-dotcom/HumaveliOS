@@ -128,6 +128,8 @@ export interface WorkspaceUser {
   role: UserRole;
   employeeId: string | null;
   active: boolean;
+  initialPassword?: string | null;
+  mustChangePassword?: boolean;
   createdAt: string;
   lastLoginAt: string | null;
 }
@@ -208,3 +210,4 @@ export interface NotificationItem {
   read: boolean;
   tone: "info" | "warning" | "danger" | "success";
 }
+
