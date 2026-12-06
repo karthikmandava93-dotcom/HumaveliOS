@@ -79,6 +79,7 @@ export interface SessionUser {
   name: string;
   role: UserRole;
   employeeId: string | null;
+  employeeCode?: string | null;
   avatarInitials: string;
 }
 
@@ -127,9 +128,8 @@ export interface WorkspaceUser {
   name: string;
   role: UserRole;
   employeeId: string | null;
+  employeeCode?: string | null;
   active: boolean;
-  initialPassword?: string | null;
-  mustChangePassword?: boolean;
   createdAt: string;
   lastLoginAt: string | null;
 }
@@ -184,6 +184,8 @@ export interface AuditLogEntry {
   id: string;
   timestamp: string;
   actorEmail: string;
+  actorRole?: string | null;
+  result?: string;
   action: string;
   module:
     | "Employees"
@@ -210,4 +212,5 @@ export interface NotificationItem {
   read: boolean;
   tone: "info" | "warning" | "danger" | "success";
 }
+
 

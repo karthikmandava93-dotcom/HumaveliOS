@@ -1,17 +1,14 @@
-﻿import { NextResponse } from "next/server";
-import type { NextRequest } from "next/server";
+﻿import { NextRequest, NextResponse } from "next/server";
+
+const AUTH_COOKIE_NAME = "humavelios_auth";
 
 export function middleware(request: NextRequest) {
-  const { pathname, search } = request.nextUrl;
-  const hasSession = Boolean(request.cookies.get("humavelios_session")?.value);
+  const { pathname } = request.nextUrl;
+  const hasSessionCookie = Boolean(request.cookies.get(AUTH_COOKIE_NAME)?.value);
 
-  if (pathname === "/" && hasSession) {
-    return NextResponse.redirect(new URL("/app", request.url));
-  }
-
-  if (pathname.startsWith("/app") && !hasSession) {
+  if (pathname.startsWith("/app") && !hasSessionCookie) {
     const loginUrl = new URL("/login", request.url);
-    loginUrl.searchParams.set("next", `${pathname}${search}`);
+    loginUrl.searchParams.set("next", pathname);
     return NextResponse.redirect(loginUrl);
   }
 
@@ -19,5 +16,5 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/", "/app/:path*"],
+  matcher: ["/app/:path*"],
 };

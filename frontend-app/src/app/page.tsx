@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+﻿import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
 import "./landing.css";
@@ -42,37 +42,37 @@ const FEATURES = [
   {
     title: "Employee 360 & Lifecycle Records",
     description:
-      "Maintain a single audit-logged record for every hire—role, department, compensation band, tenure, skills, and exit reasons—with role-based visibility for Admins, HR, Managers, and Employees.",
+      "Maintain an audit-logged directory for every team member — role, department, tenure, skills, and exit tracking — with role-based permissions for Admins, HR, Managers, and Employees.",
   },
   {
     title: "People Friction Radar",
     description:
-      "Detect stalled goals, overdue onboarding tasks, and unreviewed inactive records automatically using rule-backed signals with clear evidence and owner assignment.",
+      "Detect stalled goals, overdue onboarding tasks, and aging candidates using rule-backed operational signals with clear evidence and owner assignment.",
   },
   {
     title: "30-60-90 Day Onboarding Plans",
     description:
-      "Generate structured milestone checklists tailored to role, seniority, and focus areas so new hires ship faster and managers track completion without status meetings.",
+      "Generate structured milestone checklists tailored to role, seniority, and focus areas so new hires ramp faster and managers track completion without status meetings.",
   },
   {
-    title: "Recruitment & Funnel Analytics",
+    title: "Recruitment & Funnel Tracking",
     description:
-      "Import candidates via CSV, track stage conversion from Applied to Hired, and pinpoint where applicants drop out across sources and departments.",
+      "Import candidates via validated CSV, track stage progression from Applied to Hired, and review source and department breakdowns.",
   },
 ];
 
 const STEPS = [
   {
     step: "01",
-    title: "Import your roster and open roles",
+    title: "Set up your roster and open roles",
     description:
-      "Upload existing employee records and candidate pipelines in minutes or add entries directly with built-in validation.",
+      "Add employee profiles and import candidate pipelines via CSV with row-level duplicate and field validation.",
   },
   {
     step: "02",
     title: "Assign owners, goals, and onboarding tracks",
     description:
-      "Link user accounts to employee profiles, launch 30-60-90 day onboarding plans, and set measurable quarterly goals.",
+      "Link user accounts to employee profiles, launch 30-60-90 day onboarding plans, and track measurable quarterly goals.",
   },
   {
     step: "03",
@@ -85,34 +85,34 @@ const STEPS = [
 const USE_CASES = [
   {
     role: "People & HR Leads",
-    outcome: "Eliminate manual spreadsheet reconciliation across hiring, onboarding, performance cycles, and exit tracking.",
+    outcome: "Reduce manual spreadsheet reconciliation across hiring, onboarding, performance cycles, and exit tracking.",
   },
   {
     role: "Department Managers",
-    outcome: "See which direct reports have overdue milestones or stalled goals without chasing updates across chat threads.",
+    outcome: "Track team goals and onboarding milestones without chasing updates across chat threads.",
   },
   {
     role: "Founders & Operations",
-    outcome: "Track headcount growth, active retention rate, and hiring funnel conversion from one verifiable source of truth.",
+    outcome: "Monitor headcount growth, hiring pipeline progress, and operational risk signals from one PostgreSQL-backed workspace.",
   },
 ];
 
 const FAQS = [
   {
     q: "How does HumaveliOS handle role-based access to sensitive HR data?",
-    a: "Every user account is assigned a strict role—Admin, HR, Manager, or Employee. Employees can only view their own linked profile, while administrative changes are recorded in a read-only Activity Log.",
+    a: "Every user account is assigned a server-enforced role — Admin, HR, Manager, or Employee. Employees can only access their own linked profile and goals, while authentication events, authorization denials, and workspace mutations are captured in a read-only Activity Log.",
   },
   {
     q: "Can we migrate existing candidate or employee spreadsheets?",
-    a: "Yes. Recruitment & ATS includes a downloadable CSV template with row-by-row validation before import, and employee records can be added or updated directly through the REST API or workspace.",
+    a: "Yes. Recruitment & ATS supports bulk candidate CSV import with row-by-row duplicate and schema validation, and employee records can be created and updated through the REST API or workspace.",
   },
   {
     q: "What makes Friction Radar different from standard HR dashboards?",
-    a: "Instead of static charts, Friction Radar evaluates live operational rules—such as goals overdue past 30 days or stalled onboarding tasks—and surfaces the underlying record, rule ID, and recommended next action.",
+    a: "Instead of static charts, Friction Radar evaluates operational rules — such as stale or overdue goals and overdue onboarding tasks — and surfaces the underlying record, rule ID, and recommended next action.",
   },
   {
-    q: "How fast can a team get started?",
-    a: "You can provision your workspace, create role-scoped accounts, and import your active roster in under 15 minutes.",
+    q: "How does workspace onboarding work?",
+    a: "Administrators can create role-scoped accounts with strong password enforcement, link employee profiles, and configure team records directly from Users & Access.",
   },
 ];
 
@@ -173,7 +173,6 @@ export default function LandingPage() {
       </header>
 
       <main id="main-content">
-        {/* HERO */}
         <section className="mkt-hero">
           <div className="mkt-wrap">
             <div className="mkt-eyebrow">People, Work &amp; Operational Intelligence</div>
@@ -181,7 +180,7 @@ export default function LandingPage() {
               Run employee records, hiring pipelines, and goal execution from one operational workspace.
             </h1>
             <p className="mkt-lead">
-              HumaveliOS is an HR operations workspace for growing teams that connects your employee directory, 30-60-90 day onboarding, ATS funnel, and rule-based friction alerts—without spreadsheet drift.
+              HumaveliOS is an HR operations workspace for growing teams that connects your employee directory, 30-60-90 day onboarding, ATS pipeline, and rule-based friction alerts — without spreadsheet drift.
             </p>
 
             <div className="mkt-cta-row">
@@ -193,16 +192,15 @@ export default function LandingPage() {
               </Link>
             </div>
 
-            {/* Real UI Product Mockup */}
-            <div className="mkt-mockup" role="region" aria-label="HumaveliOS workspace preview">
+            <div className="mkt-mockup" role="region" aria-label="HumaveliOS sample workspace preview">
               <div className="mkt-mockup-bar">
                 <div className="mkt-dots" aria-hidden="true">
                   <span />
                   <span />
                   <span />
                 </div>
-                <span>app.humavelios.cv — Executive Overview &amp; Friction Radar</span>
-                <span>Role: Admin</span>
+                <span>www.humavelios.cv/app — Sample Preview (Illustrative Data)</span>
+                <span>Sample Data · Role: Admin</span>
               </div>
               <div className="mkt-mockup-body">
                 <aside className="mkt-mock-side" aria-label="Workspace modules preview">
@@ -218,11 +216,11 @@ export default function LandingPage() {
                 <div className="mkt-mock-main">
                   <div className="mkt-mock-kpis">
                     <div className="mkt-mock-kpi">
-                      <span>Active Workforce</span>
+                      <span>Active Workforce (Sample)</span>
                       <strong>142</strong>
                     </div>
                     <div className="mkt-mock-kpi">
-                      <span>Retention Rate</span>
+                      <span>Retention Rate (Sample)</span>
                       <strong>96.4%</strong>
                     </div>
                     <div className="mkt-mock-kpi">
@@ -257,7 +255,7 @@ export default function LandingPage() {
                       <div>
                         <strong>ATS Funnel: Screening to Interview</strong>
                         <div style={{ color: "#94a3b8", fontSize: "12px" }}>
-                          24 active candidates · 62% stage conversion this month
+                          24 active candidates · 62% stage conversion (sample figures)
                         </div>
                       </div>
                       <span className="mkt-pill">Healthy</span>
@@ -269,13 +267,12 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* FEATURES */}
         <section id="features" className="mkt-section">
           <div className="mkt-wrap">
             <div className="mkt-section-head">
               <h2>Built for operational clarity, not vanity charts</h2>
               <p>
-                Every module reads from the same employee and hiring data model so numbers match across leadership reviews and daily check-ins.
+                Employee, hiring, onboarding, performance, and audit modules share a unified PostgreSQL-backed REST API.
               </p>
             </div>
             <div className="mkt-grid-2">
@@ -289,7 +286,6 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* HOW IT WORKS */}
         <section id="how-it-works" className="mkt-section">
           <div className="mkt-wrap">
             <div className="mkt-section-head">
@@ -308,7 +304,6 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* USE CASES */}
         <section id="use-cases" className="mkt-section">
           <div className="mkt-wrap">
             <div className="mkt-section-head">
@@ -326,39 +321,37 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* SECURITY & DATA PRIVACY */}
         <section id="security" className="mkt-section">
           <div className="mkt-wrap">
             <div className="mkt-section-head">
               <h2>Security and data privacy for employee records</h2>
               <p>
-                HR records contain sensitive personal and organizational data. HumaveliOS enforces strict access boundaries and auditability by default.
+                HR records contain sensitive personal and organizational data. HumaveliOS enforces server-side access boundaries and append-only auditability.
               </p>
             </div>
             <div className="mkt-grid-3">
               <article className="mkt-card">
                 <h3>Role-Based Access Control</h3>
                 <p>
-                  Separate permissions for Admin, HR, Manager, and Employee accounts ensure staff only see records authorized for their role.
+                  Server-verified permissions for Admin, HR, Manager, and Employee accounts ensure staff only reach endpoints authorized for their role.
                 </p>
               </article>
               <article className="mkt-card">
                 <h3>Read-Only Audit Trail</h3>
                 <p>
-                  Authentication events, role updates, and workspace changes are logged with timestamps and actor attribution—never storing plaintext passwords.
+                  Authentication events, authorization denials, role updates, and workspace mutations are logged server-side with IP and actor attribution — never storing plaintext passwords.
                 </p>
               </article>
               <article className="mkt-card">
-                <h3>Encrypted Transport &amp; Isolation</h3>
+                <h3>Hardened Sessions &amp; Persistence</h3>
                 <p>
-                  All API traffic is served over TLS with bearer-token session validation, hashed credentials, and PostgreSQL persistence.
+                  Browser sessions use HttpOnly, SameSite cookies backed by revocable server-side session records, salted PBKDF2-SHA256 password hashes, and PostgreSQL persistence.
                 </p>
               </article>
             </div>
           </div>
         </section>
 
-        {/* FAQ */}
         <section id="faq" className="mkt-section">
           <div className="mkt-wrap">
             <div className="mkt-section-head">
@@ -376,7 +369,6 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* FINAL CTA */}
         <section className="mkt-section" style={{ borderBottom: 0 }}>
           <div className="mkt-wrap">
             <div className="mkt-cta-box">
@@ -400,14 +392,13 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* CONTACT US */}
         <section id="contact" className="mkt-section" style={{ borderBottom: 0, paddingTop: 0 }}>
           <div className="mkt-wrap">
             <div className="mkt-card" style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "16px" }}>
               <div>
                 <h2 style={{ margin: "0 0 6px", fontSize: "20px", letterSpacing: "-0.015em" }}>Contact Us</h2>
                 <p style={{ margin: 0, color: "#94a3b8", fontSize: "14px" }}>
-                  Questions about HumaveliOS, onboarding, or team access? Reach us directly at 
+                  Questions about HumaveliOS, onboarding, or team access? Reach us directly at{" "}
                   <a href="mailto:contact.lagout@gmail.com" style={{ color: "#6ee7b7", textDecoration: "none", fontWeight: 600 }}>
                     contact.lagout@gmail.com
                   </a>

@@ -1,20 +1,18 @@
-from datetime import date, datetime
-from typing import Optional
+from datetime import date, datetime, timedelta
+from typing import Any, Optional
 import base64
 import hashlib
-import hmac
-import json
 import os
 import secrets
-import time
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, EmailStr
 from sqlalchemy.orm import Session
 
 from database import Base, SessionLocal, engine, get_db
+from migrate import upgrade as run_phase1_migration
 from models import (
     PasswordResetToken,
     PeopleFrictionAction,
@@ -27,6 +25,25 @@ from models import (
     PerformanceGoal,
     User,
     UserEmployeeLink,
+    UserSession,
+)
+from security import (
+    AUTH_COOKIE_NAME,
+    AUTH_TOKEN_TTL_SECONDS,
+    SECURITY_HEADERS,
+    auth_rate_limiter,
+    create_user_session,
+    extract_request_token,
+    get_client_ip,
+    get_user_agent,
+    hash_password,
+    parse_audit_json,
+    revoke_all_user_sessions,
+    revoke_session_by_token,
+    serialize_audit_json,
+    validate_password_policy,
+    verify_password,
+    verify_session_token,
 )
 
 
@@ -42,11 +59,9 @@ app = FastAPI(
 
 
 # ============================================================
-# AUTHENTICATION
+# AUTHENTICATION & AUTHORIZATION MIDDLEWARE (PHASE 1 HARDENED)
 # ============================================================
 
-AUTH_TOKEN_TTL_SECONDS = int(os.getenv("PEOPLEOS_SESSION_TTL_SECONDS", "28800"))
-AUTH_SECRET = os.getenv("PEOPLEOS_JWT_SECRET") or secrets.token_urlsafe(32)
 AUTH_PUBLIC_PATHS = {
     "/auth/forgot-password",
     "/auth/reset-password",
@@ -58,11 +73,12 @@ AUTH_PUBLIC_PATHS = {
     "/openapi.json",
     "/redoc",
 }
-PBKDF2_ITERATIONS = 310_000
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    email: Optional[str] = None
+    identifier: Optional[str] = None
+    employee_id: Optional[str] = None
     password: str
 
 
@@ -96,6 +112,7 @@ class UserResponse(BaseModel):
     is_active: bool
     employee_id: Optional[int] = None
     employee_name: Optional[str] = None
+    employee_code: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 
@@ -108,74 +125,18 @@ class AuditLogResponse(BaseModel):
     id: int
     actor_user_id: Optional[int] = None
     actor_email: str
+    actor_role: Optional[str] = None
     action: str
     module: str
     target_type: Optional[str] = None
     target_id: Optional[str] = None
     details: Optional[str] = None
+    before: Any = None
+    after: Any = None
+    ip_address: Optional[str] = None
+    user_agent: Optional[str] = None
+    result: str = "allowed"
     created_at: datetime
-
-
-
-def hash_password(password: str, salt: bytes) -> str:
-    derived = hashlib.pbkdf2_hmac(
-        "sha256",
-        password.encode("utf-8"),
-        salt,
-        PBKDF2_ITERATIONS,
-        dklen=32,
-    )
-    return base64.urlsafe_b64encode(derived).decode("ascii")
-
-
-def verify_password(password: str, stored_hash: str, stored_salt: str) -> bool:
-    try:
-        salt = base64.urlsafe_b64decode(stored_salt.encode("ascii"))
-    except Exception:
-        return False
-    candidate = hash_password(password, salt)
-    return hmac.compare_digest(candidate, stored_hash)
-
-
-def encode_token(user: User) -> str:
-    payload = {
-        "sub": str(user.id),
-        "email": user.email,
-        "role": user.role,
-        "exp": int(time.time()) + AUTH_TOKEN_TTL_SECONDS,
-    }
-    payload_part = base64.urlsafe_b64encode(
-        json.dumps(payload, separators=(",", ":")).encode("utf-8")
-    ).decode("ascii").rstrip("=")
-    signature = hmac.new(
-        AUTH_SECRET.encode("utf-8"),
-        payload_part.encode("ascii"),
-        hashlib.sha256,
-    ).digest()
-    signature_part = base64.urlsafe_b64encode(signature).decode("ascii").rstrip("=")
-    return f"{payload_part}.{signature_part}"
-
-
-def decode_token(token: str) -> dict:
-    parts = token.split(".")
-    if len(parts) != 2:
-        raise ValueError("Invalid authentication token")
-
-    payload_part, signature_part = parts
-    expected_signature = hmac.new(
-        AUTH_SECRET.encode("utf-8"),
-        payload_part.encode("ascii"),
-        hashlib.sha256,
-    ).digest()
-    expected_part = base64.urlsafe_b64encode(expected_signature).decode("ascii").rstrip("=")
-    if not hmac.compare_digest(signature_part, expected_part):
-        raise ValueError("Invalid authentication token")
-
-    padded = payload_part + "=" * (-len(payload_part) % 4)
-    payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
-    if int(payload.get("exp", 0)) <= int(time.time()):
-        raise ValueError("Authentication token expired")
-    return payload
 
 
 def ensure_admin_user() -> None:
@@ -185,7 +146,7 @@ def ensure_admin_user() -> None:
         return
 
     with SessionLocal() as db:
-        user = db.query(User).filter(User.email == admin_email).first()
+        user = db.query(User).filter(User.email == admin_email, User.deleted_at.is_(None)).first()
         if user:
             return
         salt = secrets.token_bytes(16)
@@ -200,84 +161,96 @@ def ensure_admin_user() -> None:
         db.commit()
 
 
-# Protect API routes by default. Authentication endpoints and API docs remain public.
+def _attach_security_headers(response: Response) -> Response:
+    for header_name, header_val in SECURITY_HEADERS.items():
+        response.headers.setdefault(header_name, header_val)
+    return response
+
+
 @app.middleware("http")
-async def authentication_middleware(request, call_next):
+async def authentication_middleware(request: Request, call_next):
     path = request.url.path
     if request.method == "OPTIONS" or path in AUTH_PUBLIC_PATHS or path.startswith("/docs/") or path.startswith("/redoc/"):
-        return await call_next(request)
+        resp = await call_next(request)
+        return _attach_security_headers(resp)
 
-    authorization = request.headers.get("Authorization", "")
-    if not authorization.lower().startswith("bearer "):
-        return JSONResponse(status_code=401, content={"detail": "Authentication required"})
-
-    token = authorization.split(" ", 1)[1].strip()
-    try:
-        payload = decode_token(token)
-        user_id = int(payload.get("sub"))
-    except Exception:
-        return JSONResponse(status_code=401, content={"detail": "Invalid or expired authentication token"})
+    token = extract_request_token(request)
+    if not token:
+        return _attach_security_headers(
+            JSONResponse(status_code=401, content={"detail": "Authentication required"})
+        )
 
     with SessionLocal() as db:
-        user = db.query(User).filter(User.id == user_id).first()
-        if not user or not user.is_active:
-            return JSONResponse(status_code=401, content={"detail": "User account is inactive"})
-
+        verified = verify_session_token(db, token)
+        if not verified:
+            return _attach_security_headers(
+                JSONResponse(status_code=401, content={"detail": "Invalid or expired authentication session"})
+            )
+        user, session = verified
         role = user.role
-        request.state.user = {"sub": str(user.id), "email": user.email, "role": role}
+        request.state.user = {
+            "sub": str(user.id),
+            "email": user.email,
+            "role": role,
+            "session_id": session.session_id,
+        }
 
         allowed = True
-
-    if path.startswith("/audit-logs"):
-        allowed = role == "admin"
-
-    elif path.startswith("/users"):
-        allowed = role == "admin"
-
-    elif path.startswith("/candidates") or path.startswith("/recruitment"):
-        allowed = role in {"admin", "hr"}
-
-    elif path.startswith("/goals"):
-        if request.method == "GET":
-            allowed = role in {"admin", "hr", "manager", "employee"}
-        elif request.method in {"PUT", "PATCH"}:
-            allowed = role in {"admin", "hr", "manager", "employee"}
-        else:
-            allowed = role in {"admin", "hr", "manager"}
-
-    elif path.startswith("/onboarding"):
-        if request.method == "GET":
-            allowed = role in {"admin", "hr", "manager", "employee"}
-        elif request.method in {"PATCH"}:
-            allowed = role in {"admin", "hr", "manager", "employee"}
-        else:
-            allowed = role in {"admin", "hr", "manager"}
-
-    elif path.startswith("/people-friction"):
-        allowed = role in {"admin", "hr"}
-
-    elif path.startswith("/analytics"):
-        allowed = role in {"admin", "hr", "manager"}
-
-    elif path == "/employees/me":
-        allowed = True
-
-    elif "/lifecycle" in path or path.startswith("/lifecycle"):
-        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        if path.startswith("/audit-logs"):
+            allowed = role == "admin" and request.method == "GET"
+        elif path.startswith("/users"):
+            allowed = role == "admin"
+        elif path.startswith("/candidates") or path.startswith("/recruitment"):
             allowed = role in {"admin", "hr"}
-        else:
+        elif path.startswith("/goals"):
+            if request.method in {"GET", "PUT", "PATCH"}:
+                allowed = role in {"admin", "hr", "manager", "employee"}
+            else:
+                allowed = role in {"admin", "hr", "manager"}
+        elif path == "/onboarding/summary":
             allowed = role in {"admin", "hr", "manager"}
-
-    elif path.startswith("/employees"):
-        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        elif path.startswith("/onboarding"):
+            if request.method in {"GET", "PATCH"}:
+                allowed = role in {"admin", "hr", "manager", "employee"}
+            else:
+                allowed = role in {"admin", "hr", "manager"}
+        elif path.startswith("/people-friction"):
             allowed = role in {"admin", "hr"}
-        else:
+        elif path.startswith("/analytics"):
             allowed = role in {"admin", "hr", "manager"}
+        elif path == "/employees/me":
+            allowed = True
+        elif "/lifecycle" in path or path.startswith("/lifecycle"):
+            if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+                allowed = role in {"admin", "hr"}
+            else:
+                allowed = role in {"admin", "hr", "manager"}
+        elif path.startswith("/employees"):
+            if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+                allowed = role in {"admin", "hr"}
+            else:
+                allowed = role in {"admin", "hr", "manager"}
 
-    if not allowed:
-        return JSONResponse(status_code=403, content={"detail": "Your role does not have access to this resource"})
+        if not allowed:
+            log_audit(
+                db,
+                request,
+                "AUTHZ_DENIED",
+                "Authorization",
+                target_type="Endpoint",
+                target_id=f"{request.method} {path}",
+                details=f"Role '{role}' denied access to {request.method} {path}",
+                actor_user_id=user.id,
+                actor_email=user.email,
+                actor_role=role,
+                result="denied",
+            )
+            return _attach_security_headers(
+                JSONResponse(status_code=403, content={"detail": "Your role does not have access to this resource"})
+            )
 
-    return await call_next(request)
+    resp = await call_next(request)
+    return _attach_security_headers(resp)
 
 
 # ============================================================
@@ -306,6 +279,7 @@ app.add_middleware(
 # Creates missing tables without deleting existing data.
 
 Base.metadata.create_all(bind=engine)
+run_phase1_migration()
 ensure_admin_user()
 
 
@@ -622,28 +596,106 @@ def clean_dimension(value: Optional[str]) -> Optional[str]:
 
 
 # ============================================================
-# AUTH LOGIN
+# AUTH LOGIN, SESSION COOKIES, LOGOUT & NON-ENUMERATING RECOVERY
 # ============================================================
 
+
+def _is_secure_cookie_env(request: Request) -> bool:
+    if os.getenv("COOKIE_SECURE", "").strip().lower() in {"1", "true", "yes"}:
+        return True
+    proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+    host = (request.headers.get("host") or "").lower()
+    return proto == "https" and not host.startswith("localhost") and not host.startswith("127.0.0.1")
+
+
+def _resolve_login_user(db: Session, identifier: str) -> Optional[User]:
+    clean = identifier.strip()
+    if not clean:
+        return None
+    user = (
+        db.query(User)
+        .filter(User.email.ilike(clean), User.deleted_at.is_(None))
+        .first()
+    )
+    if user:
+        return user
+    emp = (
+        db.query(Employee)
+        .filter(Employee.employee_id.ilike(clean), Employee.deleted_at.is_(None))
+        .first()
+    )
+    if not emp:
+        return None
+    link = db.query(UserEmployeeLink).filter(UserEmployeeLink.employee_id == emp.id).first()
+    if link:
+        linked_user = db.query(User).filter(User.id == link.user_id, User.deleted_at.is_(None)).first()
+        if linked_user:
+            return linked_user
+    return (
+        db.query(User)
+        .filter(User.email.ilike(emp.email), User.deleted_at.is_(None))
+        .first()
+    )
+
+
 @app.post("/auth/login", response_model=LoginResponse)
-def login(login_data: LoginRequest, request: Request, db: Session = Depends(get_db)):
-    email = str(login_data.email).strip().lower()
-    user = db.query(User).filter(User.email == email).first()
+def login(login_data: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    client_ip = get_client_ip(request)
+    identifier = (login_data.identifier or login_data.email or login_data.employee_id or "").strip()
+    if not identifier or not login_data.password:
+        raise HTTPException(status_code=400, detail="Identifier and password are required")
+
+    try:
+        auth_rate_limiter.check_ip_rate(client_ip, "login")
+        auth_rate_limiter.check_login_lockout(client_ip, identifier)
+    except HTTPException as exc:
+        log_audit(
+            db,
+            request,
+            "LOGIN_RATE_LIMITED",
+            "Authentication",
+            target_type="User",
+            target_id=identifier.lower(),
+            details="Authentication rate limit or lockout triggered",
+            actor_user_id=None,
+            actor_email=identifier.lower(),
+            actor_role="anonymous",
+            result="denied",
+        )
+        raise exc
+
+    user = _resolve_login_user(db, identifier)
 
     if not user or not user.is_active or not verify_password(login_data.password, user.password_hash, user.password_salt):
+        auth_rate_limiter.record_login_failure(client_ip, identifier)
         log_audit(
             db,
             request,
             "LOGIN_FAILED",
             "Authentication",
             target_type="User",
+            target_id=str(user.id) if user else identifier.lower(),
             details="Invalid credentials or inactive account",
-            actor_user_id=None,
-            actor_email=email,
+            actor_user_id=user.id if user else None,
+            actor_email=user.email if user else identifier.lower(),
+            actor_role=user.role if user else "anonymous",
+            result="denied",
         )
-        raise HTTPException(status_code=401, detail="Invalid email or password")
+        raise HTTPException(status_code=401, detail="Invalid credentials")
 
-    token = encode_token(user)
+    auth_rate_limiter.clear_login_failures(client_ip, identifier)
+    raw_token, _session, ttl = create_user_session(db, user, request)
+
+    response.set_cookie(
+        key=AUTH_COOKIE_NAME,
+        value=raw_token,
+        max_age=ttl,
+        httponly=True,
+        secure=_is_secure_cookie_env(request),
+        samesite="lax",
+        path="/",
+    )
+
     log_audit(
         db,
         request,
@@ -654,21 +706,60 @@ def login(login_data: LoginRequest, request: Request, db: Session = Depends(get_
         details="Successful login",
         actor_user_id=user.id,
         actor_email=user.email,
+        actor_role=user.role,
+        result="allowed",
     )
+
+    link = db.query(UserEmployeeLink).filter(UserEmployeeLink.user_id == user.id).first()
+    emp = (
+        db.query(Employee).filter(Employee.id == link.employee_id, Employee.deleted_at.is_(None)).first()
+        if link
+        else None
+    )
+
     return LoginResponse(
-        access_token=token,
-        expires_in=AUTH_TOKEN_TTL_SECONDS,
-        user={"id": user.id, "email": user.email, "role": user.role},
+        access_token=raw_token,
+        expires_in=ttl,
+        user={
+            "id": user.id,
+            "email": user.email,
+            "role": user.role,
+            "name": emp.full_name if emp else user.email.split("@")[0],
+            "employee_id": emp.id if emp else None,
+            "employee_code": emp.employee_id if emp else None,
+        },
     )
 
 
 @app.get("/auth/me")
-def auth_me(request: Request):
-    return request.state.user
+def auth_me(request: Request, db: Session = Depends(get_db)):
+    user_id = int(request.state.user["sub"])
+    user = db.query(User).filter(User.id == user_id, User.deleted_at.is_(None)).first()
+    if not user:
+        raise HTTPException(status_code=401, detail="User not found")
+    link = db.query(UserEmployeeLink).filter(UserEmployeeLink.user_id == user.id).first()
+    emp = (
+        db.query(Employee).filter(Employee.id == link.employee_id, Employee.deleted_at.is_(None)).first()
+        if link
+        else None
+    )
+    return {
+        "sub": str(user.id),
+        "id": user.id,
+        "email": user.email,
+        "role": user.role,
+        "name": emp.full_name if emp else user.email.split("@")[0],
+        "employee_id": emp.id if emp else None,
+        "employee_code": emp.employee_id if emp else None,
+    }
 
 
 @app.post("/auth/logout")
-def logout(request: Request, db: Session = Depends(get_db)):
+def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+    token = extract_request_token(request)
+    if token:
+        revoke_session_by_token(db, token)
+    response.delete_cookie(key=AUTH_COOKIE_NAME, path="/", samesite="lax")
     log_audit(
         db,
         request,
@@ -676,10 +767,9 @@ def logout(request: Request, db: Session = Depends(get_db)):
         "Authentication",
         target_type="User",
         target_id=request.state.user.get("sub"),
-        details="User logged out",
+        details="User logged out and session revoked",
     )
     return {"message": "Logged out successfully"}
-
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -695,9 +785,9 @@ class ForgotUsernameRequest(BaseModel):
     identifier: str
 
 
-import os
 import smtplib
 from email.message import EmailMessage
+
 
 def _send_reset_email(to_email: str, raw_token: str, expires_minutes: int = 30) -> bool:
     smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()
@@ -713,11 +803,17 @@ def _send_reset_email(to_email: str, raw_token: str, expires_minutes: int = 30) 
     msg["From"] = smtp_from
     msg["To"] = to_email
     msg.set_content(
-        f"Hello,\n\n"
-        f"A password reset was requested for your HumaveliOS account.\n"
-        f"Your single-use reset token (valid for {expires_minutes} minutes) is:\n\n"
-        f"{raw_token}\n\n"
-        f"If you did not request this, you can safely ignore this email.\n"
+        "\n".join([
+            "Hello,",
+            "",
+            "A password reset was requested for your HumaveliOS account.",
+            f"Your single-use reset token (valid for {expires_minutes} minutes) is:",
+            "",
+            f"{raw_token}",
+            "",
+            "If you did not request this, you can safely ignore this email.",
+            "",
+        ])
     )
     with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
         server.starttls()
@@ -725,14 +821,20 @@ def _send_reset_email(to_email: str, raw_token: str, expires_minutes: int = 30) 
         server.send_message(msg)
     return True
 
+
 def _hash_reset_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
 @app.post("/auth/forgot-password")
 def forgot_password(payload: ForgotPasswordRequest, request: Request, db: Session = Depends(get_db)):
+    auth_rate_limiter.check_ip_rate(get_client_ip(request), "forgot-password")
     email_norm = payload.email.strip().lower()
-    user = db.query(User).filter(User.email == email_norm, User.is_active == True).first()
+    user = (
+        db.query(User)
+        .filter(User.email == email_norm, User.is_active == True, User.deleted_at.is_(None))
+        .first()
+    )
     reset_token_plain = None
     if user:
         raw_tok = secrets.token_urlsafe(24)
@@ -742,6 +844,7 @@ def forgot_password(payload: ForgotPasswordRequest, request: Request, db: Sessio
             expires_at=datetime.utcnow() + timedelta(minutes=30),
         )
         db.add(rec)
+        db.commit()
         log_audit(
             db,
             request,
@@ -752,22 +855,17 @@ def forgot_password(payload: ForgotPasswordRequest, request: Request, db: Sessio
             details="Password reset requested",
             actor_user_id=user.id,
             actor_email=user.email,
+            actor_role=user.role,
         )
-        db.commit()
-        email_sent = False
         try:
-            email_sent = _send_reset_email(user.email, raw_tok, expires_minutes=30)
+            _send_reset_email(user.email, raw_tok, expires_minutes=30)
         except Exception as smtp_err:
             print(f"[SMTP_RESET_ERROR] {type(smtp_err).__name__}: {smtp_err}", flush=True)
         if os.getenv("EXPOSE_RESET_TOKEN", "").strip().lower() in ("1", "true", "yes"):
             reset_token_plain = raw_tok
-    msg_text = (
-        "Password reset token has been sent to your email."
-        if ("email_sent" in locals() and email_sent)
-        else "Automated email reset is currently unavailable. Please contact your HumaveliOS administrator to reset your password."
-    )
-    resp = {
-        "message": msg_text,
+
+    resp: dict[str, Any] = {
+        "message": "If an active account exists for that email, password reset instructions have been processed.",
         "expires_in_minutes": 30,
     }
     if reset_token_plain:
@@ -777,8 +875,8 @@ def forgot_password(payload: ForgotPasswordRequest, request: Request, db: Sessio
 
 @app.post("/auth/reset-password")
 def reset_password(payload: ResetPasswordRequest, request: Request, db: Session = Depends(get_db)):
-    if len(payload.new_password or "") < 8:
-        raise HTTPException(status_code=400, detail="New password must be at least 8 characters long")
+    auth_rate_limiter.check_ip_rate(get_client_ip(request), "reset-password")
+    validate_password_policy(payload.new_password or "")
     tok_hash = _hash_reset_token((payload.token or "").strip())
     now_dt = datetime.utcnow()
     token_row = (
@@ -792,13 +890,19 @@ def reset_password(payload: ResetPasswordRequest, request: Request, db: Session 
     )
     if not token_row:
         raise HTTPException(status_code=400, detail="Invalid or expired password reset token")
-    user = db.query(User).filter(User.id == token_row.user_id, User.is_active == True).first()
+    user = (
+        db.query(User)
+        .filter(User.id == token_row.user_id, User.is_active == True, User.deleted_at.is_(None))
+        .first()
+    )
     if not user:
-        raise HTTPException(status_code=400, detail="Account is inactive or not found")
+        raise HTTPException(status_code=400, detail="Invalid or expired password reset token")
     salt_bytes = secrets.token_bytes(16)
     user.password_salt = base64.urlsafe_b64encode(salt_bytes).decode("ascii")
     user.password_hash = hash_password(payload.new_password, salt_bytes)
     token_row.used_at = now_dt
+    db.commit()
+    revoke_all_user_sessions(db, user.id)
     log_audit(
         db,
         request,
@@ -806,37 +910,58 @@ def reset_password(payload: ResetPasswordRequest, request: Request, db: Session 
         "Authentication",
         target_type="User",
         target_id=str(user.id),
-        details="Password reset completed via token",
+        details="Password reset completed via token and all active sessions revoked",
         actor_user_id=user.id,
         actor_email=user.email,
+        actor_role=user.role,
     )
-    db.commit()
     return {"message": "Password has been reset successfully. You can now sign in with your new password."}
 
 
 @app.post("/auth/forgot-username")
-def forgot_username(payload: ForgotUsernameRequest, db: Session = Depends(get_db)):
+def forgot_username(payload: ForgotUsernameRequest, request: Request, db: Session = Depends(get_db)):
+    auth_rate_limiter.check_ip_rate(get_client_ip(request), "forgot-username")
     ident = (payload.identifier or "").strip()
     if not ident:
         raise HTTPException(status_code=400, detail="Please provide your employee ID or registered email")
-    matched_email = None
-    emp = (
-        db.query(Employee)
-        .filter((Employee.employee_id.ilike(ident)) | (Employee.email.ilike(ident)))
-        .first()
+
+    # Never return or enumerate account usernames in HTTP response (HV-02)
+    log_audit(
+        db,
+        request,
+        "USERNAME_RECOVERY_REQUESTED",
+        "Authentication",
+        target_type="Recovery",
+        target_id="redacted",
+        details="Generic username recovery request received",
+        actor_user_id=None,
+        actor_email="anonymous",
+        actor_role="anonymous",
     )
-    if emp and emp.email:
-        u = db.query(User).filter(User.email.ilike(emp.email), User.is_active == True).first()
-        if u:
-            matched_email = u.email
-    if not matched_email:
-        u = db.query(User).filter(User.email.ilike(ident), User.is_active == True).first()
-        if u:
-            matched_email = u.email
     return {
-        "message": "If a matching active account exists, its sign-in username (email) is shown below.",
-        "username": matched_email,
+        "message": "If a matching active account exists, account recovery instructions will be delivered via your organization administrator or registered email."
     }
+
+
+def _serialize_audit_log(row: AuditLog) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "actor_user_id": row.actor_user_id,
+        "actor_email": row.actor_email,
+        "actor_role": row.actor_role,
+        "action": row.action,
+        "module": row.module,
+        "target_type": row.target_type,
+        "target_id": row.target_id,
+        "details": row.details,
+        "before": parse_audit_json(row.before_data),
+        "after": parse_audit_json(row.after_data),
+        "ip_address": row.ip_address,
+        "user_agent": row.user_agent,
+        "result": row.result or "allowed",
+        "created_at": row.created_at,
+    }
+
 
 @app.get("/audit-logs", response_model=list[AuditLogResponse])
 def get_audit_logs(
@@ -845,6 +970,7 @@ def get_audit_logs(
     limit: int = Query(default=100, ge=1, le=500),
     action: Optional[str] = Query(default=None),
     module: Optional[str] = Query(default=None),
+    result: Optional[str] = Query(default=None),
     search: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
 ):
@@ -858,6 +984,9 @@ def get_audit_logs(
     if module and module != "All":
         query = query.filter(AuditLog.module == module)
 
+    if result and result != "All":
+        query = query.filter(AuditLog.result == result)
+
     if search:
         pattern = f"%{search}%"
         query = query.filter(
@@ -865,15 +994,16 @@ def get_audit_logs(
             | (AuditLog.target_type.ilike(pattern))
             | (AuditLog.target_id.ilike(pattern))
             | (AuditLog.details.ilike(pattern))
+            | (AuditLog.action.ilike(pattern))
         )
 
-    return (
-        query
-        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+    rows = (
+        query.order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
         .offset(skip)
         .limit(limit)
         .all()
     )
+    return [_serialize_audit_log(r) for r in rows]
 
 
 # ============================================================
@@ -890,7 +1020,7 @@ def build_user_response(user: User, db: Session) -> dict:
     link = db.query(UserEmployeeLink).filter(UserEmployeeLink.user_id == user.id).first()
     employee = None
     if link:
-        employee = db.query(Employee).filter(Employee.id == link.employee_id).first()
+        employee = db.query(Employee).filter(Employee.id == link.employee_id, Employee.deleted_at.is_(None)).first()
     return {
         "id": user.id,
         "email": user.email,
@@ -898,6 +1028,7 @@ def build_user_response(user: User, db: Session) -> dict:
         "is_active": user.is_active,
         "employee_id": employee.id if employee else None,
         "employee_name": employee.full_name if employee else None,
+        "employee_code": employee.employee_id if employee else None,
         "created_at": user.created_at,
         "updated_at": user.updated_at,
     }
@@ -924,10 +1055,14 @@ def log_audit(
     target_type: str | None = None,
     target_id: str | int | None = None,
     details: str | None = None,
+    before: Any = None,
+    after: Any = None,
+    result: str = "allowed",
     actor_user_id: int | None = None,
     actor_email: str | None = None,
+    actor_role: str | None = None,
 ) -> None:
-    """Record a non-sensitive activity entry without blocking the main action."""
+    """Append-only server-side audit writer with secret redaction, IP/UA, and before/after diffs."""
     state_user = getattr(getattr(request, "state", None), "user", {}) if request else {}
     if actor_user_id is None and state_user.get("sub"):
         try:
@@ -938,21 +1073,26 @@ def log_audit(
     if actor_email is None:
         actor_email = state_user.get("email") or "unknown"
 
-    try:
-        db.add(
-            AuditLog(
-                actor_user_id=actor_user_id,
-                actor_email=actor_email,
-                action=action,
-                module=module,
-                target_type=target_type,
-                target_id=str(target_id) if target_id is not None else None,
-                details=details,
-            )
-        )
-        db.commit()
-    except Exception:
-        db.rollback()
+    if actor_role is None:
+        actor_role = state_user.get("role") or "unknown"
+
+    entry = AuditLog(
+        actor_user_id=actor_user_id,
+        actor_email=actor_email,
+        actor_role=actor_role,
+        action=action,
+        module=module,
+        target_type=target_type,
+        target_id=str(target_id) if target_id is not None else None,
+        details=details,
+        before_data=serialize_audit_json(before),
+        after_data=serialize_audit_json(after),
+        ip_address=get_client_ip(request),
+        user_agent=get_user_agent(request),
+        result=result,
+    )
+    db.add(entry)
+    db.commit()
 def get_linked_employee_id(request: Request, db: Session) -> Optional[int]:
     """Resolve the employee profile linked to the current user."""
     user_id = int(request.state.user["sub"])
@@ -977,16 +1117,19 @@ def get_linked_employee_id(request: Request, db: Session) -> Optional[int]:
     return employee.id if employee else None
 
 @app.get("/users", response_model=list[UserResponse])
-def list_users(request: Request, db: Session = Depends(get_db)):
+def list_users(request: Request, include_deleted: bool = Query(default=False), db: Session = Depends(get_db)):
     ensure_admin_request(request)
-    users = db.query(User).order_by(User.created_at.asc()).all()
+    query = db.query(User)
+    if not include_deleted:
+        query = query.filter(User.deleted_at.is_(None))
+    users = query.order_by(User.created_at.asc()).all()
     return [build_user_response(user, db) for user in users]
 
 
 @app.delete("/users/{user_id}")
 def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
     ensure_admin_request(request)
-    user = db.query(User).filter(User.id == user_id).first()
+    user = db.query(User).filter(User.id == user_id, User.deleted_at.is_(None)).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -998,19 +1141,17 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
         active_admins = db.query(User).filter(
             User.role == "admin",
             User.is_active == True,
+            User.deleted_at.is_(None),
             User.id != user.id,
         ).count()
         if active_admins == 0:
             raise HTTPException(status_code=400, detail="At least one active administrator must remain")
 
-    link = db.query(UserEmployeeLink).filter(UserEmployeeLink.user_id == user.id).first()
-    if link:
-        db.delete(link)
-
-    deleted_email = user.email
-    deleted_role = user.role
-    db.delete(user)
+    before_snap = {"email": user.email, "role": user.role, "is_active": user.is_active, "deleted_at": None}
+    user.is_active = False
+    user.deleted_at = datetime.utcnow()
     db.commit()
+    revoke_all_user_sessions(db, user.id)
     log_audit(
         db,
         request,
@@ -1018,9 +1159,38 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
         "Users & Roles",
         target_type="User",
         target_id=user_id,
-        details=f"Deleted user {deleted_email} ({deleted_role})",
+        details=f"Soft-deleted user {user.email} ({user.role}); reversible for 30 days",
+        before=before_snap,
+        after={"email": user.email, "role": user.role, "is_active": False, "deleted_at": user.deleted_at.isoformat()},
     )
-    return {"message": "User deleted successfully", "email": deleted_email}
+    return {"message": "User archived (reversible for 30 days)", "email": user.email, "user_id": user.id}
+
+
+@app.post("/users/{user_id}/restore", response_model=UserResponse)
+def restore_user(user_id: int, request: Request, db: Session = Depends(get_db)):
+    ensure_admin_request(request)
+    user = db.query(User).filter(User.id == user_id, User.deleted_at.is_not(None)).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Archived user not found")
+    if (datetime.utcnow() - user.deleted_at).days > 30:
+        raise HTTPException(status_code=400, detail="Restore window (30 days) has expired")
+    before_snap = {"is_active": user.is_active, "deleted_at": user.deleted_at.isoformat()}
+    user.deleted_at = None
+    user.is_active = True
+    db.commit()
+    db.refresh(user)
+    log_audit(
+        db,
+        request,
+        "USER_RESTORED",
+        "Users & Roles",
+        target_type="User",
+        target_id=user.id,
+        details=f"Restored archived user {user.email}",
+        before=before_snap,
+        after={"is_active": True, "deleted_at": None},
+    )
+    return build_user_response(user, db)
 
 
 @app.post("/users", response_model=UserResponse, status_code=201)
@@ -1031,15 +1201,12 @@ def create_user(user_data: UserCreateRequest, request: Request, db: Session = De
     password = user_data.password
     if role not in USER_ROLES:
         raise HTTPException(status_code=400, detail=f"Invalid role. Choose one of: {', '.join(sorted(USER_ROLES))}")
-    if len(password) < 8:
-        raise HTTPException(status_code=400, detail="Password must be at least 8 characters long")
+    validate_password_policy(password)
     if db.query(User).filter(User.email == email).first():
         raise HTTPException(status_code=409, detail="A user with this email already exists")
 
     employee = None
     if user_data.employee_id is not None:
-        if role != "employee":
-            raise HTTPException(status_code=400, detail="Employee profile linking is available only for Employee accounts")
         employee = ensure_employee_link_available(user_data.employee_id, db)
 
     salt = secrets.token_bytes(16)
@@ -1064,6 +1231,8 @@ def create_user(user_data: UserCreateRequest, request: Request, db: Session = De
         target_type="User",
         target_id=user.id,
         details=f"Created user {user.email} with role {user.role}",
+        before=None,
+        after={"email": user.email, "role": user.role, "is_active": True, "employee_id": employee.id if employee else None},
     )
     return build_user_response(user, db)
 
@@ -1071,14 +1240,16 @@ def create_user(user_data: UserCreateRequest, request: Request, db: Session = De
 @app.put("/users/{user_id}", response_model=UserResponse)
 def update_user(user_id: int, user_data: UserUpdateRequest, request: Request, db: Session = Depends(get_db)):
     ensure_admin_request(request)
-    user = db.query(User).filter(User.id == user_id).first()
+    user = db.query(User).filter(User.id == user_id, User.deleted_at.is_(None)).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
     current_admin_id = int(request.state.user["sub"])
     old_role = user.role
     old_active = user.is_active
+    before_snap = {"role": old_role, "is_active": old_active}
     changes = []
+    must_revoke = False
 
     if user.id == current_admin_id and user_data.is_active is False:
         raise HTTPException(status_code=400, detail="You cannot deactivate your own administrator account")
@@ -1090,35 +1261,41 @@ def update_user(user_id: int, user_data: UserUpdateRequest, request: Request, db
         if role not in USER_ROLES:
             raise HTTPException(status_code=400, detail=f"Invalid role. Choose one of: {', '.join(sorted(USER_ROLES))}")
         if user.role == "admin" and role != "admin" and user.is_active:
-            active_admins = db.query(User).filter(User.role == "admin", User.is_active == True, User.id != user.id).count()
+            active_admins = db.query(User).filter(
+                User.role == "admin", User.is_active == True, User.deleted_at.is_(None), User.id != user.id
+            ).count()
             if active_admins == 0:
                 raise HTTPException(status_code=400, detail="At least one active administrator must remain")
-        user.role = role
-        changes.append(f"role: {old_role} -> {role}")
-        if role != "employee":
-            existing_link = db.query(UserEmployeeLink).filter(UserEmployeeLink.user_id == user.id).first()
-            if existing_link:
-                db.delete(existing_link)
+        if role != old_role:
+            user.role = role
+            changes.append(f"role: {old_role} -> {role}")
+            must_revoke = True
 
     if user_data.password is not None:
-        if len(user_data.password) < 8:
-            raise HTTPException(status_code=400, detail="Password must be at least 8 characters long")
+        validate_password_policy(user_data.password)
         salt = secrets.token_bytes(16)
         user.password_salt = base64.urlsafe_b64encode(salt).decode("ascii")
         user.password_hash = hash_password(user_data.password, salt)
         changes.append("password changed")
+        must_revoke = True
 
     if user_data.is_active is not None:
         if user.role == "admin" and user.is_active and user_data.is_active is False:
-            active_admins = db.query(User).filter(User.role == "admin", User.is_active == True, User.id != user.id).count()
+            active_admins = db.query(User).filter(
+                User.role == "admin", User.is_active == True, User.deleted_at.is_(None), User.id != user.id
+            ).count()
             if active_admins == 0:
                 raise HTTPException(status_code=400, detail="At least one active administrator must remain")
         user.is_active = user_data.is_active
         if old_active != user_data.is_active:
             changes.append(f"status: {'active' if old_active else 'inactive'} -> {'active' if user_data.is_active else 'inactive'}")
+            if not user_data.is_active:
+                must_revoke = True
 
     db.commit()
     db.refresh(user)
+    if must_revoke:
+        revoke_all_user_sessions(db, user.id)
     log_audit(
         db,
         request,
@@ -1127,6 +1304,8 @@ def update_user(user_id: int, user_data: UserUpdateRequest, request: Request, db
         target_type="User",
         target_id=user.id,
         details="; ".join(changes) if changes else "User update request completed",
+        before=before_snap,
+        after={"role": user.role, "is_active": user.is_active},
     )
     return build_user_response(user, db)
 
@@ -2461,6 +2640,15 @@ def delete_onboarding_task(
     if plan:
         calculate_plan_progress(plan, db)
 
+    log_audit(
+        db,
+        request,
+        "ONBOARDING_TASK_DELETED",
+        "Onboarding",
+        target_type="OnboardingTask",
+        target_id=task_id,
+        details=f"Deleted onboarding task #{task_id}",
+    )
     return {"message": "Task deleted successfully", "task_id": task_id}
 
 
@@ -2494,7 +2682,6 @@ def delete_onboarding_plan(
 
     return {"message": "Onboarding plan deleted successfully", "plan_id": plan_id}
 
-from datetime import timedelta
 
 @app.get("/people-friction")
 def get_people_friction(
@@ -2863,6 +3050,16 @@ def upsert_people_friction_action(
 
     db.commit()
     db.refresh(row)
+    log_audit(
+        db,
+        request,
+        "FRICTION_ACTION_UPDATED",
+        "Friction Radar",
+        target_type="PeopleFrictionAction",
+        target_id=row.finding_id,
+        details=f"Updated finding {row.finding_id} to status '{row.status}'",
+        after={"status": row.status, "owner": row.owner, "due_date": row.due_date},
+    )
     return _serialize_friction_action(row)
 
 
@@ -2916,6 +3113,7 @@ def get_employees(
 ):
     employees = (
         db.query(Employee)
+        .filter(Employee.deleted_at.is_(None))
         .order_by(Employee.id)
         .offset(skip)
         .limit(limit)
@@ -2963,7 +3161,7 @@ def search_employees(
     ),
     db: Session = Depends(get_db),
 ):
-    query = db.query(Employee)
+    query = db.query(Employee).filter(Employee.deleted_at.is_(None))
 
     if search:
         search_pattern = f"%{search}%"
@@ -3026,6 +3224,7 @@ def get_employee_count(
 ):
     total_employees = (
         db.query(Employee)
+        .filter(Employee.deleted_at.is_(None))
         .count()
     )
 
@@ -3049,7 +3248,8 @@ def get_employee(
     employee = (
         db.query(Employee)
         .filter(
-            Employee.id == employee_id
+            Employee.id == employee_id,
+            Employee.deleted_at.is_(None),
         )
         .first()
     )
@@ -3213,8 +3413,8 @@ def create_employee(
         target_type="Employee",
         target_id=employee.id,
         details=f"Created employee {employee.full_name} ({employee.employee_id})",
-        actor_user_id=None,
-        actor_email="system",
+        before=None,
+        after={"employee_id": employee.employee_id, "full_name": employee.full_name, "department": employee.department, "status": employee.status},
     )
 
     return employee
@@ -3237,7 +3437,8 @@ def update_employee(
     employee = (
         db.query(Employee)
         .filter(
-            Employee.id == employee_id
+            Employee.id == employee_id,
+            Employee.deleted_at.is_(None),
         )
         .first()
     )
@@ -3393,7 +3594,8 @@ def delete_employee(
     employee = (
         db.query(Employee)
         .filter(
-            Employee.id == employee_id
+            Employee.id == employee_id,
+            Employee.deleted_at.is_(None),
         )
         .first()
     )
@@ -3406,7 +3608,9 @@ def delete_employee(
 
     deleted_name = employee.full_name
     deleted_employee_code = employee.employee_id
-    db.delete(employee)
+    before_snap = {"status": employee.status, "is_active": employee.is_active, "deleted_at": None}
+    employee.is_active = False
+    employee.deleted_at = datetime.utcnow()
     db.commit()
     log_audit(
         db,
@@ -3415,15 +3619,45 @@ def delete_employee(
         "Employees",
         target_type="Employee",
         target_id=employee_id,
-        details=f"Deleted employee {deleted_name} ({deleted_employee_code})",
+        details=f"Soft-deleted employee {deleted_name} ({deleted_employee_code}); reversible for 30 days",
+        before=before_snap,
+        after={"status": employee.status, "is_active": False, "deleted_at": employee.deleted_at.isoformat()},
     )
 
     return {
-        "message": (
-            "Employee deleted successfully"
-        ),
+        "message": "Employee archived (reversible for 30 days)",
         "employee_id": employee_id,
     }
+
+
+@app.post("/employees/{employee_id}/restore", response_model=EmployeeResponse)
+def restore_employee(
+    employee_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    employee = db.query(Employee).filter(Employee.id == employee_id, Employee.deleted_at.is_not(None)).first()
+    if not employee:
+        raise HTTPException(status_code=404, detail="Archived employee not found")
+    if (datetime.utcnow() - employee.deleted_at).days > 30:
+        raise HTTPException(status_code=400, detail="Restore window (30 days) has expired")
+    before_snap = {"is_active": employee.is_active, "deleted_at": employee.deleted_at.isoformat()}
+    employee.deleted_at = None
+    employee.is_active = True
+    db.commit()
+    db.refresh(employee)
+    log_audit(
+        db,
+        request,
+        "EMPLOYEE_RESTORED",
+        "Employees",
+        target_type="Employee",
+        target_id=employee.id,
+        details=f"Restored archived employee {employee.full_name} ({employee.employee_id})",
+        before=before_snap,
+        after={"is_active": True, "deleted_at": None},
+    )
+    return employee
 
 
 # ============================================================
