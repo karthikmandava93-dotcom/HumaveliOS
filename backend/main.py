@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from database import Base, SessionLocal, engine, get_db
 from migrate import upgrade as run_phase1_migration
+from migrate_1b import upgrade as run_phase1b_migration
 from models import (
     PasswordResetToken,
     PeopleFrictionAction,
@@ -24,8 +25,27 @@ from models import (
     OnboardingTask,
     PerformanceGoal,
     User,
+    CorrectionRequest,
+    EmployeeChangeEvent,
+    FieldPolicy,
+    Notification,
+    Permission,
+    Role,
     UserEmployeeLink,
     UserSession,
+)
+from rbac_engine import (
+    PORTAL_HOME_MAP,
+    PORTAL_ROLE_MAP,
+    authorize,
+    ensure_rbac_seeds,
+    get_direct_report_employee_ids,
+    get_principal_from_request,
+    record_employee_visible_change,
+    require_permission,
+    shape_employee_for_role,
+    user_has_permission,
+    verify_totp_code,
 )
 from security import (
     AUTH_COOKIE_NAME,
@@ -79,6 +99,8 @@ class LoginRequest(BaseModel):
     email: Optional[str] = None
     identifier: Optional[str] = None
     employee_id: Optional[str] = None
+    portal: Optional[str] = None
+    mfa_code: Optional[str] = None
     password: str
 
 
@@ -199,9 +221,9 @@ async def authentication_middleware(request: Request, call_next):
         if path.startswith("/audit-logs"):
             allowed = role == "admin" and request.method == "GET"
         elif path.startswith("/users"):
-            allowed = role == "admin"
-        elif path.startswith("/candidates") or path.startswith("/recruitment"):
             allowed = role in {"admin", "hr"}
+        elif path.startswith("/candidates") or path.startswith("/recruitment"):
+            allowed = role == "hr"
         elif path.startswith("/goals"):
             if request.method in {"GET", "PUT", "PATCH"}:
                 allowed = role in {"admin", "hr", "manager", "employee"}
@@ -227,9 +249,9 @@ async def authentication_middleware(request: Request, call_next):
                 allowed = role in {"admin", "hr", "manager"}
         elif path.startswith("/employees"):
             if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
-                allowed = role in {"admin", "hr"}
+                allowed = role == "hr"
             else:
-                allowed = role in {"admin", "hr", "manager"}
+                allowed = role in {"hr", "manager"}
 
         if not allowed:
             log_audit(
@@ -280,6 +302,7 @@ app.add_middleware(
 
 Base.metadata.create_all(bind=engine)
 run_phase1_migration()
+run_phase1b_migration()
 ensure_admin_user()
 
 
@@ -664,9 +687,19 @@ def login(login_data: LoginRequest, request: Request, response: Response, db: Se
         )
         raise exc
 
+    ensure_rbac_seeds(db)
     user = _resolve_login_user(db, identifier)
+    requested_portal = (login_data.portal or "workspace").strip().lower()
+    allowed_roles_for_portal = PORTAL_ROLE_MAP.get(requested_portal)
 
-    if not user or not user.is_active or not verify_password(login_data.password, user.password_hash, user.password_salt):
+    password_valid = bool(
+        user
+        and user.is_active
+        and verify_password(login_data.password, user.password_hash, user.password_salt)
+    )
+    portal_ok = bool(user and (allowed_roles_for_portal is None or user.role in allowed_roles_for_portal))
+
+    if not password_valid or not portal_ok:
         auth_rate_limiter.record_login_failure(client_ip, identifier)
         log_audit(
             db,
@@ -675,13 +708,37 @@ def login(login_data: LoginRequest, request: Request, response: Response, db: Se
             "Authentication",
             target_type="User",
             target_id=str(user.id) if user else identifier.lower(),
-            details="Invalid credentials or inactive account",
+            details=(
+                "Portal-role mismatch"
+                if (password_valid and not portal_ok)
+                else "Invalid credentials or inactive account"
+            ),
             actor_user_id=user.id if user else None,
             actor_email=user.email if user else identifier.lower(),
             actor_role=user.role if user else "anonymous",
             result="denied",
         )
         raise HTTPException(status_code=401, detail="Invalid credentials")
+
+    # Mandatory MFA verification for HR and Admin accounts (Section 17.6)
+    totp_secret = os.getenv("PEOPLEOS_MFA_TOTP_SECRET", "").strip()
+    if user.role in {"hr", "admin"} and totp_secret:
+        if not verify_totp_code(totp_secret, login_data.mfa_code or ""):
+            auth_rate_limiter.record_login_failure(client_ip, identifier)
+            log_audit(
+                db,
+                request,
+                "MFA_CHALLENGE_FAILED",
+                "Authentication",
+                target_type="User",
+                target_id=user.id,
+                details=f"MFA code required or invalid for {user.role} account",
+                actor_user_id=user.id,
+                actor_email=user.email,
+                actor_role=user.role,
+                result="denied",
+            )
+            raise HTTPException(status_code=401, detail="Invalid credentials")
 
     auth_rate_limiter.clear_login_failures(client_ip, identifier)
     raw_token, _session, ttl = create_user_session(db, user, request)
@@ -724,6 +781,8 @@ def login(login_data: LoginRequest, request: Request, response: Response, db: Se
             "id": user.id,
             "email": user.email,
             "role": user.role,
+            "portal_home": PORTAL_HOME_MAP.get(user.role, "/portal/employee"),
+            "mfa_required_for_role": user.role in {"hr", "admin"},
             "name": emp.full_name if emp else user.email.split("@")[0],
             "employee_id": emp.id if emp else None,
             "employee_code": emp.employee_id if emp else None,
@@ -3564,6 +3623,27 @@ def update_employee(
         employee_data.is_active
     )
 
+    actor_info = getattr(request.state, "user", {}) or {}
+    actor_uid = int(actor_info["sub"]) if actor_info.get("sub") else None
+    actor_r = actor_info.get("role") or "hr"
+    for f_key, old_val, new_val in [
+        ("department", employee.department, employee.department),
+        ("designation", employee.designation, employee.designation),
+        ("employment_type", employee.employment_type, employee.employment_type),
+        ("location", employee.location, employee.location),
+        ("manager", employee.manager, employee.manager),
+        ("status", employee.status, employee.status),
+        ("performance_score", employee.performance_score, employee.performance_score),
+    ]:
+        record_employee_visible_change(
+            db,
+            employee_id=employee.id,
+            changed_by_user_id=actor_uid,
+            actor_role=actor_r,
+            field_key=f_key,
+            old_value=old_val,
+            new_value=new_val,
+        )
     db.commit()
     db.refresh(employee)
     log_audit(
@@ -4655,3 +4735,345 @@ def get_analytics_summary(
         "recruitment": recruitment_summary(db),
         "lifecycle": lifecycle_summary(db),
     }
+
+
+# ============================================================
+# PHASE 1B: STRICT PORTALS, RBAC MATRIX, EMPLOYEE FEED & CORRECTIONS
+# ============================================================
+
+class SelfProfilePatch(BaseModel):
+    phone: Optional[str] = None
+    location: Optional[str] = None
+
+
+class CorrectionRequestCreate(BaseModel):
+    field_key: str
+    proposed_value: str
+    reason: str
+
+
+class CorrectionDecisionRequest(BaseModel):
+    status: str  # "In review" | "Accepted" | "Rejected"
+    decision_note: Optional[str] = None
+
+
+@app.get("/rbac/matrix")
+def get_rbac_matrix(request: Request, db: Session = Depends(get_db)):
+    principal = require_permission(request, db, "users.manage.admin", audit_callback=log_audit)
+    ensure_rbac_seeds(db)
+    roles = db.query(Role).order_by(Role.id.asc()).all()
+    perms = db.query(Permission).order_by(Permission.key.asc()).all()
+    policies = db.query(FieldPolicy).order_by(FieldPolicy.field_key.asc()).all()
+    return {
+        "actor_role": principal.role,
+        "admin_hr_separated": True,
+        "roles": [{"id": r.id, "key": r.key, "label": r.label} for r in roles],
+        "permissions": [{"id": p.id, "key": p.key, "description": p.description} for p in perms],
+        "grants": {
+            r.key: sorted([k for k in ROLE_PERMISSION_GRANTS.get(r.key, set())])
+            for r in roles
+        },
+        "field_policies": [
+            {
+                "field_key": fp.field_key,
+                "employee_visible": fp.employee_visible,
+                "employee_editable": fp.employee_editable,
+                "requires_approval": fp.requires_approval,
+            }
+            for fp in policies
+        ],
+    }
+
+
+@app.get("/portal/employee/summary")
+def employee_portal_summary(request: Request, db: Session = Depends(get_db)):
+    principal = require_permission(request, db, "profile.read.own", audit_callback=log_audit)
+    if principal.linked_employee_id is None:
+        raise HTTPException(status_code=404, detail="No employee profile is linked to this account")
+
+    emp = (
+        db.query(Employee)
+        .filter(Employee.id == principal.linked_employee_id, Employee.deleted_at.is_(None))
+        .first()
+    )
+    if not emp:
+        raise HTTPException(status_code=404, detail="Linked employee record not found")
+
+    my_goals = (
+        db.query(PerformanceGoal)
+        .filter(PerformanceGoal.employee_id == emp.id, PerformanceGoal.deleted_at.is_(None))
+        .order_by(PerformanceGoal.id.desc())
+        .all()
+    )
+    my_plan = db.query(OnboardingPlan).filter(OnboardingPlan.employee_id == emp.id).first()
+    my_tasks = (
+        db.query(OnboardingTask).filter(OnboardingTask.plan_id == my_plan.id).all()
+        if my_plan
+        else []
+    )
+    feed_events = (
+        db.query(EmployeeChangeEvent)
+        .filter(
+            EmployeeChangeEvent.employee_id == emp.id,
+            EmployeeChangeEvent.employee_visible == True,
+        )
+        .order_by(EmployeeChangeEvent.created_at.desc(), EmployeeChangeEvent.id.desc())
+        .limit(25)
+        .all()
+    )
+    my_corrections = (
+        db.query(CorrectionRequest)
+        .filter(CorrectionRequest.employee_id == emp.id)
+        .order_by(CorrectionRequest.created_at.desc(), CorrectionRequest.id.desc())
+        .all()
+    )
+    my_notifications = (
+        db.query(Notification)
+        .filter(Notification.user_id == principal.user_id)
+        .order_by(Notification.created_at.desc(), Notification.id.desc())
+        .limit(25)
+        .all()
+    )
+
+    return {
+        "profile": shape_employee_for_role(emp, "employee", include_sensitive=False),
+        "goals": [
+            {
+                "id": g.id,
+                "title": g.title,
+                "status": g.status,
+                "progress": g.progress,
+                "priority": g.priority,
+            }
+            for g in my_goals
+        ],
+        "onboarding": {
+            "has_plan": my_plan is not None,
+            "status": my_plan.status if my_plan else None,
+            "progress": my_plan.progress if my_plan else 0,
+            "pending_tasks": sum(1 for t in my_tasks if not t.is_completed),
+            "total_tasks": len(my_tasks),
+        },
+        "updates_to_my_record": [
+            {
+                "id": ev.id,
+                "field_key": ev.field_key,
+                "old_value": ev.old_value,
+                "new_value": ev.new_value,
+                "changed_by_role": ev.actor_role_label,
+                "created_at": ev.created_at.isoformat() + "Z",
+                "acknowledged_at": ev.acknowledged_at.isoformat() + "Z" if ev.acknowledged_at else None,
+            }
+            for ev in feed_events
+        ],
+        "correction_requests": [
+            {
+                "id": cr.id,
+                "field_key": cr.field_key,
+                "proposed_value": cr.proposed_value,
+                "reason": cr.reason,
+                "status": cr.status,
+                "decision_note": cr.decision_note,
+                "created_at": cr.created_at.isoformat() + "Z",
+                "decided_at": cr.decided_at.isoformat() + "Z" if cr.decided_at else None,
+            }
+            for cr in my_corrections
+        ],
+        "notifications": [
+            {
+                "id": n.id,
+                "type": n.type,
+                "title": n.title,
+                "message": n.message,
+                "read_at": n.read_at.isoformat() + "Z" if n.read_at else None,
+                "created_at": n.created_at.isoformat() + "Z",
+            }
+            for n in my_notifications
+        ],
+    }
+
+
+@app.post("/portal/employee/feed/{event_id}/acknowledge")
+def acknowledge_record_update(event_id: int, request: Request, db: Session = Depends(get_db)):
+    principal = require_permission(request, db, "feed.read.own", audit_callback=log_audit)
+    if principal.linked_employee_id is None:
+        raise HTTPException(status_code=404, detail="No employee profile is linked to this account")
+
+    ev = (
+        db.query(EmployeeChangeEvent)
+        .filter(
+            EmployeeChangeEvent.id == event_id,
+            EmployeeChangeEvent.employee_id == principal.linked_employee_id,
+            EmployeeChangeEvent.employee_visible == True,
+        )
+        .first()
+    )
+    if not ev:
+        raise HTTPException(status_code=404, detail="Record update event not found")
+
+    if ev.acknowledged_at is None:
+        ev.acknowledged_at = datetime.utcnow()
+        db.commit()
+        log_audit(
+            db,
+            request,
+            "RECORD_UPDATE_ACKNOWLEDGED",
+            "Employee Portal",
+            target_type="EmployeeChangeEvent",
+            target_id=ev.id,
+            details=f"Acknowledged update on field '{ev.field_key}'",
+        )
+    return {"id": ev.id, "acknowledged_at": ev.acknowledged_at.isoformat() + "Z"}
+
+
+@app.post("/portal/employee/correction-requests", status_code=201)
+def create_correction_request(payload: CorrectionRequestCreate, request: Request, db: Session = Depends(get_db)):
+    principal = require_permission(request, db, "correction.create.own", audit_callback=log_audit)
+    if principal.linked_employee_id is None:
+        raise HTTPException(status_code=404, detail="No employee profile is linked to this account")
+
+    clean_field = (payload.field_key or "").strip()
+    clean_val = (payload.proposed_value or "").strip()
+    clean_reason = (payload.reason or "").strip()
+    if not clean_field or not clean_val or not clean_reason:
+        raise HTTPException(status_code=400, detail="Field, proposed value, and reason are required")
+
+    cr = CorrectionRequest(
+        employee_id=principal.linked_employee_id,
+        field_key=clean_field,
+        proposed_value=clean_val,
+        reason=clean_reason,
+        status="Open",
+        created_at=datetime.utcnow(),
+    )
+    db.add(cr)
+    db.commit()
+    db.refresh(cr)
+    log_audit(
+        db,
+        request,
+        "CORRECTION_REQUEST_CREATED",
+        "Employee Portal",
+        target_type="CorrectionRequest",
+        target_id=cr.id,
+        details=f"Requested correction on '{clean_field}' for employee #{principal.linked_employee_id}",
+        after={"field_key": clean_field, "status": "Open"},
+    )
+    return {
+        "id": cr.id,
+        "field_key": cr.field_key,
+        "proposed_value": cr.proposed_value,
+        "reason": cr.reason,
+        "status": cr.status,
+        "created_at": cr.created_at.isoformat() + "Z",
+    }
+
+
+@app.get("/hr/correction-requests")
+def list_hr_correction_requests(request: Request, db: Session = Depends(get_db)):
+    require_permission(request, db, "correction.manage.hr", audit_callback=log_audit)
+    rows = db.query(CorrectionRequest).order_by(CorrectionRequest.created_at.desc(), CorrectionRequest.id.desc()).all()
+    emps = {e.id: e for e in db.query(Employee).all()}
+    return [
+        {
+            "id": r.id,
+            "employee_id": r.employee_id,
+            "employee_name": emps[r.employee_id].full_name if r.employee_id in emps else f"Employee #{r.employee_id}",
+            "employee_code": emps[r.employee_id].employee_id if r.employee_id in emps else "",
+            "field_key": r.field_key,
+            "proposed_value": r.proposed_value,
+            "reason": r.reason,
+            "status": r.status,
+            "decision_note": r.decision_note,
+            "created_at": r.created_at.isoformat() + "Z",
+            "decided_at": r.decided_at.isoformat() + "Z" if r.decided_at else None,
+        }
+        for r in rows
+    ]
+
+
+@app.patch("/hr/correction-requests/{request_id}")
+def decide_correction_request(
+    request_id: int,
+    payload: CorrectionDecisionRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    principal = require_permission(request, db, "correction.manage.hr", audit_callback=log_audit)
+    next_status = (payload.status or "").strip()
+    if next_status not in {"Open", "In review", "Accepted", "Rejected"}:
+        raise HTTPException(status_code=400, detail="Invalid decision status")
+    if next_status == "Rejected" and not (payload.decision_note or "").strip():
+        raise HTTPException(status_code=400, detail="Decision note is required when rejecting a correction request")
+
+    cr = db.query(CorrectionRequest).filter(CorrectionRequest.id == request_id).first()
+    if not cr:
+        raise HTTPException(status_code=404, detail="Correction request not found")
+
+    before_status = cr.status
+    cr.status = next_status
+    cr.decided_by = principal.user_id
+    cr.decision_note = (payload.decision_note or "").strip() or None
+    cr.decided_at = datetime.utcnow()
+
+    emp = db.query(Employee).filter(Employee.id == cr.employee_id).first()
+    if next_status == "Accepted" and emp and hasattr(emp, cr.field_key):
+        old_v = getattr(emp, cr.field_key)
+        setattr(emp, cr.field_key, cr.proposed_value)
+        record_employee_visible_change(
+            db,
+            employee_id=emp.id,
+            changed_by_user_id=principal.user_id,
+            actor_role=principal.role,
+            field_key=cr.field_key,
+            old_value=old_v,
+            new_value=cr.proposed_value,
+        )
+
+    link = db.query(UserEmployeeLink).filter(UserEmployeeLink.employee_id == cr.employee_id).first()
+    if link:
+        db.add(
+            Notification(
+                user_id=link.user_id,
+                type="correction_decision",
+                title=f"Correction request {next_status.lower()} ({cr.field_key})",
+                message=cr.decision_note or f"Your correction request for '{cr.field_key}' is now {next_status}.",
+                created_at=datetime.utcnow(),
+            )
+        )
+
+    db.commit()
+    db.refresh(cr)
+    log_audit(
+        db,
+        request,
+        "CORRECTION_REQUEST_DECIDED",
+        "HR Portal",
+        target_type="CorrectionRequest",
+        target_id=cr.id,
+        details=f"Correction #{cr.id}: {before_status} -> {next_status}",
+        before={"status": before_status},
+        after={"status": next_status, "decision_note": cr.decision_note},
+    )
+    return {
+        "id": cr.id,
+        "status": cr.status,
+        "decision_note": cr.decision_note,
+        "decided_at": cr.decided_at.isoformat() + "Z" if cr.decided_at else None,
+    }
+
+
+@app.post("/notifications/{notification_id}/read")
+def mark_notification_read(notification_id: int, request: Request, db: Session = Depends(get_db)):
+    principal = get_principal_from_request(request, db)
+    notif = (
+        db.query(Notification)
+        .filter(Notification.id == notification_id, Notification.user_id == principal.user_id)
+        .first()
+    )
+    if not notif:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    if notif.read_at is None:
+        notif.read_at = datetime.utcnow()
+        db.commit()
+    return {"id": notif.id, "read_at": notif.read_at.isoformat() + "Z" if notif.read_at else None}

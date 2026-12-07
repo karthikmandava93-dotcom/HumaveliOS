@@ -1,4 +1,4 @@
-﻿import { NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import {
   AUTH_COOKIE_NAME,
   LEGACY_COOKIE_NAME,
@@ -12,10 +12,14 @@ export async function POST(request: Request) {
       identifier?: string;
       email?: string;
       employee_id?: string;
+      portal?: string;
+      mfa_code?: string;
       password?: string;
     };
 
     const identifier = (body.identifier || body.email || body.employee_id || "").trim();
+    const portal = (body.portal || "workspace").trim().toLowerCase();
+    const mfaCode = (body.mfa_code || "").trim();
     const password = body.password || "";
 
     if (!identifier || !password) {
@@ -35,6 +39,8 @@ export async function POST(request: Request) {
         identifier,
         email: identifier,
         employee_id: identifier,
+        portal,
+        ...(mfaCode ? { mfa_code: mfaCode } : {}),
         password,
       }),
       cache: "no-store",
