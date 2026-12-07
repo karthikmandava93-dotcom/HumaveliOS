@@ -1,5 +1,6 @@
 ﻿import os
 import tempfile
+from datetime import datetime
 from pathlib import Path
 import sys
 import time
@@ -21,6 +22,7 @@ from models import Employee  # noqa: E402
 
 def test_4_01_bulk_5k_insert_and_indexed_query_latency():
     Base.metadata.create_all(bind=engine)
+    joining_dt = datetime(2026, 1, 10)
     start = time.perf_counter()
     with SessionLocal() as db:
         batch = [
@@ -31,7 +33,7 @@ def test_4_01_bulk_5k_insert_and_indexed_query_latency():
                 department="Engineering" if i % 3 == 0 else ("HR" if i % 3 == 1 else "Operations"),
                 designation="Software Engineer",
                 employment_type="Full-Time",
-                date_of_joining="2026-01-10",
+                date_of_joining=joining_dt,
                 status="Active" if i % 4 != 0 else "Onboarding",
                 location="Kolhapur",
             )
