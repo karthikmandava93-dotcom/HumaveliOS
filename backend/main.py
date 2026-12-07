@@ -5078,3 +5078,7 @@ def mark_notification_read(notification_id: int, request: Request, db: Session =
         notif.read_at = datetime.utcnow()
         db.commit()
     return {"id": notif.id, "read_at": notif.read_at.isoformat() + "Z" if notif.read_at else None}
+
+
+from friction_router import router as phase3_router
+app.include_router(phase3_router)
