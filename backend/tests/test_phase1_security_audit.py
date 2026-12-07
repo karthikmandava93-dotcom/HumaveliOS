@@ -1,4 +1,4 @@
-﻿import os
+import os
 import tempfile
 from pathlib import Path
 import sys
@@ -115,7 +115,7 @@ def test_02_provision_roles_authorization_matrix_and_denied_audit_logging():
     # Full role-by-endpoint authorization matrix (including strict Admin/HR separation)
     matrix = [
         ("GET", "/audit-logs", {anon_c: 401, emp_c: 403, mgr_c: 403, hr_c: 403, admin_c: 200}),
-        ("GET", "/users", {anon_c: 401, emp_c: 403, mgr_c: 403, hr_c: 200, admin_c: 200}),
+        ("GET", "/users", {anon_c: 401, emp_c: 403, mgr_c: 403, hr_c: 403, admin_c: 200}),
         ("GET", "/employees", {anon_c: 401, emp_c: 403, mgr_c: 200, hr_c: 200, admin_c: 403}),
         ("GET", "/employees/me", {anon_c: 401, emp_c: 200}),
         ("GET", "/candidates", {anon_c: 401, emp_c: 403, mgr_c: 403, hr_c: 200, admin_c: 403}),
