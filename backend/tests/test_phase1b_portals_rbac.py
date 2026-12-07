@@ -36,13 +36,19 @@ def test_1b_01_portal_role_isolation_and_generic_mismatch():
     assert r.status_code == 200
     assert r.json()["user"]["portal_home"] == "/portal/admin"
 
-    # Admin cannot sign into /login/employee portal; generic error returned
     _, wrong_r = login_portal("admin@humavelios.cv", "Adm1n#StrongPass2026", "employee")
     assert wrong_r.status_code == 401
     assert wrong_r.json()["detail"] == "Invalid credentials"
 
-    # Create Employee A & Employee B linked to profiles
-    e_a = admin_c.post(
+    hr_create = admin_c.post(
+        "/users",
+        json={"email": "hr.lead@humavelios.cv", "password": "Str0ng#PortalPass2026", "role": "hr"},
+    )
+    assert hr_create.status_code == 201
+    hr_c, hr_login = login_portal("hr.lead@humavelios.cv", "Str0ng#PortalPass2026", "hr")
+    assert hr_login.status_code == 200
+
+    e_a = hr_c.post(
         "/employees",
         json={
             "employee_id": "EMP-201",
@@ -60,7 +66,7 @@ def test_1b_01_portal_role_isolation_and_generic_mismatch():
     assert e_a.status_code == 201
     emp_a_pk = e_a.json()["id"]
 
-    e_b = admin_c.post(
+    e_b = hr_c.post(
         "/employees",
         json={
             "employee_id": "EMP-202",
@@ -79,7 +85,6 @@ def test_1b_01_portal_role_isolation_and_generic_mismatch():
     emp_b_pk = e_b.json()["id"]
 
     for email, role, emp_pk in [
-        ("hr.lead@humavelios.cv", "hr", None),
         ("aarav.d@humavelios.cv", "employee", emp_a_pk),
         ("meera.n@humavelios.cv", "employee", emp_b_pk),
     ]:
@@ -89,7 +94,6 @@ def test_1b_01_portal_role_isolation_and_generic_mismatch():
         )
         assert ur.status_code == 201, ur.text
 
-    # Employee cannot sign into /admin or /hr portals
     assert login_portal("EMP-201", "Str0ng#PortalPass2026", "admin")[1].status_code == 401
     assert login_portal("EMP-201", "Str0ng#PortalPass2026", "hr")[1].status_code == 401
 
@@ -101,13 +105,11 @@ def test_1b_02_idor_prevention_and_employee_visible_update_feed():
     emp_a_c, ea_r = login_portal("EMP-201", "Str0ng#PortalPass2026", "employee")
     assert ea_r.status_code == 200
 
-    # Employee A views own portal summary: sees own profile, performance_score stripped (None)
     own_sum = emp_a_c.get("/portal/employee/summary")
     assert own_sum.status_code == 200
     assert own_sum.json()["profile"]["employee_id"] == "EMP-201"
     assert own_sum.json()["profile"]["performance_score"] is None
 
-    # HR updates Employee A location (employee_visible=True) and internal exit_notes (not visible)
     with SessionLocal() as db:
         emp_a_db = db.query(Employee).filter(Employee.employee_id == "EMP-201").first()
         hr_user = db.query(User).filter(User.email == "hr.lead@humavelios.cv").first()
@@ -138,7 +140,6 @@ def test_1b_02_idor_prevention_and_employee_visible_update_feed():
     ev_id = visible_events[0]["id"]
     assert visible_events[0]["new_value"] == "Bengaluru"
 
-    # Verify DB contains the event and Employee A can acknowledge it
     with SessionLocal() as db:
         assert db.query(EmployeeChangeEvent).filter(EmployeeChangeEvent.id == ev_id).count() == 1
 
@@ -146,7 +147,6 @@ def test_1b_02_idor_prevention_and_employee_visible_update_feed():
     assert ack.status_code == 200
     assert ack.json()["acknowledged_at"] is not None
 
-    # Submit correction request & HR approves it
     cr_resp = emp_a_c.post(
         "/portal/employee/correction-requests",
         json={"field_key": "location", "proposed_value": "Hyderabad", "reason": "Relocated to Hyderabad hub"},
@@ -165,7 +165,6 @@ def test_1b_02_idor_prevention_and_employee_visible_update_feed():
     assert decide.status_code == 200
     assert decide.json()["status"] == "Accepted"
 
-    # Admin separation: Admin cannot access /employees or /candidates HR records
     assert admin_c.get("/employees").status_code == 403
     assert admin_c.get("/candidates").status_code == 403
     assert admin_c.get("/rbac/matrix").status_code == 200

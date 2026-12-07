@@ -38,14 +38,7 @@ export default function SettingsPage() {
   });
   const [resetOpen, setResetOpen] = React.useState(false);
 
-  React.useEffect(() => {
-    try {
-      const raw = localStorage.getItem(ORG_PREFS_KEY);
-      if (raw) setPrefs(JSON.parse(raw) as OrgPrefs);
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
+
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();

@@ -1,49 +1,46 @@
-﻿"use client";
+"use client";
 
 import * as React from "react";
 import { Moon, Sun } from "lucide-react";
-import { Button } from "@/components/ui/button";
+
+function readInitialDark(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const saved = window.localStorage.getItem("theme");
+    const prefersDark =
+      window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    return saved ? saved === "dark" : prefersDark;
+  } catch {
+    return false;
+  }
+}
 
 export function ThemeToggle() {
-  const [isDark, setIsDark] = React.useState(false);
+  const [isDark, setIsDark] = React.useState<boolean>(readInitialDark);
 
   React.useEffect(() => {
-    const saved = localStorage.getItem("humavelios_theme_v1");
-    const prefersDark =
-      window.matchMedia &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches;
-    const initialDark = saved ? saved === "dark" : prefersDark;
-    setIsDark(initialDark);
-    document.documentElement.classList.toggle("dark", initialDark);
-  }, []);
+    document.documentElement.classList.toggle("dark", isDark);
+  }, [isDark]);
 
-  const toggleTheme = () => {
-    const nextDark = !isDark;
-    setIsDark(nextDark);
-    document.documentElement.classList.toggle("dark", nextDark);
-    localStorage.setItem("humavelios_theme_v1", nextDark ? "dark" : "light");
-  };
+  function toggle() {
+    const next = !isDark;
+    setIsDark(next);
+    document.documentElement.classList.toggle("dark", next);
+    try {
+      window.localStorage.setItem("theme", next ? "dark" : "light");
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   return (
-    <Button
+    <button
       type="button"
-      variant="secondary"
-      size="sm"
-      onClick={toggleTheme}
-      aria-label={isDark ? "Switch to light mode" : "Go dark mode"}
-      title={isDark ? "Switch to light mode" : "Go dark mode"}
+      onClick={toggle}
+      aria-label="Toggle theme"
+      className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-foreground"
     >
-      {isDark ? (
-        <>
-          <Sun className="h-3.5 w-3.5" />
-          <span>Light Mode</span>
-        </>
-      ) : (
-        <>
-          <Moon className="h-3.5 w-3.5" />
-          <span>Go Dark Mode</span>
-        </>
-      )}
-    </Button>
+      {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+    </button>
   );
 }

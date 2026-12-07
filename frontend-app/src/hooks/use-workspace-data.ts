@@ -6,6 +6,8 @@ import { appendAudit, loadStore, saveStore } from "@/lib/store";
 import { useAuth } from "@/components/providers/app-providers";
 import type { AuditLogEntry, Employee, UserRole, WorkspaceUser } from "@/types/domain";
 
+type AuditModule = AuditLogEntry["module"];
+
 export const WORKSPACE_KEYS = {
   employees: ["workspace", "employees"] as const,
   backendEmployees: ["workspace", "backendEmployees"] as const,

@@ -123,16 +123,16 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   }, [pathname]);
 
   React.useEffect(() => {
-    // Purge legacy client-stored bearer tokens (HV-02)
     if (typeof window !== "undefined") {
       LEGACY_KEYS.forEach((k) => localStorage.removeItem(k));
     }
-    void refreshSession();
+    const timer = window.setTimeout(() => { void refreshSession(); }, 0);
     const handler = () => {
       void refreshSession();
     };
     window.addEventListener("humavelios:auth-changed", handler);
     return () => {
+      window.clearTimeout(timer);
       window.removeEventListener("humavelios:auth-changed", handler);
     };
   }, [refreshSession]);

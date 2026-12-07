@@ -159,7 +159,6 @@ export default function UsersAccessPage() {
 
   React.useEffect(() => {
     if (!modalOpen) return;
-    setShowPassword(false);
     if (editingUser) {
       reset({
         email: editingUser.email,

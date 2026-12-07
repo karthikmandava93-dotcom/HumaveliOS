@@ -67,7 +67,8 @@ export default function EmployeePortalPage() {
   }, []);
 
   React.useEffect(() => {
-    void loadPortal();
+    const t = window.setTimeout(() => { void loadPortal(); }, 0);
+    return () => window.clearTimeout(t);
   }, [loadPortal]);
 
   async function handleAcknowledge(eventId: number) {

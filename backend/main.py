@@ -37,6 +37,7 @@ from models import (
 from rbac_engine import (
     PORTAL_HOME_MAP,
     PORTAL_ROLE_MAP,
+    ROLE_PERMISSION_GRANTS,
     authorize,
     ensure_rbac_seeds,
     get_direct_report_employee_ids,

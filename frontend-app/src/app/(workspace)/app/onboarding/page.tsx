@@ -1,19 +1,11 @@
 ﻿"use client";
 
 import * as React from "react";
-import Link from "next/link";
-import {
-  CheckSquare,
-  Sparkles,
-  Square,
-  UserCheck,
-  Users,
-} from "lucide-react";
+import { Sparkles, CheckCircle2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { useEmployees } from "@/hooks/use-workspace-data";
-import { useLogOnboardingAction } from "@/hooks/use-friction-onboarding-data";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import {
   Card,
   CardContent,
@@ -21,247 +13,154 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
-import { formatDate } from "@/lib/utils";
 
-interface ChecklistTemplateItem {
+interface ChecklistTask {
   id: string;
-  phase: "Day 1" | "Week 1" | "Day 30";
+  phase: "30-Day" | "60-Day" | "90-Day";
   title: string;
-  owner: string;
+  done: boolean;
 }
 
-const DEFAULT_CHECKLIST: ChecklistTemplateItem[] = [
-  {
-    id: "chk-1",
-    phase: "Day 1",
-    title: "Provision SSO email, Slack, GitHub/workspace tools, and hardware",
-    owner: "IT & People Ops",
-  },
-  {
-    id: "chk-2",
-    phase: "Day 1",
-    title: "Sign employment agreement, NDA, and security policy",
-    owner: "People Ops",
-  },
-  {
-    id: "chk-3",
-    phase: "Week 1",
-    title: "Complete team architecture / workflow walkthrough & buddy intro",
-    owner: "Hiring Manager",
-  },
-  {
-    id: "chk-4",
-    phase: "Week 1",
-    title: "Ship first small PR, doc update, or customer shadow session",
-    owner: "New Hire + Buddy",
-  },
-  {
-    id: "chk-5",
-    phase: "Day 30",
-    title: "Set Q4/Q1 performance goals and complete 30-day check-in",
-    owner: "Manager",
-  },
-];
+function buildDefaultTasks(roleTitle: string, department: string): ChecklistTask[] {
+  return [
+    {
+      id: "t1",
+      phase: "30-Day",
+      title: `Complete workspace access & ${department} handbook walkthrough`,
+      done: true,
+    },
+    {
+      id: "t2",
+      phase: "30-Day",
+      title: `Align with manager on ${roleTitle} day-1 expectations`,
+      done: false,
+    },
+    {
+      id: "t3",
+      phase: "60-Day",
+      title: "Ship initial cross-functional deliverable & gather peer feedback",
+      done: false,
+    },
+    {
+      id: "t4",
+      phase: "90-Day",
+      title: "Complete 90-day onboarding check-in and set next-cycle goals",
+      done: false,
+    },
+  ];
+}
 
 export default function OnboardingPage() {
-  const { data: employees = [], isLoading } = useEmployees();
-  const logAction = useLogOnboardingAction();
-
-  const onboardingEmployees = React.useMemo(
-    () => employees.filter((e) => e.status === "Onboarding"),
-    [employees]
+  const { data: employees = [] } = useEmployees();
+  const candidates = employees.filter(
+    (e) => e.status === "Onboarding" || e.status === "Active"
   );
 
   const [selectedEmpId, setSelectedEmpId] = React.useState<string>("");
-  const [completedMap, setCompletedMap] = React.useState<
-    Record<string, Record<string, boolean>>
-  >({});
-  const [aiSummary, setAiSummary] = React.useState<string | null>(null);
+  const activeEmpId = selectedEmpId || (candidates[0]?.id ?? "");
 
-  React.useEffect(() => {
-    if (!selectedEmpId && onboardingEmployees.length > 0) {
-      setSelectedEmpId(onboardingEmployees[0].id);
-    }
-  }, [selectedEmpId, onboardingEmployees]);
+  const selectedEmployee = React.useMemo(
+    () => candidates.find((e) => e.id === activeEmpId) ?? candidates[0] ?? null,
+    [candidates, activeEmpId]
+  );
 
-  const activeHire =
-    onboardingEmployees.find((e) => e.id === selectedEmpId) ??
-    onboardingEmployees[0] ??
-    employees[0] ??
-    null;
+  const [tasksByEmp, setTasksByEmp] = React.useState<Record<string, ChecklistTask[]>>({});
+  const [newTaskTitle, setNewTaskTitle] = React.useState("");
+  const [newTaskPhase, setNewTaskPhase] = React.useState<"30-Day" | "60-Day" | "90-Day">("30-Day");
 
-  const hireTasks = activeHire ? completedMap[activeHire.id] ?? {} : {};
-  const completedCount = DEFAULT_CHECKLIST.filter(
-    (item) => hireTasks[item.id]
-  ).length;
-  const pct = Math.round((completedCount / DEFAULT_CHECKLIST.length) * 100);
-
-  const toggleTask = (task: ChecklistTemplateItem) => {
-    if (!activeHire) return;
-    const nextCompleted = !hireTasks[task.id];
-    setCompletedMap((prev) => ({
-      ...prev,
-      [activeHire.id]: {
-        ...(prev[activeHire.id] ?? {}),
-        [task.id]: nextCompleted,
-      },
-    }));
-    logAction.mutate({
-      employeeName: activeHire.fullName,
-      taskTitle: task.title,
-      completed: nextCompleted,
-    });
-  };
-
-  const generateTailoredPlan = () => {
-    if (!activeHire) return;
-    setAiSummary(
-      `30-Day Ramp Plan for ${activeHire.fullName} (${activeHire.designation}, ${activeHire.department} · ${activeHire.location}): Focus Week 1 on ${activeHire.department} workflows and reporting alignment with ${activeHire.managerName ?? "department leadership"}, then lock 2 measurable 30-day outcomes before Day 30.`
+  const currentTasks = React.useMemo(() => {
+    if (!selectedEmployee) return [];
+    return (
+      tasksByEmp[selectedEmployee.id] ??
+      buildDefaultTasks(selectedEmployee.designation, selectedEmployee.department)
     );
-    toast.success(`Generated 30-day onboarding ramp plan for ${activeHire.fullName}`);
-  };
+  }, [selectedEmployee, tasksByEmp]);
+
+  const completedCount = currentTasks.filter((t) => t.done).length;
+  const pct =
+    currentTasks.length > 0
+      ? Math.round((completedCount / currentTasks.length) * 100)
+      : 0;
+
+  function toggleTask(taskId: string) {
+    if (!selectedEmployee) return;
+    const base =
+      tasksByEmp[selectedEmployee.id] ??
+      buildDefaultTasks(selectedEmployee.designation, selectedEmployee.department);
+    const updated = base.map((t) => (t.id === taskId ? { ...t, done: !t.done } : t));
+    setTasksByEmp((prev) => ({ ...prev, [selectedEmployee.id]: updated }));
+  }
+
+  function addTask(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!selectedEmployee || !newTaskTitle.trim()) return;
+    const base =
+      tasksByEmp[selectedEmployee.id] ??
+      buildDefaultTasks(selectedEmployee.designation, selectedEmployee.department);
+    const next: ChecklistTask = {
+      id: `t-${Date.now()}`,
+      phase: newTaskPhase,
+      title: newTaskTitle.trim(),
+      done: false,
+    };
+    setTasksByEmp((prev) => ({ ...prev, [selectedEmployee.id]: [...base, next] }));
+    setNewTaskTitle("");
+    toast.success("Added onboarding milestone");
+  }
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-foreground">
-            AI Onboarding
+            30-60-90 Day Onboarding
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Structured Day-1 to Day-30 ramp checklists and tailored onboarding
-            briefs for new joiners.
+            Role-tailored onboarding milestones and task completion tracking
           </p>
         </div>
-
-        <Button size="sm" onClick={generateTailoredPlan} disabled={!activeHire}>
-          <Sparkles className="h-3.5 w-3.5" />
-          Generate 30-day ramp brief
-        </Button>
-      </div>
-
-      {/* Onboarding Cohort Selector */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {isLoading ? (
-          Array.from({ length: 2 }).map((_, i) => (
-            <Skeleton key={i} className="h-24 w-full" />
-          ))
-        ) : onboardingEmployees.length === 0 ? (
-          <Card className="sm:col-span-2 lg:col-span-3">
-            <CardContent className="flex items-center justify-between p-5 text-sm">
-              <div className="flex items-center gap-2.5 text-muted-foreground">
-                <Users className="h-4 w-4 text-primary" />
-                No employees currently in Onboarding status. Showing sample roster
-                preview.
-              </div>
-              <Link href="/app/employees">
-                <Button size="sm" variant="secondary">
-                  View Employees 360
-                </Button>
-              </Link>
-            </CardContent>
-          </Card>
-        ) : (
-          onboardingEmployees.map((hire) => {
-            const isSelected = activeHire?.id === hire.id;
-            const done = DEFAULT_CHECKLIST.filter(
-              (t) => completedMap[hire.id]?.[t.id]
-            ).length;
-            return (
-              <button
-                key={hire.id}
-                type="button"
-                onClick={() => {
-                  setSelectedEmpId(hire.id);
-                  setAiSummary(null);
-                }}
-                className={`rounded-lg border p-4 text-left transition-colors ${
-                  isSelected
-                    ? "border-primary bg-primary-soft/40"
-                    : "border-border bg-surface hover:border-border-strong"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold text-foreground">
-                    {hire.fullName}
-                  </span>
-                  <Badge variant="info">Onboarding</Badge>
-                </div>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {hire.designation} · {hire.department}
-                </p>
-                <div className="mt-2.5 flex items-center justify-between text-[11px] text-muted-foreground">
-                  <span>
-                    {hire.location} · Joined {formatDate(hire.dateOfJoining)}
-                  </span>
-                  <span className="font-medium tabular-nums text-foreground">
-                    {done}/{DEFAULT_CHECKLIST.length} tasks
-                  </span>
-                </div>
-              </button>
-            );
-          })
+        {selectedEmployee && (
+          <Badge variant="primary">
+            {completedCount}/{currentTasks.length} tasks ({pct}%)
+          </Badge>
         )}
       </div>
 
-      {/* Checklist & Ramp Brief */}
-      {activeHire && (
+      {!selectedEmployee ? (
+        <Card>
+          <CardContent className="py-10 text-center text-sm text-muted-foreground">
+            No employees available for onboarding plans yet.
+          </CardContent>
+        </Card>
+      ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-          <Card className="lg:col-span-2">
+          <Card>
             <CardHeader>
               <div>
-                <CardTitle>
-                  Onboarding Checklist — {activeHire.fullName}
+                <CardTitle className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-primary" />
+                  Select Team Member
                 </CardTitle>
-                <CardDescription>
-                  {completedCount} of {DEFAULT_CHECKLIST.length} milestones
-                  completed ({pct}%)
-                </CardDescription>
+                <CardDescription>Choose a hire to view or customize milestones</CardDescription>
               </div>
-              <Link href={`/app/employees/${activeHire.id}`}>
-                <Button size="sm" variant="ghost">
-                  <UserCheck className="h-3.5 w-3.5" />
-                  Open profile
-                </Button>
-              </Link>
             </CardHeader>
-            <CardContent className="space-y-2.5">
-              <div className="h-2 w-full overflow-hidden rounded-full bg-surface-subtle mb-3">
-                <div
-                  className="h-full rounded-full bg-primary transition-all"
-                  style={{ width: `${pct}%` }}
-                />
-              </div>
-
-              {DEFAULT_CHECKLIST.map((task) => {
-                const checked = Boolean(hireTasks[task.id]);
+            <CardContent className="space-y-1.5">
+              {candidates.map((emp) => {
+                const isSelected = emp.id === selectedEmployee.id;
                 return (
                   <button
-                    key={task.id}
+                    key={emp.id}
                     type="button"
-                    onClick={() => toggleTask(task)}
-                    className="flex w-full items-start gap-3 rounded-lg border border-border bg-surface p-3 text-left hover:bg-surface-subtle transition-colors"
+                    onClick={() => setSelectedEmpId(emp.id)}
+                    className={`w-full rounded-md border px-3 py-2 text-left text-xs transition-colors ${
+                      isSelected
+                        ? "border-primary bg-primary-soft text-foreground font-medium"
+                        : "border-border bg-surface text-muted-foreground hover:bg-surface-subtle hover:text-foreground"
+                    }`}
                   >
-                    {checked ? (
-                      <CheckSquare className="mt-0.5 h-4 w-4 shrink-0 text-success" />
-                    ) : (
-                      <Square className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div
-                        className={`text-sm font-medium ${
-                          checked
-                            ? "line-through text-muted-foreground"
-                            : "text-foreground"
-                        }`}
-                      >
-                        {task.title}
-                      </div>
-                      <div className="mt-0.5 text-xs text-muted-foreground">
-                        {task.phase} · Owner: {task.owner}
-                      </div>
+                    <div className="font-medium text-foreground">{emp.fullName}</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {emp.designation} · {emp.department}
                     </div>
                   </button>
                 );
@@ -269,44 +168,73 @@ export default function OnboardingPage() {
             </CardContent>
           </Card>
 
-          <Card>
+          <Card className="lg:col-span-2">
             <CardHeader>
               <div>
-                <CardTitle className="flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-primary" />
-                  30-Day Ramp Brief
+                <CardTitle>
+                  {selectedEmployee.fullName} — 30-60-90 Roadmap
                 </CardTitle>
                 <CardDescription>
-                  Role-aware onboarding guidance for {activeHire.fullName}
+                  {selectedEmployee.designation} · {selectedEmployee.department}
                 </CardDescription>
               </div>
+              <Badge variant="neutral">{pct}% complete</Badge>
             </CardHeader>
-            <CardContent className="space-y-3 text-xs leading-relaxed text-muted-foreground">
-              {aiSummary ? (
-                <div className="rounded-lg border border-primary/30 bg-primary-soft/50 p-3.5 text-foreground">
-                  {aiSummary}
-                </div>
-              ) : (
-                <p>
-                  Click <span className="font-medium text-foreground">Generate 30-day ramp brief</span> to tailor Day 1–30 priorities around{" "}
-                  <span className="font-medium text-foreground">{activeHire.designation}</span> in{" "}
-                  <span className="font-medium text-foreground">{activeHire.department}</span>.
-                </p>
-              )}
-              <div className="border-t border-border pt-3 space-y-1">
-                <div>
-                  <span className="font-medium text-foreground">Manager:</span>{" "}
-                  {activeHire.managerName ?? "Executive / TBD"}
-                </div>
-                <div>
-                  <span className="font-medium text-foreground">Location:</span>{" "}
-                  {activeHire.location}
-                </div>
-                <div>
-                  <span className="font-medium text-foreground">Start Date:</span>{" "}
-                  {formatDate(activeHire.dateOfJoining)}
-                </div>
+            <CardContent className="space-y-4">
+              <div className="space-y-2">
+                {currentTasks.map((task) => (
+                  <button
+                    key={task.id}
+                    type="button"
+                    onClick={() => toggleTask(task.id)}
+                    className="flex w-full items-center justify-between gap-3 rounded-lg border border-border p-3 text-left text-xs hover:bg-surface-subtle"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <CheckCircle2
+                        className={`h-4 w-4 shrink-0 ${
+                          task.done ? "text-success" : "text-muted-foreground/50"
+                        }`}
+                      />
+                      <span
+                        className={
+                          task.done
+                            ? "line-through text-muted-foreground"
+                            : "font-medium text-foreground"
+                        }
+                      >
+                        {task.title}
+                      </span>
+                    </span>
+                    <Badge variant="neutral">{task.phase}</Badge>
+                  </button>
+                ))}
               </div>
+
+              <form onSubmit={addTask} className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+                <select
+                  value={newTaskPhase}
+                  onChange={(e) =>
+                    setNewTaskPhase(e.target.value as "30-Day" | "60-Day" | "90-Day")
+                  }
+                  aria-label="Milestone phase"
+                  className="rounded-md border border-border bg-surface px-2.5 py-2 text-xs text-foreground"
+                >
+                  <option value="30-Day">30-Day</option>
+                  <option value="60-Day">60-Day</option>
+                  <option value="90-Day">90-Day</option>
+                </select>
+                <input
+                  type="text"
+                  value={newTaskTitle}
+                  onChange={(e) => setNewTaskTitle(e.target.value)}
+                  placeholder="Add custom milestone task..."
+                  className="flex-1 min-w-[180px] rounded-md border border-border bg-surface px-3 py-2 text-xs text-foreground"
+                />
+                <Button type="submit" size="sm">
+                  <Plus className="h-3.5 w-3.5" />
+                  Add task
+                </Button>
+              </form>
             </CardContent>
           </Card>
         </div>

@@ -38,7 +38,8 @@ export default function HrPortalPage() {
   }, []);
 
   React.useEffect(() => {
-    void loadInbox();
+    const t = window.setTimeout(() => { void loadInbox(); }, 0);
+    return () => window.clearTimeout(t);
   }, [loadInbox]);
 
   async function decide(id: number, status: "Accepted" | "Rejected" | "In review") {

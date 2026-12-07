@@ -62,8 +62,11 @@ def test_02_provision_roles_authorization_matrix_and_denied_audit_logging():
     admin_c, resp = login_as("admin@humavelios.cv", "Adm1n#StrongPass2026")
     assert resp.status_code == 200
 
-    # Create employee record as Admin (verify HV-01: actor_email is real admin, NOT 'system')
-    emp_resp = admin_c.post(
+    # Provision HR first so HR creates employee record while Admin is blocked (403) from HR roster
+    assert admin_c.post("/users", json={"email": "hr@humavelios.cv", "password": "Str0ng#UserPass2026", "role": "hr"}).status_code == 201
+    assert admin_c.post("/users", json={"email": "manager@humavelios.cv", "password": "Str0ng#UserPass2026", "role": "manager"}).status_code == 201
+    _hr_tmp, _ = login_as("hr@humavelios.cv", "Str0ng#UserPass2026")
+    emp_resp = _hr_tmp.post(
         "/employees",
         json={
             "employee_id": "EMP-9001",
@@ -89,8 +92,6 @@ def test_02_provision_roles_authorization_matrix_and_denied_audit_logging():
 
     # Create HR, Manager, and Employee users linked to EMP-9001
     for email, role, emp_link in [
-        ("hr@humavelios.cv", "hr", None),
-        ("manager@humavelios.cv", "manager", None),
         ("riya.k@humavelios.cv", "employee", emp_pk),
     ]:
         u_resp = admin_c.post(
@@ -119,7 +120,7 @@ def test_02_provision_roles_authorization_matrix_and_denied_audit_logging():
     matrix = [
         ("GET", "/audit-logs", {anon_c: 401, emp_c: 403, mgr_c: 403, hr_c: 403, admin_c: 200}),
         ("GET", "/users", {anon_c: 401, emp_c: 403, mgr_c: 403, hr_c: 403, admin_c: 200}),
-        ("GET", "/employees", {anon_c: 401, emp_c: 403, mgr_c: 200, hr_c: 200, admin_c: 200}),
+        ("GET", "/employees", {anon_c: 401, emp_c: 403, mgr_c: 200, hr_c: 200, admin_c: 403}),
         ("GET", "/employees/me", {anon_c: 401, emp_c: 200}),
         ("GET", "/candidates", {anon_c: 401, emp_c: 403, mgr_c: 403, hr_c: 200, admin_c: 200}),
         ("GET", "/onboarding/summary", {anon_c: 401, emp_c: 403, mgr_c: 200, hr_c: 200, admin_c: 200}),
