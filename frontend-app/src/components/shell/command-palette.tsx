@@ -66,8 +66,6 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
 
   React.useEffect(() => {
     if (open) {
-      setQuery("");
-      setSelectedIndex(0);
       window.setTimeout(() => inputRef.current?.focus(), 10);
     }
   }, [open]);
