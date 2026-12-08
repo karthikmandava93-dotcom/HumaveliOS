@@ -1,0 +1,241 @@
+/* ==========================================================================
+   HumaveliOS Authenticated Workspace Styles
+   Shares exact design tokens with the public experience
+   ========================================================================== */
+
+.auth-page {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: var(--space-6) var(--space-4);
+  background:
+    radial-gradient(56% 52% at 80% 18%, var(--bg-lavender-soft) 0%, transparent 72%),
+    radial-gradient(48% 50% at 18% 82%, var(--signal-amber-soft) 0%, transparent 72%),
+    var(--bg-page);
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 440px;
+  padding: var(--space-8);
+  border-radius: var(--radius-xl);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+/* Workspace App Shell */
+.app-shell {
+  min-height: 100svh;
+  display: grid;
+  grid-template-columns: 256px minmax(0, 1fr);
+  background: var(--bg-page);
+}
+
+.app-sidebar {
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: var(--space-5) var(--space-4);
+  background: var(--bg-surface);
+  border-right: 1px solid var(--border-subtle);
+  overflow-y: auto;
+}
+
+.app-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  margin-top: var(--space-5);
+}
+
+.app-nav-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  padding: 0.4rem 0.75rem 0.2rem;
+}
+
+.app-nav-link {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.62rem 0.82rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.89rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+.app-nav-link:hover {
+  background: var(--bg-page);
+  color: var(--text-primary);
+}
+
+.app-nav-link.is-active {
+  background: var(--brand-primary-soft);
+  color: var(--brand-primary);
+  font-weight: 600;
+}
+
+.app-main-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.app-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 400;
+  height: 64px;
+  padding: 0 var(--space-6);
+  background: var(--bg-nav-scrolled);
+  backdrop-filter: blur(16px);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.app-content {
+  padding: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  max-width: 1320px;
+  width: 100%;
+  margin-inline: auto;
+}
+
+.app-page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.app-page-title {
+  font-size: clamp(1.45rem, 2.4vw, 1.95rem);
+  font-weight: 700;
+}
+
+.app-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: var(--space-4);
+}
+
+.app-kpi-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-5);
+  box-shadow: var(--shadow-xs);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.app-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.app-empty-state {
+  padding: var(--space-10) var(--space-6);
+  text-align: center;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.app-alert {
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.88rem;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.app-alert--error {
+  background: var(--status-danger-bg);
+  color: var(--status-danger);
+  border: 1px solid rgba(180, 35, 60, 0.25);
+}
+
+.app-alert--success {
+  background: var(--status-success-bg);
+  color: var(--status-success);
+  border: 1px solid rgba(22, 121, 79, 0.25);
+}
+
+.app-alert--info {
+  background: var(--status-info-bg);
+  color: var(--status-info);
+  border: 1px solid var(--brand-primary-border);
+}
+
+.app-mobile-nav-btn {
+  display: none;
+}
+
+.radar-body--two-col {
+  grid-template-columns: minmax(0, 1fr) 360px;
+}
+
+@media (max-width: 1120px) {
+  .radar-body--two-col {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 960px) {
+  .app-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .app-sidebar {
+    display: none;
+  }
+
+  .app-sidebar.is-mobile-open {
+    display: flex;
+    position: fixed;
+    inset: 0;
+    z-index: 950;
+    width: 280px;
+    max-width: 85vw;
+    box-shadow: var(--shadow-lg);
+  }
+
+  .app-mobile-nav-btn {
+    display: inline-flex;
+  }
+
+  .app-topbar,
+  .app-content {
+    padding-inline: var(--space-4);
+  }
+}

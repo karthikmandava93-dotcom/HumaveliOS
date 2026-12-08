@@ -1,20 +1,22 @@
-from datetime import date, datetime, timedelta
-from typing import Any, Optional
+from datetime import date, datetime
+from typing import Optional
 import base64
 import hashlib
+import hmac
+import json
 import os
 import secrets
+import time
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, EmailStr
+from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
 from sqlalchemy.orm import Session
 
 from database import Base, SessionLocal, engine, get_db
-from migrate import upgrade as run_phase1_migration
-from migrate_1b import upgrade as run_phase1b_migration
 from models import (
+    DemoRequest,
     PasswordResetToken,
     PeopleFrictionAction,
     AuditLog,
@@ -25,46 +27,7 @@ from models import (
     OnboardingTask,
     PerformanceGoal,
     User,
-    CorrectionRequest,
-    EmployeeChangeEvent,
-    FieldPolicy,
-    Notification,
-    Permission,
-    Role,
     UserEmployeeLink,
-    UserSession,
-)
-from rbac_engine import (
-    PORTAL_HOME_MAP,
-    PORTAL_ROLE_MAP,
-    ROLE_PERMISSION_GRANTS,
-    authorize,
-    ensure_rbac_seeds,
-    get_direct_report_employee_ids,
-    get_principal_from_request,
-    record_employee_visible_change,
-    require_permission,
-    shape_employee_for_role,
-    user_has_permission,
-    verify_totp_code,
-)
-from security import (
-    AUTH_COOKIE_NAME,
-    AUTH_TOKEN_TTL_SECONDS,
-    SECURITY_HEADERS,
-    auth_rate_limiter,
-    create_user_session,
-    extract_request_token,
-    get_client_ip,
-    get_user_agent,
-    hash_password,
-    parse_audit_json,
-    revoke_all_user_sessions,
-    revoke_session_by_token,
-    serialize_audit_json,
-    validate_password_policy,
-    verify_password,
-    verify_session_token,
 )
 
 
@@ -80,13 +43,16 @@ app = FastAPI(
 
 
 # ============================================================
-# AUTHENTICATION & AUTHORIZATION MIDDLEWARE (PHASE 1 HARDENED)
+# AUTHENTICATION
 # ============================================================
 
+AUTH_TOKEN_TTL_SECONDS = int(os.getenv("PEOPLEOS_SESSION_TTL_SECONDS", "28800"))
+AUTH_SECRET = os.getenv("PEOPLEOS_JWT_SECRET") or secrets.token_urlsafe(32)
 AUTH_PUBLIC_PATHS = {
     "/auth/forgot-password",
     "/auth/reset-password",
     "/auth/forgot-username",
+    "/demo-requests",
     "/",
     "/health",
     "/auth/login",
@@ -94,14 +60,11 @@ AUTH_PUBLIC_PATHS = {
     "/openapi.json",
     "/redoc",
 }
+PBKDF2_ITERATIONS = 310_000
 
 
 class LoginRequest(BaseModel):
-    email: Optional[str] = None
-    identifier: Optional[str] = None
-    employee_id: Optional[str] = None
-    portal: Optional[str] = None
-    mfa_code: Optional[str] = None
+    email: EmailStr
     password: str
 
 
@@ -135,7 +98,6 @@ class UserResponse(BaseModel):
     is_active: bool
     employee_id: Optional[int] = None
     employee_name: Optional[str] = None
-    employee_code: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 
@@ -148,18 +110,74 @@ class AuditLogResponse(BaseModel):
     id: int
     actor_user_id: Optional[int] = None
     actor_email: str
-    actor_role: Optional[str] = None
     action: str
     module: str
     target_type: Optional[str] = None
     target_id: Optional[str] = None
     details: Optional[str] = None
-    before: Any = None
-    after: Any = None
-    ip_address: Optional[str] = None
-    user_agent: Optional[str] = None
-    result: str = "allowed"
     created_at: datetime
+
+
+
+def hash_password(password: str, salt: bytes) -> str:
+    derived = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        salt,
+        PBKDF2_ITERATIONS,
+        dklen=32,
+    )
+    return base64.urlsafe_b64encode(derived).decode("ascii")
+
+
+def verify_password(password: str, stored_hash: str, stored_salt: str) -> bool:
+    try:
+        salt = base64.urlsafe_b64decode(stored_salt.encode("ascii"))
+    except Exception:
+        return False
+    candidate = hash_password(password, salt)
+    return hmac.compare_digest(candidate, stored_hash)
+
+
+def encode_token(user: User) -> str:
+    payload = {
+        "sub": str(user.id),
+        "email": user.email,
+        "role": user.role,
+        "exp": int(time.time()) + AUTH_TOKEN_TTL_SECONDS,
+    }
+    payload_part = base64.urlsafe_b64encode(
+        json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    ).decode("ascii").rstrip("=")
+    signature = hmac.new(
+        AUTH_SECRET.encode("utf-8"),
+        payload_part.encode("ascii"),
+        hashlib.sha256,
+    ).digest()
+    signature_part = base64.urlsafe_b64encode(signature).decode("ascii").rstrip("=")
+    return f"{payload_part}.{signature_part}"
+
+
+def decode_token(token: str) -> dict:
+    parts = token.split(".")
+    if len(parts) != 2:
+        raise ValueError("Invalid authentication token")
+
+    payload_part, signature_part = parts
+    expected_signature = hmac.new(
+        AUTH_SECRET.encode("utf-8"),
+        payload_part.encode("ascii"),
+        hashlib.sha256,
+    ).digest()
+    expected_part = base64.urlsafe_b64encode(expected_signature).decode("ascii").rstrip("=")
+    if not hmac.compare_digest(signature_part, expected_part):
+        raise ValueError("Invalid authentication token")
+
+    padded = payload_part + "=" * (-len(payload_part) % 4)
+    payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    if int(payload.get("exp", 0)) <= int(time.time()):
+        raise ValueError("Authentication token expired")
+    return payload
 
 
 def ensure_admin_user() -> None:
@@ -169,7 +187,7 @@ def ensure_admin_user() -> None:
         return
 
     with SessionLocal() as db:
-        user = db.query(User).filter(User.email == admin_email, User.deleted_at.is_(None)).first()
+        user = db.query(User).filter(User.email == admin_email).first()
         if user:
             return
         salt = secrets.token_bytes(16)
@@ -184,96 +202,87 @@ def ensure_admin_user() -> None:
         db.commit()
 
 
-def _attach_security_headers(response: Response) -> Response:
-    for header_name, header_val in SECURITY_HEADERS.items():
-        response.headers.setdefault(header_name, header_val)
-    return response
-
-
+# Protect API routes by default. Authentication endpoints and API docs remain public.
 @app.middleware("http")
-async def authentication_middleware(request: Request, call_next):
+async def authentication_middleware(request, call_next):
     path = request.url.path
     if request.method == "OPTIONS" or path in AUTH_PUBLIC_PATHS or path.startswith("/docs/") or path.startswith("/redoc/"):
-        resp = await call_next(request)
-        return _attach_security_headers(resp)
+        return await call_next(request)
 
-    token = extract_request_token(request)
-    if not token:
-        return _attach_security_headers(
-            JSONResponse(status_code=401, content={"detail": "Authentication required"})
-        )
+    authorization = request.headers.get("Authorization", "")
+    if not authorization.lower().startswith("bearer "):
+        return JSONResponse(status_code=401, content={"detail": "Authentication required"})
+
+    token = authorization.split(" ", 1)[1].strip()
+    try:
+        payload = decode_token(token)
+        user_id = int(payload.get("sub"))
+    except Exception:
+        return JSONResponse(status_code=401, content={"detail": "Invalid or expired authentication token"})
 
     with SessionLocal() as db:
-        verified = verify_session_token(db, token)
-        if not verified:
-            return _attach_security_headers(
-                JSONResponse(status_code=401, content={"detail": "Invalid or expired authentication session"})
-            )
-        user, session = verified
+        user = db.query(User).filter(User.id == user_id).first()
+        if not user or not user.is_active:
+            return JSONResponse(status_code=401, content={"detail": "User account is inactive"})
+
         role = user.role
-        request.state.user = {
-            "sub": str(user.id),
-            "email": user.email,
-            "role": role,
-            "session_id": session.session_id,
-        }
+        request.state.user = {"sub": str(user.id), "email": user.email, "role": role}
 
         allowed = True
-        if path.startswith("/audit-logs"):
-            allowed = role == "admin" and request.method == "GET"
-        elif path.startswith("/users"):
-            allowed = role in {"admin", "hr"}
-        elif path.startswith("/candidates") or path.startswith("/recruitment"):
-            allowed = role == "hr"
-        elif path.startswith("/goals"):
-            if request.method in {"GET", "PUT", "PATCH"}:
-                allowed = role in {"admin", "hr", "manager", "employee"}
-            else:
-                allowed = role in {"admin", "hr", "manager"}
-        elif path == "/onboarding/summary":
-            allowed = role in {"admin", "hr", "manager"}
-        elif path.startswith("/onboarding"):
-            if request.method in {"GET", "PATCH"}:
-                allowed = role in {"admin", "hr", "manager", "employee"}
-            else:
-                allowed = role in {"admin", "hr", "manager"}
-        elif path.startswith("/people-friction"):
-            allowed = role in {"admin", "hr"}
-        elif path.startswith("/analytics"):
-            allowed = role in {"admin", "hr", "manager"}
-        elif path == "/employees/me":
-            allowed = True
-        elif "/lifecycle" in path or path.startswith("/lifecycle"):
-            if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
-                allowed = role in {"admin", "hr"}
-            else:
-                allowed = role in {"admin", "hr", "manager"}
-        elif path.startswith("/employees"):
-            if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
-                allowed = role == "hr"
-            else:
-                allowed = role in {"hr", "manager"}
 
-        if not allowed:
-            log_audit(
-                db,
-                request,
-                "AUTHZ_DENIED",
-                "Authorization",
-                target_type="Endpoint",
-                target_id=f"{request.method} {path}",
-                details=f"Role '{role}' denied access to {request.method} {path}",
-                actor_user_id=user.id,
-                actor_email=user.email,
-                actor_role=role,
-                result="denied",
-            )
-            return _attach_security_headers(
-                JSONResponse(status_code=403, content={"detail": "Your role does not have access to this resource"})
-            )
+    if path.startswith("/audit-logs"):
+        allowed = role == "admin"
 
-    resp = await call_next(request)
-    return _attach_security_headers(resp)
+    elif path.startswith("/users"):
+        allowed = role == "admin"
+
+    elif path.startswith("/candidates") or path.startswith("/recruitment"):
+        allowed = role in {"admin", "hr"}
+
+    elif path.startswith("/goals"):
+        if request.method == "GET":
+            allowed = role in {"admin", "hr", "manager", "employee"}
+        elif request.method in {"PUT", "PATCH"}:
+            allowed = role in {"admin", "hr", "manager", "employee"}
+        else:
+            allowed = role in {"admin", "hr", "manager"}
+
+    elif path.startswith("/onboarding"):
+        if request.method == "GET":
+            allowed = role in {"admin", "hr", "manager", "employee"}
+        elif request.method in {"PATCH"}:
+            allowed = role in {"admin", "hr", "manager", "employee"}
+        else:
+            allowed = role in {"admin", "hr", "manager"}
+
+    elif path.startswith("/people-friction"):
+        allowed = role in {"admin", "hr", "manager"}
+
+    elif path.startswith("/manager"):
+        allowed = role in {"admin", "hr", "manager"}
+
+    elif path.startswith("/analytics"):
+        allowed = role in {"admin", "hr"}
+
+    elif path == "/employees/me":
+        allowed = True
+
+    elif "/lifecycle" in path or path.startswith("/lifecycle"):
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            allowed = role in {"admin", "hr"}
+        else:
+            allowed = role in {"admin", "hr", "manager"}
+
+    elif path.startswith("/employees"):
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            allowed = role in {"admin", "hr"}
+        else:
+            allowed = role in {"admin", "hr", "manager"}
+
+    if not allowed:
+        return JSONResponse(status_code=403, content={"detail": "Your role does not have access to this resource"})
+
+    return await call_next(request)
 
 
 # ============================================================
@@ -288,6 +297,8 @@ app.add_middleware(
         "https://humavelios.cv",
         "http://localhost:3000",
         "http://127.0.0.1:3000",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
     ],
     allow_origin_regex=r"https://.*\.vercel\.app$",
     allow_credentials=True,
@@ -302,8 +313,6 @@ app.add_middleware(
 # Creates missing tables without deleting existing data.
 
 Base.metadata.create_all(bind=engine)
-run_phase1_migration()
-run_phase1b_migration()
 ensure_admin_user()
 
 
@@ -346,6 +355,11 @@ class EmployeeResponse(BaseModel):
     is_active: bool
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("date_of_joining", mode="before")
+    @classmethod
+    def _normalize_date_of_joining(cls, value):
+        return value.date() if isinstance(value, datetime) else value
 
 
 RECRUITMENT_STAGES = [
@@ -394,6 +408,11 @@ class CandidateResponse(BaseModel):
     notes: Optional[str] = None
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("applied_date", "interview_date", "offer_date", "hired_date", mode="before")
+    @classmethod
+    def _normalize_candidate_dates(cls, value):
+        return value.date() if isinstance(value, datetime) else value
 
 
 class CandidateImportResponse(BaseModel):
@@ -620,140 +639,28 @@ def clean_dimension(value: Optional[str]) -> Optional[str]:
 
 
 # ============================================================
-# AUTH LOGIN, SESSION COOKIES, LOGOUT & NON-ENUMERATING RECOVERY
+# AUTH LOGIN
 # ============================================================
 
-
-def _is_secure_cookie_env(request: Request) -> bool:
-    if os.getenv("COOKIE_SECURE", "").strip().lower() in {"1", "true", "yes"}:
-        return True
-    proto = request.headers.get("x-forwarded-proto", request.url.scheme)
-    host = (request.headers.get("host") or "").lower()
-    return proto == "https" and not host.startswith("localhost") and not host.startswith("127.0.0.1")
-
-
-def _resolve_login_user(db: Session, identifier: str) -> Optional[User]:
-    clean = identifier.strip()
-    if not clean:
-        return None
-    user = (
-        db.query(User)
-        .filter(User.email.ilike(clean), User.deleted_at.is_(None))
-        .first()
-    )
-    if user:
-        return user
-    emp = (
-        db.query(Employee)
-        .filter(Employee.employee_id.ilike(clean), Employee.deleted_at.is_(None))
-        .first()
-    )
-    if not emp:
-        return None
-    link = db.query(UserEmployeeLink).filter(UserEmployeeLink.employee_id == emp.id).first()
-    if link:
-        linked_user = db.query(User).filter(User.id == link.user_id, User.deleted_at.is_(None)).first()
-        if linked_user:
-            return linked_user
-    return (
-        db.query(User)
-        .filter(User.email.ilike(emp.email), User.deleted_at.is_(None))
-        .first()
-    )
-
-
 @app.post("/auth/login", response_model=LoginResponse)
-def login(login_data: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
-    client_ip = get_client_ip(request)
-    identifier = (login_data.identifier or login_data.email or login_data.employee_id or "").strip()
-    if not identifier or not login_data.password:
-        raise HTTPException(status_code=400, detail="Identifier and password are required")
+def login(login_data: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    email = str(login_data.email).strip().lower()
+    user = db.query(User).filter(User.email == email).first()
 
-    try:
-        auth_rate_limiter.check_ip_rate(client_ip, "login")
-        auth_rate_limiter.check_login_lockout(client_ip, identifier)
-    except HTTPException as exc:
-        log_audit(
-            db,
-            request,
-            "LOGIN_RATE_LIMITED",
-            "Authentication",
-            target_type="User",
-            target_id=identifier.lower(),
-            details="Authentication rate limit or lockout triggered",
-            actor_user_id=None,
-            actor_email=identifier.lower(),
-            actor_role="anonymous",
-            result="denied",
-        )
-        raise exc
-
-    ensure_rbac_seeds(db)
-    user = _resolve_login_user(db, identifier)
-    requested_portal = (login_data.portal or "workspace").strip().lower()
-    allowed_roles_for_portal = PORTAL_ROLE_MAP.get(requested_portal)
-
-    password_valid = bool(
-        user
-        and user.is_active
-        and verify_password(login_data.password, user.password_hash, user.password_salt)
-    )
-    portal_ok = bool(user and (allowed_roles_for_portal is None or user.role in allowed_roles_for_portal))
-
-    if not password_valid or not portal_ok:
-        auth_rate_limiter.record_login_failure(client_ip, identifier)
+    if not user or not user.is_active or not verify_password(login_data.password, user.password_hash, user.password_salt):
         log_audit(
             db,
             request,
             "LOGIN_FAILED",
             "Authentication",
             target_type="User",
-            target_id=str(user.id) if user else identifier.lower(),
-            details=(
-                "Portal-role mismatch"
-                if (password_valid and not portal_ok)
-                else "Invalid credentials or inactive account"
-            ),
-            actor_user_id=user.id if user else None,
-            actor_email=user.email if user else identifier.lower(),
-            actor_role=user.role if user else "anonymous",
-            result="denied",
+            details="Invalid credentials or inactive account",
+            actor_user_id=None,
+            actor_email=email,
         )
-        raise HTTPException(status_code=401, detail="Invalid credentials")
+        raise HTTPException(status_code=401, detail="Invalid email or password")
 
-    # Mandatory MFA verification for HR and Admin accounts (Section 17.6)
-    totp_secret = os.getenv("PEOPLEOS_MFA_TOTP_SECRET", "").strip()
-    if user.role in {"hr", "admin"} and totp_secret:
-        if not verify_totp_code(totp_secret, login_data.mfa_code or ""):
-            auth_rate_limiter.record_login_failure(client_ip, identifier)
-            log_audit(
-                db,
-                request,
-                "MFA_CHALLENGE_FAILED",
-                "Authentication",
-                target_type="User",
-                target_id=user.id,
-                details=f"MFA code required or invalid for {user.role} account",
-                actor_user_id=user.id,
-                actor_email=user.email,
-                actor_role=user.role,
-                result="denied",
-            )
-            raise HTTPException(status_code=401, detail="Invalid credentials")
-
-    auth_rate_limiter.clear_login_failures(client_ip, identifier)
-    raw_token, _session, ttl = create_user_session(db, user, request)
-
-    response.set_cookie(
-        key=AUTH_COOKIE_NAME,
-        value=raw_token,
-        max_age=ttl,
-        httponly=True,
-        secure=_is_secure_cookie_env(request),
-        samesite="lax",
-        path="/",
-    )
-
+    token = encode_token(user)
     log_audit(
         db,
         request,
@@ -764,62 +671,21 @@ def login(login_data: LoginRequest, request: Request, response: Response, db: Se
         details="Successful login",
         actor_user_id=user.id,
         actor_email=user.email,
-        actor_role=user.role,
-        result="allowed",
     )
-
-    link = db.query(UserEmployeeLink).filter(UserEmployeeLink.user_id == user.id).first()
-    emp = (
-        db.query(Employee).filter(Employee.id == link.employee_id, Employee.deleted_at.is_(None)).first()
-        if link
-        else None
-    )
-
     return LoginResponse(
-        access_token=raw_token,
-        expires_in=ttl,
-        user={
-            "id": user.id,
-            "email": user.email,
-            "role": user.role,
-            "portal_home": PORTAL_HOME_MAP.get(user.role, "/portal/employee"),
-            "mfa_required_for_role": user.role in {"hr", "admin"},
-            "name": emp.full_name if emp else user.email.split("@")[0],
-            "employee_id": emp.id if emp else None,
-            "employee_code": emp.employee_id if emp else None,
-        },
+        access_token=token,
+        expires_in=AUTH_TOKEN_TTL_SECONDS,
+        user={"id": user.id, "email": user.email, "role": user.role},
     )
 
 
 @app.get("/auth/me")
-def auth_me(request: Request, db: Session = Depends(get_db)):
-    user_id = int(request.state.user["sub"])
-    user = db.query(User).filter(User.id == user_id, User.deleted_at.is_(None)).first()
-    if not user:
-        raise HTTPException(status_code=401, detail="User not found")
-    link = db.query(UserEmployeeLink).filter(UserEmployeeLink.user_id == user.id).first()
-    emp = (
-        db.query(Employee).filter(Employee.id == link.employee_id, Employee.deleted_at.is_(None)).first()
-        if link
-        else None
-    )
-    return {
-        "sub": str(user.id),
-        "id": user.id,
-        "email": user.email,
-        "role": user.role,
-        "name": emp.full_name if emp else user.email.split("@")[0],
-        "employee_id": emp.id if emp else None,
-        "employee_code": emp.employee_id if emp else None,
-    }
+def auth_me(request: Request):
+    return request.state.user
 
 
 @app.post("/auth/logout")
-def logout(request: Request, response: Response, db: Session = Depends(get_db)):
-    token = extract_request_token(request)
-    if token:
-        revoke_session_by_token(db, token)
-    response.delete_cookie(key=AUTH_COOKIE_NAME, path="/", samesite="lax")
+def logout(request: Request, db: Session = Depends(get_db)):
     log_audit(
         db,
         request,
@@ -827,9 +693,10 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
         "Authentication",
         target_type="User",
         target_id=request.state.user.get("sub"),
-        details="User logged out and session revoked",
+        details="User logged out",
     )
     return {"message": "Logged out successfully"}
+
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -845,9 +712,9 @@ class ForgotUsernameRequest(BaseModel):
     identifier: str
 
 
+import os
 import smtplib
 from email.message import EmailMessage
-
 
 def _send_reset_email(to_email: str, raw_token: str, expires_minutes: int = 30) -> bool:
     smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()
@@ -863,17 +730,11 @@ def _send_reset_email(to_email: str, raw_token: str, expires_minutes: int = 30) 
     msg["From"] = smtp_from
     msg["To"] = to_email
     msg.set_content(
-        "\n".join([
-            "Hello,",
-            "",
-            "A password reset was requested for your HumaveliOS account.",
-            f"Your single-use reset token (valid for {expires_minutes} minutes) is:",
-            "",
-            f"{raw_token}",
-            "",
-            "If you did not request this, you can safely ignore this email.",
-            "",
-        ])
+        f"Hello,\n\n"
+        f"A password reset was requested for your HumaveliOS account.\n"
+        f"Your single-use reset token (valid for {expires_minutes} minutes) is:\n\n"
+        f"{raw_token}\n\n"
+        f"If you did not request this, you can safely ignore this email.\n"
     )
     with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
         server.starttls()
@@ -881,20 +742,14 @@ def _send_reset_email(to_email: str, raw_token: str, expires_minutes: int = 30) 
         server.send_message(msg)
     return True
 
-
 def _hash_reset_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
 @app.post("/auth/forgot-password")
 def forgot_password(payload: ForgotPasswordRequest, request: Request, db: Session = Depends(get_db)):
-    auth_rate_limiter.check_ip_rate(get_client_ip(request), "forgot-password")
     email_norm = payload.email.strip().lower()
-    user = (
-        db.query(User)
-        .filter(User.email == email_norm, User.is_active == True, User.deleted_at.is_(None))
-        .first()
-    )
+    user = db.query(User).filter(User.email == email_norm, User.is_active == True).first()
     reset_token_plain = None
     if user:
         raw_tok = secrets.token_urlsafe(24)
@@ -904,7 +759,6 @@ def forgot_password(payload: ForgotPasswordRequest, request: Request, db: Sessio
             expires_at=datetime.utcnow() + timedelta(minutes=30),
         )
         db.add(rec)
-        db.commit()
         log_audit(
             db,
             request,
@@ -915,17 +769,22 @@ def forgot_password(payload: ForgotPasswordRequest, request: Request, db: Sessio
             details="Password reset requested",
             actor_user_id=user.id,
             actor_email=user.email,
-            actor_role=user.role,
         )
+        db.commit()
+        email_sent = False
         try:
-            _send_reset_email(user.email, raw_tok, expires_minutes=30)
+            email_sent = _send_reset_email(user.email, raw_tok, expires_minutes=30)
         except Exception as smtp_err:
             print(f"[SMTP_RESET_ERROR] {type(smtp_err).__name__}: {smtp_err}", flush=True)
         if os.getenv("EXPOSE_RESET_TOKEN", "").strip().lower() in ("1", "true", "yes"):
             reset_token_plain = raw_tok
-
-    resp: dict[str, Any] = {
-        "message": "If an active account exists for that email, password reset instructions have been processed.",
+    msg_text = (
+        "Password reset token has been sent to your email."
+        if ("email_sent" in locals() and email_sent)
+        else "Automated email reset is currently unavailable. Please contact your HumaveliOS administrator to reset your password."
+    )
+    resp = {
+        "message": msg_text,
         "expires_in_minutes": 30,
     }
     if reset_token_plain:
@@ -935,8 +794,8 @@ def forgot_password(payload: ForgotPasswordRequest, request: Request, db: Sessio
 
 @app.post("/auth/reset-password")
 def reset_password(payload: ResetPasswordRequest, request: Request, db: Session = Depends(get_db)):
-    auth_rate_limiter.check_ip_rate(get_client_ip(request), "reset-password")
-    validate_password_policy(payload.new_password or "")
+    if len(payload.new_password or "") < 8:
+        raise HTTPException(status_code=400, detail="New password must be at least 8 characters long")
     tok_hash = _hash_reset_token((payload.token or "").strip())
     now_dt = datetime.utcnow()
     token_row = (
@@ -950,19 +809,13 @@ def reset_password(payload: ResetPasswordRequest, request: Request, db: Session 
     )
     if not token_row:
         raise HTTPException(status_code=400, detail="Invalid or expired password reset token")
-    user = (
-        db.query(User)
-        .filter(User.id == token_row.user_id, User.is_active == True, User.deleted_at.is_(None))
-        .first()
-    )
+    user = db.query(User).filter(User.id == token_row.user_id, User.is_active == True).first()
     if not user:
-        raise HTTPException(status_code=400, detail="Invalid or expired password reset token")
+        raise HTTPException(status_code=400, detail="Account is inactive or not found")
     salt_bytes = secrets.token_bytes(16)
     user.password_salt = base64.urlsafe_b64encode(salt_bytes).decode("ascii")
     user.password_hash = hash_password(payload.new_password, salt_bytes)
     token_row.used_at = now_dt
-    db.commit()
-    revoke_all_user_sessions(db, user.id)
     log_audit(
         db,
         request,
@@ -970,58 +823,37 @@ def reset_password(payload: ResetPasswordRequest, request: Request, db: Session 
         "Authentication",
         target_type="User",
         target_id=str(user.id),
-        details="Password reset completed via token and all active sessions revoked",
+        details="Password reset completed via token",
         actor_user_id=user.id,
         actor_email=user.email,
-        actor_role=user.role,
     )
+    db.commit()
     return {"message": "Password has been reset successfully. You can now sign in with your new password."}
 
 
 @app.post("/auth/forgot-username")
-def forgot_username(payload: ForgotUsernameRequest, request: Request, db: Session = Depends(get_db)):
-    auth_rate_limiter.check_ip_rate(get_client_ip(request), "forgot-username")
+def forgot_username(payload: ForgotUsernameRequest, db: Session = Depends(get_db)):
     ident = (payload.identifier or "").strip()
     if not ident:
         raise HTTPException(status_code=400, detail="Please provide your employee ID or registered email")
-
-    # Never return or enumerate account usernames in HTTP response (HV-02)
-    log_audit(
-        db,
-        request,
-        "USERNAME_RECOVERY_REQUESTED",
-        "Authentication",
-        target_type="Recovery",
-        target_id="redacted",
-        details="Generic username recovery request received",
-        actor_user_id=None,
-        actor_email="anonymous",
-        actor_role="anonymous",
+    matched_email = None
+    emp = (
+        db.query(Employee)
+        .filter((Employee.employee_id.ilike(ident)) | (Employee.email.ilike(ident)))
+        .first()
     )
+    if emp and emp.email:
+        u = db.query(User).filter(User.email.ilike(emp.email), User.is_active == True).first()
+        if u:
+            matched_email = u.email
+    if not matched_email:
+        u = db.query(User).filter(User.email.ilike(ident), User.is_active == True).first()
+        if u:
+            matched_email = u.email
     return {
-        "message": "If a matching active account exists, account recovery instructions will be delivered via your organization administrator or registered email."
+        "message": "If a matching active account exists, its sign-in username (email) is shown below.",
+        "username": matched_email,
     }
-
-
-def _serialize_audit_log(row: AuditLog) -> dict[str, Any]:
-    return {
-        "id": row.id,
-        "actor_user_id": row.actor_user_id,
-        "actor_email": row.actor_email,
-        "actor_role": row.actor_role,
-        "action": row.action,
-        "module": row.module,
-        "target_type": row.target_type,
-        "target_id": row.target_id,
-        "details": row.details,
-        "before": parse_audit_json(row.before_data),
-        "after": parse_audit_json(row.after_data),
-        "ip_address": row.ip_address,
-        "user_agent": row.user_agent,
-        "result": row.result or "allowed",
-        "created_at": row.created_at,
-    }
-
 
 @app.get("/audit-logs", response_model=list[AuditLogResponse])
 def get_audit_logs(
@@ -1030,7 +862,6 @@ def get_audit_logs(
     limit: int = Query(default=100, ge=1, le=500),
     action: Optional[str] = Query(default=None),
     module: Optional[str] = Query(default=None),
-    result: Optional[str] = Query(default=None),
     search: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
 ):
@@ -1044,9 +875,6 @@ def get_audit_logs(
     if module and module != "All":
         query = query.filter(AuditLog.module == module)
 
-    if result and result != "All":
-        query = query.filter(AuditLog.result == result)
-
     if search:
         pattern = f"%{search}%"
         query = query.filter(
@@ -1054,16 +882,15 @@ def get_audit_logs(
             | (AuditLog.target_type.ilike(pattern))
             | (AuditLog.target_id.ilike(pattern))
             | (AuditLog.details.ilike(pattern))
-            | (AuditLog.action.ilike(pattern))
         )
 
-    rows = (
-        query.order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+    return (
+        query
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
         .offset(skip)
         .limit(limit)
         .all()
     )
-    return [_serialize_audit_log(r) for r in rows]
 
 
 # ============================================================
@@ -1080,7 +907,7 @@ def build_user_response(user: User, db: Session) -> dict:
     link = db.query(UserEmployeeLink).filter(UserEmployeeLink.user_id == user.id).first()
     employee = None
     if link:
-        employee = db.query(Employee).filter(Employee.id == link.employee_id, Employee.deleted_at.is_(None)).first()
+        employee = db.query(Employee).filter(Employee.id == link.employee_id).first()
     return {
         "id": user.id,
         "email": user.email,
@@ -1088,7 +915,6 @@ def build_user_response(user: User, db: Session) -> dict:
         "is_active": user.is_active,
         "employee_id": employee.id if employee else None,
         "employee_name": employee.full_name if employee else None,
-        "employee_code": employee.employee_id if employee else None,
         "created_at": user.created_at,
         "updated_at": user.updated_at,
     }
@@ -1115,14 +941,10 @@ def log_audit(
     target_type: str | None = None,
     target_id: str | int | None = None,
     details: str | None = None,
-    before: Any = None,
-    after: Any = None,
-    result: str = "allowed",
     actor_user_id: int | None = None,
     actor_email: str | None = None,
-    actor_role: str | None = None,
 ) -> None:
-    """Append-only server-side audit writer with secret redaction, IP/UA, and before/after diffs."""
+    """Record a non-sensitive activity entry without blocking the main action."""
     state_user = getattr(getattr(request, "state", None), "user", {}) if request else {}
     if actor_user_id is None and state_user.get("sub"):
         try:
@@ -1133,26 +955,21 @@ def log_audit(
     if actor_email is None:
         actor_email = state_user.get("email") or "unknown"
 
-    if actor_role is None:
-        actor_role = state_user.get("role") or "unknown"
-
-    entry = AuditLog(
-        actor_user_id=actor_user_id,
-        actor_email=actor_email,
-        actor_role=actor_role,
-        action=action,
-        module=module,
-        target_type=target_type,
-        target_id=str(target_id) if target_id is not None else None,
-        details=details,
-        before_data=serialize_audit_json(before),
-        after_data=serialize_audit_json(after),
-        ip_address=get_client_ip(request),
-        user_agent=get_user_agent(request),
-        result=result,
-    )
-    db.add(entry)
-    db.commit()
+    try:
+        db.add(
+            AuditLog(
+                actor_user_id=actor_user_id,
+                actor_email=actor_email,
+                action=action,
+                module=module,
+                target_type=target_type,
+                target_id=str(target_id) if target_id is not None else None,
+                details=details,
+            )
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
 def get_linked_employee_id(request: Request, db: Session) -> Optional[int]:
     """Resolve the employee profile linked to the current user."""
     user_id = int(request.state.user["sub"])
@@ -1176,20 +993,76 @@ def get_linked_employee_id(request: Request, db: Session) -> Optional[int]:
 
     return employee.id if employee else None
 
+
+def get_manager_scope(request: Request, db: Session) -> dict:
+    """Resolve the current manager's own employee record and direct report IDs."""
+    state_user = getattr(getattr(request, "state", None), "user", {}) or {}
+    user_email = str(state_user.get("email", "")).strip().lower()
+    own_id = get_linked_employee_id(request, db)
+    own_emp = db.query(Employee).filter(Employee.id == own_id).first() if own_id else None
+
+    match_keys = {k for k in [user_email] if k}
+    if own_emp:
+        if own_emp.full_name and own_emp.full_name.strip():
+            match_keys.add(own_emp.full_name.strip().lower())
+        if own_emp.email and own_emp.email.strip():
+            match_keys.add(own_emp.email.strip().lower())
+        if own_emp.employee_id and own_emp.employee_id.strip():
+            match_keys.add(own_emp.employee_id.strip().lower())
+
+    direct_reports = []
+    if match_keys:
+        for emp in db.query(Employee).all():
+            if own_emp and emp.id == own_emp.id:
+                continue
+            mgr_val = (emp.manager or "").strip().lower()
+            if mgr_val and mgr_val in match_keys:
+                direct_reports.append(emp)
+
+    direct_report_ids = {emp.id for emp in direct_reports}
+    allowed_ids = set(direct_report_ids)
+    if own_emp:
+        allowed_ids.add(own_emp.id)
+
+    return {
+        "own_employee": own_emp,
+        "own_employee_id": own_emp.id if own_emp else None,
+        "direct_reports": direct_reports,
+        "direct_report_ids": direct_report_ids,
+        "allowed_employee_ids": allowed_ids,
+    }
+
+
+def ensure_manager_employee_access(
+    request: Request,
+    employee_id: int,
+    db: Session,
+    *,
+    allow_self: bool = True,
+) -> None:
+    """Enforce that managers can only access direct reports (and optionally themselves)."""
+    role = getattr(getattr(request, "state", None), "user", {}).get("role")
+    if role != "manager":
+        return
+    scope = get_manager_scope(request, db)
+    allowed = scope["allowed_employee_ids"] if allow_self else scope["direct_report_ids"]
+    if employee_id not in allowed:
+        raise HTTPException(
+            status_code=403,
+            detail="Managers can only access their own record and direct reports",
+        )
+
 @app.get("/users", response_model=list[UserResponse])
-def list_users(request: Request, include_deleted: bool = Query(default=False), db: Session = Depends(get_db)):
+def list_users(request: Request, db: Session = Depends(get_db)):
     ensure_admin_request(request)
-    query = db.query(User)
-    if not include_deleted:
-        query = query.filter(User.deleted_at.is_(None))
-    users = query.order_by(User.created_at.asc()).all()
+    users = db.query(User).order_by(User.created_at.asc()).all()
     return [build_user_response(user, db) for user in users]
 
 
 @app.delete("/users/{user_id}")
 def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
     ensure_admin_request(request)
-    user = db.query(User).filter(User.id == user_id, User.deleted_at.is_(None)).first()
+    user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -1201,17 +1074,19 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
         active_admins = db.query(User).filter(
             User.role == "admin",
             User.is_active == True,
-            User.deleted_at.is_(None),
             User.id != user.id,
         ).count()
         if active_admins == 0:
             raise HTTPException(status_code=400, detail="At least one active administrator must remain")
 
-    before_snap = {"email": user.email, "role": user.role, "is_active": user.is_active, "deleted_at": None}
-    user.is_active = False
-    user.deleted_at = datetime.utcnow()
+    link = db.query(UserEmployeeLink).filter(UserEmployeeLink.user_id == user.id).first()
+    if link:
+        db.delete(link)
+
+    deleted_email = user.email
+    deleted_role = user.role
+    db.delete(user)
     db.commit()
-    revoke_all_user_sessions(db, user.id)
     log_audit(
         db,
         request,
@@ -1219,38 +1094,9 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
         "Users & Roles",
         target_type="User",
         target_id=user_id,
-        details=f"Soft-deleted user {user.email} ({user.role}); reversible for 30 days",
-        before=before_snap,
-        after={"email": user.email, "role": user.role, "is_active": False, "deleted_at": user.deleted_at.isoformat()},
+        details=f"Deleted user {deleted_email} ({deleted_role})",
     )
-    return {"message": "User archived (reversible for 30 days)", "email": user.email, "user_id": user.id}
-
-
-@app.post("/users/{user_id}/restore", response_model=UserResponse)
-def restore_user(user_id: int, request: Request, db: Session = Depends(get_db)):
-    ensure_admin_request(request)
-    user = db.query(User).filter(User.id == user_id, User.deleted_at.is_not(None)).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="Archived user not found")
-    if (datetime.utcnow() - user.deleted_at).days > 30:
-        raise HTTPException(status_code=400, detail="Restore window (30 days) has expired")
-    before_snap = {"is_active": user.is_active, "deleted_at": user.deleted_at.isoformat()}
-    user.deleted_at = None
-    user.is_active = True
-    db.commit()
-    db.refresh(user)
-    log_audit(
-        db,
-        request,
-        "USER_RESTORED",
-        "Users & Roles",
-        target_type="User",
-        target_id=user.id,
-        details=f"Restored archived user {user.email}",
-        before=before_snap,
-        after={"is_active": True, "deleted_at": None},
-    )
-    return build_user_response(user, db)
+    return {"message": "User deleted successfully", "email": deleted_email}
 
 
 @app.post("/users", response_model=UserResponse, status_code=201)
@@ -1261,12 +1107,15 @@ def create_user(user_data: UserCreateRequest, request: Request, db: Session = De
     password = user_data.password
     if role not in USER_ROLES:
         raise HTTPException(status_code=400, detail=f"Invalid role. Choose one of: {', '.join(sorted(USER_ROLES))}")
-    validate_password_policy(password)
+    if len(password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters long")
     if db.query(User).filter(User.email == email).first():
         raise HTTPException(status_code=409, detail="A user with this email already exists")
 
     employee = None
     if user_data.employee_id is not None:
+        if role != "employee":
+            raise HTTPException(status_code=400, detail="Employee profile linking is available only for Employee accounts")
         employee = ensure_employee_link_available(user_data.employee_id, db)
 
     salt = secrets.token_bytes(16)
@@ -1291,8 +1140,6 @@ def create_user(user_data: UserCreateRequest, request: Request, db: Session = De
         target_type="User",
         target_id=user.id,
         details=f"Created user {user.email} with role {user.role}",
-        before=None,
-        after={"email": user.email, "role": user.role, "is_active": True, "employee_id": employee.id if employee else None},
     )
     return build_user_response(user, db)
 
@@ -1300,16 +1147,14 @@ def create_user(user_data: UserCreateRequest, request: Request, db: Session = De
 @app.put("/users/{user_id}", response_model=UserResponse)
 def update_user(user_id: int, user_data: UserUpdateRequest, request: Request, db: Session = Depends(get_db)):
     ensure_admin_request(request)
-    user = db.query(User).filter(User.id == user_id, User.deleted_at.is_(None)).first()
+    user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
     current_admin_id = int(request.state.user["sub"])
     old_role = user.role
     old_active = user.is_active
-    before_snap = {"role": old_role, "is_active": old_active}
     changes = []
-    must_revoke = False
 
     if user.id == current_admin_id and user_data.is_active is False:
         raise HTTPException(status_code=400, detail="You cannot deactivate your own administrator account")
@@ -1321,41 +1166,35 @@ def update_user(user_id: int, user_data: UserUpdateRequest, request: Request, db
         if role not in USER_ROLES:
             raise HTTPException(status_code=400, detail=f"Invalid role. Choose one of: {', '.join(sorted(USER_ROLES))}")
         if user.role == "admin" and role != "admin" and user.is_active:
-            active_admins = db.query(User).filter(
-                User.role == "admin", User.is_active == True, User.deleted_at.is_(None), User.id != user.id
-            ).count()
+            active_admins = db.query(User).filter(User.role == "admin", User.is_active == True, User.id != user.id).count()
             if active_admins == 0:
                 raise HTTPException(status_code=400, detail="At least one active administrator must remain")
-        if role != old_role:
-            user.role = role
-            changes.append(f"role: {old_role} -> {role}")
-            must_revoke = True
+        user.role = role
+        changes.append(f"role: {old_role} -> {role}")
+        if role != "employee":
+            existing_link = db.query(UserEmployeeLink).filter(UserEmployeeLink.user_id == user.id).first()
+            if existing_link:
+                db.delete(existing_link)
 
     if user_data.password is not None:
-        validate_password_policy(user_data.password)
+        if len(user_data.password) < 8:
+            raise HTTPException(status_code=400, detail="Password must be at least 8 characters long")
         salt = secrets.token_bytes(16)
         user.password_salt = base64.urlsafe_b64encode(salt).decode("ascii")
         user.password_hash = hash_password(user_data.password, salt)
         changes.append("password changed")
-        must_revoke = True
 
     if user_data.is_active is not None:
         if user.role == "admin" and user.is_active and user_data.is_active is False:
-            active_admins = db.query(User).filter(
-                User.role == "admin", User.is_active == True, User.deleted_at.is_(None), User.id != user.id
-            ).count()
+            active_admins = db.query(User).filter(User.role == "admin", User.is_active == True, User.id != user.id).count()
             if active_admins == 0:
                 raise HTTPException(status_code=400, detail="At least one active administrator must remain")
         user.is_active = user_data.is_active
         if old_active != user_data.is_active:
             changes.append(f"status: {'active' if old_active else 'inactive'} -> {'active' if user_data.is_active else 'inactive'}")
-            if not user_data.is_active:
-                must_revoke = True
 
     db.commit()
     db.refresh(user)
-    if must_revoke:
-        revoke_all_user_sessions(db, user.id)
     log_audit(
         db,
         request,
@@ -1364,8 +1203,6 @@ def update_user(user_id: int, user_data: UserUpdateRequest, request: Request, db
         target_type="User",
         target_id=user.id,
         details="; ".join(changes) if changes else "User update request completed",
-        before=before_snap,
-        after={"role": user.role, "is_active": user.is_active},
     )
     return build_user_response(user, db)
 
@@ -1520,6 +1357,20 @@ def get_goals(
         query = query.filter(
             PerformanceGoal.employee_id == linked_employee_id
         )
+    elif role == "manager":
+        scope = get_manager_scope(request, db)
+        allowed_ids = scope["allowed_employee_ids"]
+        if employee_id is not None:
+            if employee_id not in allowed_ids:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Managers can only view goals for themselves or direct reports",
+                )
+            query = query.filter(PerformanceGoal.employee_id == employee_id)
+        elif not allowed_ids:
+            return []
+        else:
+            query = query.filter(PerformanceGoal.employee_id.in_(allowed_ids))
     elif employee_id is not None:
         query = query.filter(
             PerformanceGoal.employee_id == employee_id
@@ -1561,6 +1412,27 @@ def get_goals_summary(
         query = query.filter(
             PerformanceGoal.employee_id == linked_employee_id
         )
+    elif role == "manager":
+        scope = get_manager_scope(request, db)
+        allowed_ids = scope["allowed_employee_ids"]
+        if employee_id is not None:
+            if employee_id not in allowed_ids:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Managers can only view goal summaries for themselves or direct reports",
+                )
+            query = query.filter(PerformanceGoal.employee_id == employee_id)
+        elif not allowed_ids:
+            return {
+                "total_goals": 0,
+                "completed_goals": 0,
+                "in_progress_goals": 0,
+                "not_started_goals": 0,
+                "on_hold_goals": 0,
+                "average_progress": 0,
+            }
+        else:
+            query = query.filter(PerformanceGoal.employee_id.in_(allowed_ids))
     elif employee_id is not None:
         query = query.filter(
             PerformanceGoal.employee_id == employee_id
@@ -1639,6 +1511,8 @@ def create_goal(
             status_code=404,
             detail="Employee profile not found",
         )
+
+    ensure_manager_employee_access(request, employee.id, db, allow_self=True)
 
     title = goal_data.title.strip()
     category = goal_data.category.strip()
@@ -1722,6 +1596,7 @@ def update_goal(
 ):
     role = request.state.user.get("role")
     goal = get_goal_or_404(goal_id, db)
+    ensure_manager_employee_access(request, goal.employee_id, db, allow_self=True)
 
     employee_id_for_access = goal.employee_id
 
@@ -1766,11 +1641,15 @@ def update_goal(
             detail="You do not have permission to update goals",
         )
 
+    if role == "manager":
+        ensure_manager_employee_access(request, goal.employee_id, db, allow_self=True)
+
     updates = goal_data.model_dump(
         exclude_unset=True
     )
 
     if "employee_id" in updates:
+        ensure_manager_employee_access(request, updates["employee_id"], db, allow_self=True)
         new_employee = (
             db.query(Employee)
             .filter(Employee.id == updates["employee_id"])
@@ -1893,6 +1772,7 @@ def delete_goal(
         )
 
     goal = get_goal_or_404(goal_id, db)
+    ensure_manager_employee_access(request, goal.employee_id, db, allow_self=True)
 
     deleted_title = goal.title
     deleted_employee_id = goal.employee_id
@@ -2310,6 +2190,17 @@ def get_onboarding_plans(
         if linked_employee_id is None:
             return []
         query = query.filter(OnboardingPlan.employee_id == linked_employee_id)
+    elif role == "manager":
+        scope = get_manager_scope(request, db)
+        allowed_ids = scope["allowed_employee_ids"]
+        if employee_id is not None:
+            if employee_id not in allowed_ids:
+                raise HTTPException(status_code=403, detail="Managers can only access onboarding plans for their team")
+            query = query.filter(OnboardingPlan.employee_id == employee_id)
+        elif not allowed_ids:
+            return []
+        else:
+            query = query.filter(OnboardingPlan.employee_id.in_(allowed_ids))
     elif employee_id is not None:
         query = query.filter(OnboardingPlan.employee_id == employee_id)
 
@@ -2359,7 +2250,20 @@ def get_onboarding_summary(
     db: Session = Depends(get_db),
 ):
     """Analytics and summary metrics for hyper-personalized onboarding."""
-    plans = db.query(OnboardingPlan).all()
+    role = request.state.user.get("role")
+    plan_query = db.query(OnboardingPlan)
+    if role == "employee":
+        linked_employee_id = get_linked_employee_id(request, db)
+        if linked_employee_id is None:
+            plans = []
+        else:
+            plans = plan_query.filter(OnboardingPlan.employee_id == linked_employee_id).all()
+    elif role == "manager":
+        scope = get_manager_scope(request, db)
+        allowed_ids = scope["allowed_employee_ids"]
+        plans = plan_query.filter(OnboardingPlan.employee_id.in_(allowed_ids)).all() if allowed_ids else []
+    else:
+        plans = plan_query.all()
     total_plans = len(plans)
 
     if total_plans == 0:
@@ -2379,7 +2283,8 @@ def get_onboarding_summary(
     active_plans = total_plans - completed_plans
     avg_progress = int(round(sum(p.progress for p in plans) / total_plans))
 
-    all_tasks = db.query(OnboardingTask).all()
+    plan_ids = [p.id for p in plans]
+    all_tasks = db.query(OnboardingTask).filter(OnboardingTask.plan_id.in_(plan_ids)).all() if plan_ids else []
     completed_tasks = sum(1 for t in all_tasks if t.is_completed)
 
     return {
@@ -2409,10 +2314,13 @@ def get_employee_onboarding_plan(
         linked_employee_id = get_linked_employee_id(request, db)
         if linked_employee_id != employee_id:
             raise HTTPException(status_code=403, detail="You can only access your own onboarding roadmap")
+    elif role == "manager":
+        ensure_manager_employee_access(request, employee_id, db, allow_self=True)
 
     plan = db.query(OnboardingPlan).filter(OnboardingPlan.employee_id == employee_id).first()
     if not plan:
         raise HTTPException(status_code=404, detail="No onboarding plan found for this employee")
+    ensure_manager_employee_access(request, plan.employee_id, db, allow_self=True)
 
     tasks = (
         db.query(OnboardingTask)
@@ -2461,6 +2369,7 @@ def generate_ai_onboarding_plan(
     employee = db.query(Employee).filter(Employee.id == payload.employee_id).first()
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
+    ensure_manager_employee_access(request, employee.id, db, allow_self=True)
 
     # Target milestone dates based on employee joining date or current date
     base_date = employee.date_of_joining or datetime.utcnow()
@@ -2593,6 +2502,7 @@ def add_onboarding_task(
     plan = db.query(OnboardingPlan).filter(OnboardingPlan.employee_id == employee_id).first()
     if not plan:
         raise HTTPException(status_code=404, detail="No onboarding plan found for this employee")
+    ensure_manager_employee_access(request, plan.employee_id, db, allow_self=True)
 
     task = OnboardingTask(
         plan_id=plan.id,
@@ -2644,6 +2554,10 @@ def update_onboarding_task(
         linked_employee_id = get_linked_employee_id(request, db)
         if not plan or plan.employee_id != linked_employee_id:
             raise HTTPException(status_code=403, detail="You can only update tasks in your own onboarding plan")
+    elif role == "manager":
+        if not plan:
+            raise HTTPException(status_code=404, detail="Onboarding plan not found")
+        ensure_manager_employee_access(request, plan.employee_id, db, allow_self=True)
 
     if payload.is_completed is not None:
         task.is_completed = payload.is_completed
@@ -2694,21 +2608,14 @@ def delete_onboarding_task(
         raise HTTPException(status_code=404, detail="Task not found")
 
     plan = db.query(OnboardingPlan).filter(OnboardingPlan.id == task.plan_id).first()
+    if plan and role == "manager":
+        ensure_manager_employee_access(request, plan.employee_id, db, allow_self=True)
     db.delete(task)
     db.commit()
 
     if plan:
         calculate_plan_progress(plan, db)
 
-    log_audit(
-        db,
-        request,
-        "ONBOARDING_TASK_DELETED",
-        "Onboarding",
-        target_type="OnboardingTask",
-        target_id=task_id,
-        details=f"Deleted onboarding task #{task_id}",
-    )
     return {"message": "Task deleted successfully", "task_id": task_id}
 
 
@@ -2742,6 +2649,7 @@ def delete_onboarding_plan(
 
     return {"message": "Onboarding plan deleted successfully", "plan_id": plan_id}
 
+from datetime import timedelta
 
 @app.get("/people-friction")
 def get_people_friction(
@@ -2751,8 +2659,12 @@ def get_people_friction(
     db: Session = Depends(get_db),
 ):
     role = getattr(request.state, "user", {}).get("role")
-    if role not in {"admin", "hr"}:
-        raise HTTPException(status_code=403, detail="Administrator or HR access required")
+    if role not in {"admin", "hr", "manager"}:
+        raise HTTPException(status_code=403, detail="Administrator, HR, or Manager access required")
+
+    manager_allowed_ids: set[int] | None = None
+    if role == "manager":
+        manager_allowed_ids = get_manager_scope(request, db)["direct_report_ids"]
 
     now = datetime.utcnow()
     today = date.today()
@@ -2776,11 +2688,19 @@ def get_people_friction(
             return datetime.combine(val, datetime.min.time())
         return None
 
-    employees = {e.id: e for e in db.query(Employee).all()}
+    all_employees = db.query(Employee).all()
+    if manager_allowed_ids is not None:
+        employees = {e.id: e for e in all_employees if e.id in manager_allowed_ids}
+    else:
+        employees = {e.id: e for e in all_employees}
 
     # 1. Onboarding delays (incomplete tasks past valid calculated deadline)
     plans = db.query(OnboardingPlan).all()
-    plans_by_id = {p.id: p for p in plans}
+    plans_by_id = {
+        p.id: p
+        for p in plans
+        if manager_allowed_ids is None or p.employee_id in manager_allowed_ids
+    }
     for task in db.query(OnboardingTask).filter(OnboardingTask.is_completed == False).all():
         plan = plans_by_id.get(task.plan_id)
         if not plan:
@@ -2835,43 +2755,46 @@ def get_people_friction(
         })
 
     # 2. Recruitment bottlenecks (active candidates un-updated past threshold; exclude Hired/Rejected/Withdrawn)
-    excluded_stages = {"Hired", "Rejected", "Withdrawn"}
-    for cand in db.query(Candidate).all():
-        stage = (cand.stage or "").strip()
-        if stage in excluded_stages:
-            continue
-        last_dt = to_dt(cand.updated_at) or to_dt(cand.created_at) or to_dt(cand.applied_date)
-        if last_dt is None or last_dt > now:
-            continue
-        stale_days = (now - last_dt).days
-        if stale_days < recruitment_stale_days:
-            continue
+    if role in {"admin", "hr"}:
+        excluded_stages = {"Hired", "Rejected", "Withdrawn"}
+        for cand in db.query(Candidate).all():
+            stage = (cand.stage or "").strip()
+            if stage in excluded_stages:
+                continue
+            last_dt = to_dt(cand.updated_at) or to_dt(cand.created_at) or to_dt(cand.applied_date)
+            if last_dt is None or last_dt > now:
+                continue
+            stale_days = (now - last_dt).days
+            if stale_days < recruitment_stale_days:
+                continue
 
-        severity = "Critical" if stale_days >= recruitment_stale_days * 2 else ("High" if stale_days >= recruitment_stale_days + 7 else "Needs Review")
-        dept = clean_dimension(cand.department)
-        findings.append({
-            "id": f"candidate_stage:{cand.id}",
-            "category": "recruitment_bottleneck",
-            "severity": severity,
-            "title": f"Stalled candidate in {stage}: {cand.full_name}",
-            "description": f"Candidate {cand.full_name} ({cand.role}) has remained in stage '{stage}' for {stale_days} day(s) without updates.",
-            "evidence": f"Stage is '{stage}' (active pipeline) with last recorded update at {last_dt.date().isoformat()} ({stale_days} day(s) elapsed vs {recruitment_stale_days}-day threshold).",
-            "recommended_action": f"Check pipeline status with recruiter ({cand.recruiter or 'unassigned'}) or hiring manager to advance or close out {cand.full_name}'s application.",
-            "source_record_type": "Candidate",
-            "source_record_id": cand.id,
-            "subject_name": cand.full_name,
-            "department": dept,
-            "relevant_dates": {
-                "applied_date": to_date(cand.applied_date).isoformat() if to_date(cand.applied_date) else None,
-                "last_updated_at": last_dt.date().isoformat(),
-            },
-            "elapsed_days": max(stale_days, (today - due_d).days) if (is_overdue and due_d) else stale_days,
-            "rule": f"active_candidate_stale_days>={recruitment_stale_days}",
-        })
+            severity = "Critical" if stale_days >= recruitment_stale_days * 2 else ("High" if stale_days >= recruitment_stale_days + 7 else "Needs Review")
+            dept = clean_dimension(cand.department)
+            findings.append({
+                "id": f"candidate_stage:{cand.id}",
+                "category": "recruitment_bottleneck",
+                "severity": severity,
+                "title": f"Stalled candidate in {stage}: {cand.full_name}",
+                "description": f"Candidate {cand.full_name} ({cand.role}) has remained in stage '{stage}' for {stale_days} day(s) without updates.",
+                "evidence": f"Stage is '{stage}' (active pipeline) with last recorded update at {last_dt.date().isoformat()} ({stale_days} day(s) elapsed vs {recruitment_stale_days}-day threshold).",
+                "recommended_action": f"Check pipeline status with recruiter ({cand.recruiter or 'unassigned'}) or hiring manager to advance or close out {cand.full_name}'s application.",
+                "source_record_type": "Candidate",
+                "source_record_id": cand.id,
+                "subject_name": cand.full_name,
+                "department": dept,
+                "relevant_dates": {
+                    "applied_date": to_date(cand.applied_date).isoformat() if to_date(cand.applied_date) else None,
+                    "last_updated_at": last_dt.date().isoformat(),
+                },
+                "elapsed_days": stale_days,
+                "rule": f"active_candidate_stale_days>={recruitment_stale_days}",
+            })
 
     # 3. Performance follow-ups (incomplete goals not updated past threshold; exclude Completed/On Hold)
     excluded_goal_statuses = {"Completed", "On Hold"}
     for goal in db.query(PerformanceGoal).all():
+        if manager_allowed_ids is not None and goal.employee_id not in manager_allowed_ids:
+            continue
         g_status = (goal.status or "").strip()
         if g_status in excluded_goal_statuses or goal.progress >= 100:
             continue
@@ -3034,16 +2957,39 @@ def _serialize_friction_action(row: PeopleFrictionAction) -> dict:
     }
 
 
+def _manager_owns_friction_finding(finding_id: str, direct_report_ids: set[int], db: Session) -> bool:
+    if ":" not in finding_id:
+        return False
+    kind, raw_id = finding_id.split(":", 1)
+    try:
+        rec_id = int(raw_id)
+    except ValueError:
+        return False
+    if kind == "onboarding_task":
+        task = db.query(OnboardingTask).filter(OnboardingTask.id == rec_id).first()
+        if not task:
+            return False
+        plan = db.query(OnboardingPlan).filter(OnboardingPlan.id == task.plan_id).first()
+        return bool(plan and plan.employee_id in direct_report_ids)
+    if kind == "performance_goal":
+        goal = db.query(PerformanceGoal).filter(PerformanceGoal.id == rec_id).first()
+        return bool(goal and goal.employee_id in direct_report_ids)
+    return False
+
+
 @app.get("/people-friction/actions")
 def list_people_friction_actions(
     request: Request,
     db: Session = Depends(get_db),
 ):
     role = getattr(request.state, "user", {}).get("role")
-    if role not in {"admin", "hr"}:
-        raise HTTPException(status_code=403, detail="Administrator or HR access required")
+    if role not in {"admin", "hr", "manager"}:
+        raise HTTPException(status_code=403, detail="Administrator, HR, or Manager access required")
 
     rows = db.query(PeopleFrictionAction).order_by(PeopleFrictionAction.updated_at.desc()).all()
+    if role == "manager":
+        direct_ids = get_manager_scope(request, db)["direct_report_ids"]
+        rows = [r for r in rows if _manager_owns_friction_finding(r.finding_id, direct_ids, db)]
     return {"actions": [_serialize_friction_action(r) for r in rows]}
 
 
@@ -3056,12 +3002,20 @@ def upsert_people_friction_action(
 ):
     user = getattr(request.state, "user", {}) or {}
     role = user.get("role")
-    if role not in {"admin", "hr"}:
-        raise HTTPException(status_code=403, detail="Administrator or HR access required")
+    if role not in {"admin", "hr", "manager"}:
+        raise HTTPException(status_code=403, detail="Administrator, HR, or Manager access required")
 
     clean_finding_id = finding_id.strip()
     if not clean_finding_id or len(clean_finding_id) > 120:
         raise HTTPException(status_code=400, detail="Invalid finding_id")
+
+    if role == "manager":
+        direct_ids = get_manager_scope(request, db)["direct_report_ids"]
+        if not _manager_owns_friction_finding(clean_finding_id, direct_ids, db):
+            raise HTTPException(
+                status_code=403,
+                detail="Managers can only update friction actions for their direct reports",
+            )
 
     normalized_status = (payload.status or "open").strip().lower()
     if normalized_status not in VALID_FRICTION_STATUSES:
@@ -3110,16 +3064,6 @@ def upsert_people_friction_action(
 
     db.commit()
     db.refresh(row)
-    log_audit(
-        db,
-        request,
-        "FRICTION_ACTION_UPDATED",
-        "Friction Radar",
-        target_type="PeopleFrictionAction",
-        target_id=row.finding_id,
-        details=f"Updated finding {row.finding_id} to status '{row.status}'",
-        after={"status": row.status, "owner": row.owner, "due_date": row.due_date},
-    )
     return _serialize_friction_action(row)
 
 
@@ -3150,6 +3094,148 @@ def health():
 
 
 # ============================================================
+# PUBLIC DEMO REQUESTS
+# ============================================================
+
+class DemoRequestCreate(BaseModel):
+    full_name: str
+    work_email: EmailStr
+    company_name: str
+    company_size: str
+    role: str
+    message: Optional[str] = None
+    honeypot: Optional[str] = None
+
+
+def _send_demo_notification_email(record: DemoRequest) -> bool:
+    smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()
+    smtp_port = int(os.getenv("SMTP_PORT", "587").strip() or "587")
+    smtp_user = os.getenv("SMTP_USER", "").strip()
+    smtp_pass = os.getenv("SMTP_PASS", "").strip()
+    smtp_from = os.getenv("SMTP_FROM", smtp_user).strip()
+    notify_to = os.getenv("DEMO_NOTIFY_EMAIL", smtp_from).strip()
+    if not smtp_user or not smtp_pass or not notify_to:
+        return False
+
+    msg = EmailMessage()
+    msg["Subject"] = f"HumaveliOS Demo Request #{record.id} ({record.company_size})"
+    msg["From"] = smtp_from
+    msg["To"] = notify_to
+    msg.set_content(
+        f"New HumaveliOS demo request #{record.id}\n\n"
+        f"Name: {record.full_name}\n"
+        f"Work Email: {record.work_email}\n"
+        f"Company: {record.company_name}\n"
+        f"Company Size: {record.company_size}\n"
+        f"Role: {record.role}\n"
+        f"Message: {record.message or '—'}\n"
+    )
+    with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
+        server.starttls()
+        server.login(smtp_user, smtp_pass)
+        server.send_message(msg)
+    return True
+
+
+@app.post("/demo-requests", status_code=201)
+def create_demo_request(payload: DemoRequestCreate, db: Session = Depends(get_db)):
+    if payload.honeypot and payload.honeypot.strip():
+        raise HTTPException(status_code=400, detail="Invalid submission")
+
+    full_name = payload.full_name.strip()
+    company_name = payload.company_name.strip()
+    company_size = payload.company_size.strip()
+    role_title = payload.role.strip()
+    message_text = payload.message.strip() if payload.message else None
+
+    if len(full_name) < 2 or len(full_name) > 150:
+        raise HTTPException(status_code=400, detail="Full name must be between 2 and 150 characters")
+    if len(company_name) < 2 or len(company_name) > 150:
+        raise HTTPException(status_code=400, detail="Company name must be between 2 and 150 characters")
+    if not company_size or not role_title:
+        raise HTTPException(status_code=400, detail="Company size and role are required")
+
+    record = DemoRequest(
+        full_name=full_name,
+        work_email=str(payload.work_email).strip().lower(),
+        company_name=company_name,
+        company_size=company_size,
+        role=role_title,
+        message=message_text,
+        email_sent=False,
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+
+    email_sent = False
+    try:
+        email_sent = _send_demo_notification_email(record)
+        if email_sent:
+            record.email_sent = True
+            db.commit()
+    except Exception as smtp_err:
+        # Never log personal details from the demo request
+        print(f"[DEMO_SMTP_ERROR] request_id={record.id} error={type(smtp_err).__name__}", flush=True)
+
+    return {
+        "request_id": record.id,
+        "status": "received",
+        "email_sent": email_sent,
+        "message": "Thank you. Your demo request has been recorded and our team will follow up shortly.",
+    }
+
+
+# ============================================================
+# MANAGER WORKSPACE
+# ============================================================
+
+@app.get("/manager/workspace")
+def get_manager_workspace(
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Return manager's own profile, direct reports, team goals, onboarding, and team friction signals."""
+    role = getattr(getattr(request, "state", None), "user", {}).get("role")
+    if role not in {"admin", "hr", "manager"}:
+        raise HTTPException(status_code=403, detail="Manager access required")
+
+    scope = get_manager_scope(request, db)
+    own_emp = scope["own_employee"]
+    direct_reports = scope["direct_reports"]
+    direct_ids = scope["direct_report_ids"]
+
+    goals_summary = get_goals_summary(request=request, employee_id=None, cycle=None, db=db)
+    onboarding_summary = get_onboarding_summary(request=request, db=db)
+    onboarding_plans = get_onboarding_plans(request=request, employee_id=None, status=None, db=db)
+
+    friction_payload = get_people_friction(
+        request=request,
+        recruitment_stale_days=14,
+        goal_stale_days=30,
+        db=db,
+    )
+    if role != "manager":
+        # Admin/HR viewing /manager/workspace still get the scoped summary if they have direct reports
+        pass
+
+    team_list = [
+        EmployeeResponse.model_validate(emp).model_dump()
+        for emp in sorted(direct_reports, key=lambda e: e.full_name.lower())
+    ]
+
+    return {
+        "manager_profile": EmployeeResponse.model_validate(own_emp).model_dump() if own_emp else None,
+        "team_count": len(direct_ids),
+        "team_members": team_list,
+        "team_goals_summary": goals_summary,
+        "team_onboarding_summary": onboarding_summary,
+        "team_onboarding_plans": onboarding_plans,
+        "team_friction": friction_payload,
+    }
+
+
+# ============================================================
 # GET ALL EMPLOYEES
 # ============================================================
 
@@ -3158,6 +3244,7 @@ def health():
     response_model=list[EmployeeResponse],
 )
 def get_employees(
+    request: Request,
     skip: int = Query(
         default=0,
         ge=0,
@@ -3171,9 +3258,16 @@ def get_employees(
     ),
     db: Session = Depends(get_db),
 ):
+    query = db.query(Employee)
+    role = getattr(getattr(request, "state", None), "user", {}).get("role")
+    if role == "manager":
+        direct_ids = get_manager_scope(request, db)["direct_report_ids"]
+        if not direct_ids:
+            return []
+        query = query.filter(Employee.id.in_(direct_ids))
+
     employees = (
-        db.query(Employee)
-        .filter(Employee.deleted_at.is_(None))
+        query
         .order_by(Employee.id)
         .offset(skip)
         .limit(limit)
@@ -3192,6 +3286,7 @@ def get_employees(
     response_model=list[EmployeeResponse],
 )
 def search_employees(
+    request: Request,
     search: Optional[str] = Query(
         default=None,
         description=(
@@ -3221,7 +3316,13 @@ def search_employees(
     ),
     db: Session = Depends(get_db),
 ):
-    query = db.query(Employee).filter(Employee.deleted_at.is_(None))
+    query = db.query(Employee)
+    role = getattr(getattr(request, "state", None), "user", {}).get("role")
+    if role == "manager":
+        direct_ids = get_manager_scope(request, db)["direct_report_ids"]
+        if not direct_ids:
+            return []
+        query = query.filter(Employee.id.in_(direct_ids))
 
     if search:
         search_pattern = f"%{search}%"
@@ -3280,13 +3381,18 @@ def search_employees(
 
 @app.get("/employees/count")
 def get_employee_count(
+    request: Request,
     db: Session = Depends(get_db),
 ):
-    total_employees = (
-        db.query(Employee)
-        .filter(Employee.deleted_at.is_(None))
-        .count()
-    )
+    query = db.query(Employee)
+    role = getattr(getattr(request, "state", None), "user", {}).get("role")
+    if role == "manager":
+        direct_ids = get_manager_scope(request, db)["direct_report_ids"]
+        if not direct_ids:
+            return {"total_employees": 0}
+        query = query.filter(Employee.id.in_(direct_ids))
+
+    total_employees = query.count()
 
     return {
         "total_employees": total_employees,
@@ -3303,13 +3409,14 @@ def get_employee_count(
 )
 def get_employee(
     employee_id: int,
+    request: Request,
     db: Session = Depends(get_db),
 ):
+    ensure_manager_employee_access(request, employee_id, db, allow_self=True)
     employee = (
         db.query(Employee)
         .filter(
-            Employee.id == employee_id,
-            Employee.deleted_at.is_(None),
+            Employee.id == employee_id
         )
         .first()
     )
@@ -3473,8 +3580,8 @@ def create_employee(
         target_type="Employee",
         target_id=employee.id,
         details=f"Created employee {employee.full_name} ({employee.employee_id})",
-        before=None,
-        after={"employee_id": employee.employee_id, "full_name": employee.full_name, "department": employee.department, "status": employee.status},
+        actor_user_id=None,
+        actor_email="system",
     )
 
     return employee
@@ -3497,8 +3604,7 @@ def update_employee(
     employee = (
         db.query(Employee)
         .filter(
-            Employee.id == employee_id,
-            Employee.deleted_at.is_(None),
+            Employee.id == employee_id
         )
         .first()
     )
@@ -3624,27 +3730,6 @@ def update_employee(
         employee_data.is_active
     )
 
-    actor_info = getattr(request.state, "user", {}) or {}
-    actor_uid = int(actor_info["sub"]) if actor_info.get("sub") else None
-    actor_r = actor_info.get("role") or "hr"
-    for f_key, old_val, new_val in [
-        ("department", employee.department, employee.department),
-        ("designation", employee.designation, employee.designation),
-        ("employment_type", employee.employment_type, employee.employment_type),
-        ("location", employee.location, employee.location),
-        ("manager", employee.manager, employee.manager),
-        ("status", employee.status, employee.status),
-        ("performance_score", employee.performance_score, employee.performance_score),
-    ]:
-        record_employee_visible_change(
-            db,
-            employee_id=employee.id,
-            changed_by_user_id=actor_uid,
-            actor_role=actor_r,
-            field_key=f_key,
-            old_value=old_val,
-            new_value=new_val,
-        )
     db.commit()
     db.refresh(employee)
     log_audit(
@@ -3675,8 +3760,7 @@ def delete_employee(
     employee = (
         db.query(Employee)
         .filter(
-            Employee.id == employee_id,
-            Employee.deleted_at.is_(None),
+            Employee.id == employee_id
         )
         .first()
     )
@@ -3689,9 +3773,7 @@ def delete_employee(
 
     deleted_name = employee.full_name
     deleted_employee_code = employee.employee_id
-    before_snap = {"status": employee.status, "is_active": employee.is_active, "deleted_at": None}
-    employee.is_active = False
-    employee.deleted_at = datetime.utcnow()
+    db.delete(employee)
     db.commit()
     log_audit(
         db,
@@ -3700,45 +3782,15 @@ def delete_employee(
         "Employees",
         target_type="Employee",
         target_id=employee_id,
-        details=f"Soft-deleted employee {deleted_name} ({deleted_employee_code}); reversible for 30 days",
-        before=before_snap,
-        after={"status": employee.status, "is_active": False, "deleted_at": employee.deleted_at.isoformat()},
+        details=f"Deleted employee {deleted_name} ({deleted_employee_code})",
     )
 
     return {
-        "message": "Employee archived (reversible for 30 days)",
+        "message": (
+            "Employee deleted successfully"
+        ),
         "employee_id": employee_id,
     }
-
-
-@app.post("/employees/{employee_id}/restore", response_model=EmployeeResponse)
-def restore_employee(
-    employee_id: int,
-    request: Request,
-    db: Session = Depends(get_db),
-):
-    employee = db.query(Employee).filter(Employee.id == employee_id, Employee.deleted_at.is_not(None)).first()
-    if not employee:
-        raise HTTPException(status_code=404, detail="Archived employee not found")
-    if (datetime.utcnow() - employee.deleted_at).days > 30:
-        raise HTTPException(status_code=400, detail="Restore window (30 days) has expired")
-    before_snap = {"is_active": employee.is_active, "deleted_at": employee.deleted_at.isoformat()}
-    employee.deleted_at = None
-    employee.is_active = True
-    db.commit()
-    db.refresh(employee)
-    log_audit(
-        db,
-        request,
-        "EMPLOYEE_RESTORED",
-        "Employees",
-        target_type="Employee",
-        target_id=employee.id,
-        details=f"Restored archived employee {employee.full_name} ({employee.employee_id})",
-        before=before_snap,
-        after={"is_active": True, "deleted_at": None},
-    )
-    return employee
 
 
 # ============================================================
@@ -3748,8 +3800,10 @@ def restore_employee(
 @app.get("/employees/{employee_id}/lifecycle", response_model=EmployeeLifecycleResponse)
 def get_employee_lifecycle(
     employee_id: int,
+    request: Request,
     db: Session = Depends(get_db),
 ):
+    ensure_manager_employee_access(request, employee_id, db, allow_self=True)
     employee = db.query(Employee).filter(Employee.id == employee_id).first()
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
@@ -4736,349 +4790,3 @@ def get_analytics_summary(
         "recruitment": recruitment_summary(db),
         "lifecycle": lifecycle_summary(db),
     }
-
-
-# ============================================================
-# PHASE 1B: STRICT PORTALS, RBAC MATRIX, EMPLOYEE FEED & CORRECTIONS
-# ============================================================
-
-class SelfProfilePatch(BaseModel):
-    phone: Optional[str] = None
-    location: Optional[str] = None
-
-
-class CorrectionRequestCreate(BaseModel):
-    field_key: str
-    proposed_value: str
-    reason: str
-
-
-class CorrectionDecisionRequest(BaseModel):
-    status: str  # "In review" | "Accepted" | "Rejected"
-    decision_note: Optional[str] = None
-
-
-@app.get("/rbac/matrix")
-def get_rbac_matrix(request: Request, db: Session = Depends(get_db)):
-    principal = require_permission(request, db, "users.manage.admin", audit_callback=log_audit)
-    ensure_rbac_seeds(db)
-    roles = db.query(Role).order_by(Role.id.asc()).all()
-    perms = db.query(Permission).order_by(Permission.key.asc()).all()
-    policies = db.query(FieldPolicy).order_by(FieldPolicy.field_key.asc()).all()
-    return {
-        "actor_role": principal.role,
-        "admin_hr_separated": True,
-        "roles": [{"id": r.id, "key": r.key, "label": r.label} for r in roles],
-        "permissions": [{"id": p.id, "key": p.key, "description": p.description} for p in perms],
-        "grants": {
-            r.key: sorted([k for k in ROLE_PERMISSION_GRANTS.get(r.key, set())])
-            for r in roles
-        },
-        "field_policies": [
-            {
-                "field_key": fp.field_key,
-                "employee_visible": fp.employee_visible,
-                "employee_editable": fp.employee_editable,
-                "requires_approval": fp.requires_approval,
-            }
-            for fp in policies
-        ],
-    }
-
-
-@app.get("/portal/employee/summary")
-def employee_portal_summary(request: Request, db: Session = Depends(get_db)):
-    principal = require_permission(request, db, "profile.read.own", audit_callback=log_audit)
-    if principal.linked_employee_id is None:
-        raise HTTPException(status_code=404, detail="No employee profile is linked to this account")
-
-    emp = (
-        db.query(Employee)
-        .filter(Employee.id == principal.linked_employee_id, Employee.deleted_at.is_(None))
-        .first()
-    )
-    if not emp:
-        raise HTTPException(status_code=404, detail="Linked employee record not found")
-
-    my_goals = (
-        db.query(PerformanceGoal)
-        .filter(PerformanceGoal.employee_id == emp.id, PerformanceGoal.deleted_at.is_(None))
-        .order_by(PerformanceGoal.id.desc())
-        .all()
-    )
-    my_plan = db.query(OnboardingPlan).filter(OnboardingPlan.employee_id == emp.id).first()
-    my_tasks = (
-        db.query(OnboardingTask).filter(OnboardingTask.plan_id == my_plan.id).all()
-        if my_plan
-        else []
-    )
-    feed_events = (
-        db.query(EmployeeChangeEvent)
-        .filter(
-            EmployeeChangeEvent.employee_id == emp.id,
-            EmployeeChangeEvent.employee_visible == True,
-        )
-        .order_by(EmployeeChangeEvent.created_at.desc(), EmployeeChangeEvent.id.desc())
-        .limit(25)
-        .all()
-    )
-    my_corrections = (
-        db.query(CorrectionRequest)
-        .filter(CorrectionRequest.employee_id == emp.id)
-        .order_by(CorrectionRequest.created_at.desc(), CorrectionRequest.id.desc())
-        .all()
-    )
-    my_notifications = (
-        db.query(Notification)
-        .filter(Notification.user_id == principal.user_id)
-        .order_by(Notification.created_at.desc(), Notification.id.desc())
-        .limit(25)
-        .all()
-    )
-
-    return {
-        "profile": shape_employee_for_role(emp, "employee", include_sensitive=False),
-        "goals": [
-            {
-                "id": g.id,
-                "title": g.title,
-                "status": g.status,
-                "progress": g.progress,
-                "priority": g.priority,
-            }
-            for g in my_goals
-        ],
-        "onboarding": {
-            "has_plan": my_plan is not None,
-            "status": my_plan.status if my_plan else None,
-            "progress": my_plan.progress if my_plan else 0,
-            "pending_tasks": sum(1 for t in my_tasks if not t.is_completed),
-            "total_tasks": len(my_tasks),
-        },
-        "updates_to_my_record": [
-            {
-                "id": ev.id,
-                "field_key": ev.field_key,
-                "old_value": ev.old_value,
-                "new_value": ev.new_value,
-                "changed_by_role": ev.actor_role_label,
-                "created_at": ev.created_at.isoformat() + "Z",
-                "acknowledged_at": ev.acknowledged_at.isoformat() + "Z" if ev.acknowledged_at else None,
-            }
-            for ev in feed_events
-        ],
-        "correction_requests": [
-            {
-                "id": cr.id,
-                "field_key": cr.field_key,
-                "proposed_value": cr.proposed_value,
-                "reason": cr.reason,
-                "status": cr.status,
-                "decision_note": cr.decision_note,
-                "created_at": cr.created_at.isoformat() + "Z",
-                "decided_at": cr.decided_at.isoformat() + "Z" if cr.decided_at else None,
-            }
-            for cr in my_corrections
-        ],
-        "notifications": [
-            {
-                "id": n.id,
-                "type": n.type,
-                "title": n.title,
-                "message": n.message,
-                "read_at": n.read_at.isoformat() + "Z" if n.read_at else None,
-                "created_at": n.created_at.isoformat() + "Z",
-            }
-            for n in my_notifications
-        ],
-    }
-
-
-@app.post("/portal/employee/feed/{event_id}/acknowledge")
-def acknowledge_record_update(event_id: int, request: Request, db: Session = Depends(get_db)):
-    principal = require_permission(request, db, "feed.read.own", audit_callback=log_audit)
-    if principal.linked_employee_id is None:
-        raise HTTPException(status_code=404, detail="No employee profile is linked to this account")
-
-    ev = (
-        db.query(EmployeeChangeEvent)
-        .filter(
-            EmployeeChangeEvent.id == event_id,
-            EmployeeChangeEvent.employee_id == principal.linked_employee_id,
-            EmployeeChangeEvent.employee_visible == True,
-        )
-        .first()
-    )
-    if not ev:
-        raise HTTPException(status_code=404, detail="Record update event not found")
-
-    if ev.acknowledged_at is None:
-        ev.acknowledged_at = datetime.utcnow()
-        db.commit()
-        log_audit(
-            db,
-            request,
-            "RECORD_UPDATE_ACKNOWLEDGED",
-            "Employee Portal",
-            target_type="EmployeeChangeEvent",
-            target_id=ev.id,
-            details=f"Acknowledged update on field '{ev.field_key}'",
-        )
-    return {"id": ev.id, "acknowledged_at": ev.acknowledged_at.isoformat() + "Z"}
-
-
-@app.post("/portal/employee/correction-requests", status_code=201)
-def create_correction_request(payload: CorrectionRequestCreate, request: Request, db: Session = Depends(get_db)):
-    principal = require_permission(request, db, "correction.create.own", audit_callback=log_audit)
-    if principal.linked_employee_id is None:
-        raise HTTPException(status_code=404, detail="No employee profile is linked to this account")
-
-    clean_field = (payload.field_key or "").strip()
-    clean_val = (payload.proposed_value or "").strip()
-    clean_reason = (payload.reason or "").strip()
-    if not clean_field or not clean_val or not clean_reason:
-        raise HTTPException(status_code=400, detail="Field, proposed value, and reason are required")
-
-    cr = CorrectionRequest(
-        employee_id=principal.linked_employee_id,
-        field_key=clean_field,
-        proposed_value=clean_val,
-        reason=clean_reason,
-        status="Open",
-        created_at=datetime.utcnow(),
-    )
-    db.add(cr)
-    db.commit()
-    db.refresh(cr)
-    log_audit(
-        db,
-        request,
-        "CORRECTION_REQUEST_CREATED",
-        "Employee Portal",
-        target_type="CorrectionRequest",
-        target_id=cr.id,
-        details=f"Requested correction on '{clean_field}' for employee #{principal.linked_employee_id}",
-        after={"field_key": clean_field, "status": "Open"},
-    )
-    return {
-        "id": cr.id,
-        "field_key": cr.field_key,
-        "proposed_value": cr.proposed_value,
-        "reason": cr.reason,
-        "status": cr.status,
-        "created_at": cr.created_at.isoformat() + "Z",
-    }
-
-
-@app.get("/hr/correction-requests")
-def list_hr_correction_requests(request: Request, db: Session = Depends(get_db)):
-    require_permission(request, db, "correction.manage.hr", audit_callback=log_audit)
-    rows = db.query(CorrectionRequest).order_by(CorrectionRequest.created_at.desc(), CorrectionRequest.id.desc()).all()
-    emps = {e.id: e for e in db.query(Employee).all()}
-    return [
-        {
-            "id": r.id,
-            "employee_id": r.employee_id,
-            "employee_name": emps[r.employee_id].full_name if r.employee_id in emps else f"Employee #{r.employee_id}",
-            "employee_code": emps[r.employee_id].employee_id if r.employee_id in emps else "",
-            "field_key": r.field_key,
-            "proposed_value": r.proposed_value,
-            "reason": r.reason,
-            "status": r.status,
-            "decision_note": r.decision_note,
-            "created_at": r.created_at.isoformat() + "Z",
-            "decided_at": r.decided_at.isoformat() + "Z" if r.decided_at else None,
-        }
-        for r in rows
-    ]
-
-
-@app.patch("/hr/correction-requests/{request_id}")
-def decide_correction_request(
-    request_id: int,
-    payload: CorrectionDecisionRequest,
-    request: Request,
-    db: Session = Depends(get_db),
-):
-    principal = require_permission(request, db, "correction.manage.hr", audit_callback=log_audit)
-    next_status = (payload.status or "").strip()
-    if next_status not in {"Open", "In review", "Accepted", "Rejected"}:
-        raise HTTPException(status_code=400, detail="Invalid decision status")
-    if next_status == "Rejected" and not (payload.decision_note or "").strip():
-        raise HTTPException(status_code=400, detail="Decision note is required when rejecting a correction request")
-
-    cr = db.query(CorrectionRequest).filter(CorrectionRequest.id == request_id).first()
-    if not cr:
-        raise HTTPException(status_code=404, detail="Correction request not found")
-
-    before_status = cr.status
-    cr.status = next_status
-    cr.decided_by = principal.user_id
-    cr.decision_note = (payload.decision_note or "").strip() or None
-    cr.decided_at = datetime.utcnow()
-
-    emp = db.query(Employee).filter(Employee.id == cr.employee_id).first()
-    if next_status == "Accepted" and emp and hasattr(emp, cr.field_key):
-        old_v = getattr(emp, cr.field_key)
-        setattr(emp, cr.field_key, cr.proposed_value)
-        record_employee_visible_change(
-            db,
-            employee_id=emp.id,
-            changed_by_user_id=principal.user_id,
-            actor_role=principal.role,
-            field_key=cr.field_key,
-            old_value=old_v,
-            new_value=cr.proposed_value,
-        )
-
-    link = db.query(UserEmployeeLink).filter(UserEmployeeLink.employee_id == cr.employee_id).first()
-    if link:
-        db.add(
-            Notification(
-                user_id=link.user_id,
-                type="correction_decision",
-                title=f"Correction request {next_status.lower()} ({cr.field_key})",
-                message=cr.decision_note or f"Your correction request for '{cr.field_key}' is now {next_status}.",
-                created_at=datetime.utcnow(),
-            )
-        )
-
-    db.commit()
-    db.refresh(cr)
-    log_audit(
-        db,
-        request,
-        "CORRECTION_REQUEST_DECIDED",
-        "HR Portal",
-        target_type="CorrectionRequest",
-        target_id=cr.id,
-        details=f"Correction #{cr.id}: {before_status} -> {next_status}",
-        before={"status": before_status},
-        after={"status": next_status, "decision_note": cr.decision_note},
-    )
-    return {
-        "id": cr.id,
-        "status": cr.status,
-        "decision_note": cr.decision_note,
-        "decided_at": cr.decided_at.isoformat() + "Z" if cr.decided_at else None,
-    }
-
-
-@app.post("/notifications/{notification_id}/read")
-def mark_notification_read(notification_id: int, request: Request, db: Session = Depends(get_db)):
-    principal = get_principal_from_request(request, db)
-    notif = (
-        db.query(Notification)
-        .filter(Notification.id == notification_id, Notification.user_id == principal.user_id)
-        .first()
-    )
-    if not notif:
-        raise HTTPException(status_code=404, detail="Notification not found")
-    if notif.read_at is None:
-        notif.read_at = datetime.utcnow()
-        db.commit()
-    return {"id": notif.id, "read_at": notif.read_at.isoformat() + "Z" if notif.read_at else None}
-
-
-from friction_router import router as phase3_router
-app.include_router(phase3_router)

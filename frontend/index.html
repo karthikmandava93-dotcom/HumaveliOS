@@ -1,10 +1,42 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>frontend</title>
+    <title>HumaveliOS — People operations. Without the friction.</title>
+    <meta
+      name="description"
+      content="One intelligent workspace for managing employees, recruitment, onboarding and workforce performance — with the clarity to know what needs attention next."
+    />
+    <meta name="theme-color" content="#F6F4F8" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="HumaveliOS" />
+    <meta property="og:title" content="HumaveliOS — People operations. Without the friction." />
+    <meta
+      property="og:description"
+      content="From employee lifecycle and onboarding to recruitment and workforce intelligence, HumaveliOS brings your people operations into one intelligent workspace."
+    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('humavelios-theme');
+          var theme =
+            saved === 'dark' || saved === 'light'
+              ? saved
+              : window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light';
+          document.documentElement.setAttribute('data-theme', theme);
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

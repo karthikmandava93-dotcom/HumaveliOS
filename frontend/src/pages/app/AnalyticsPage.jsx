@@ -1,0 +1,123 @@
+import { useEffect, useState } from 'react';
+import { AlertCircle, BarChart3 } from 'lucide-react';
+import { apiRequest } from '../../lib/api';
+
+function BreakdownBars({ title, data }) {
+  const entries = Object.entries(data || {});
+  const max = Math.max(1, ...entries.map(([, v]) => Number(v) || 0));
+
+  return (
+    <div className="surface-card" style={{ padding: '1.4rem', display: 'grid', gap: '0.85rem' }}>
+      <h2 style={{ fontSize: '1.1rem' }}>{title}</h2>
+      {entries.length === 0 ? (
+        <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)' }}>No recorded data yet.</p>
+      ) : (
+        entries.map(([label, val]) => (
+          <div key={label} style={{ fontSize: '0.85rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.25rem' }}>
+              <span>{label}</span>
+              <strong style={{ fontFamily: 'var(--font-mono)' }}>{val}</strong>
+            </div>
+            <div style={{ height: 7, borderRadius: 99, background: 'var(--bg-page)', overflow: 'hidden' }}>
+              <div style={{ width: `${Math.round(((Number(val) || 0) / max) * 100)}%`, height: '100%', background: 'var(--brand-primary)', borderRadius: 99 }} />
+            </div>
+          </div>
+        ))
+      )}
+    </div>
+  );
+}
+
+export function AnalyticsPage() {
+  const [analytics, setAnalytics] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    apiRequest('/analytics/summary')
+      .then(setAnalytics)
+      .catch((err) => setError(err.message || 'Could not load analytics.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  if (loading) {
+    return <div className="surface-card" style={{ padding: '2rem' }}>Computing workforce analytics...</div>;
+  }
+
+  if (error) {
+    return (
+      <div className="app-alert app-alert--error" role="alert">
+        <AlertCircle size={16} />
+        <span>{error}</span>
+      </div>
+    );
+  }
+
+  if (!analytics || analytics.total_employees === 0) {
+    return (
+      <div className="app-empty-state">
+        <BarChart3 size={28} color="var(--brand-primary)" />
+        <strong>No workforce analytics yet</strong>
+        <p style={{ fontSize: '0.9rem' }}>Add employee records in Employees 360 to generate analytics.</p>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="app-page-header">
+        <div>
+          <h1 className="app-page-title">People Analytics &amp; Lifecycle</h1>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
+            Real counts, tenure distribution, hiring funnel and data completeness checks.
+          </p>
+        </div>
+      </div>
+
+      <div className="app-kpi-grid">
+        <div className="app-kpi-card">
+          <div className="kpi-tile-label">Total Employees</div>
+          <div className="kpi-tile-value">{analytics.total_employees}</div>
+          <div className="kpi-tile-sub">{analytics.active_rate}% active</div>
+        </div>
+        <div className="app-kpi-card">
+          <div className="kpi-tile-label">Average Tenure</div>
+          <div className="kpi-tile-value">
+            {analytics.average_tenure_months !== null ? `${analytics.average_tenure_months} mo` : 'Not enough data'}
+          </div>
+        </div>
+        <div className="app-kpi-card">
+          <div className="kpi-tile-label">Recent Joiners (90d)</div>
+          <div className="kpi-tile-value">{analytics.recent_joiners_90_days}</div>
+        </div>
+        <div className="app-kpi-card">
+          <div className="kpi-tile-label">Recorded Exits</div>
+          <div className="kpi-tile-value">{analytics.lifecycle?.recorded_exits ?? 0}</div>
+        </div>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.25rem' }}>
+        <BreakdownBars title="Department Breakdown" data={analytics.department_breakdown} />
+        <BreakdownBars title="Tenure Distribution" data={analytics.tenure_distribution} />
+        <BreakdownBars title="Lifecycle Status Breakdown" data={analytics.lifecycle?.status_breakdown} />
+        <BreakdownBars title="Hiring Funnel Reach" data={analytics.recruitment?.funnel_intelligence?.stage_reach} />
+      </div>
+
+      <div className="surface-card" style={{ padding: '1.4rem', display: 'grid', gap: '0.65rem' }}>
+        <h2 style={{ fontSize: '1.1rem' }}>Data Quality &amp; Missing Fields</h2>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem' }}>
+          {Object.entries(analytics.data_quality || {}).map(([field, missing]) => (
+            <span key={field} className={`status-pill ${missing > 0 ? 'status-pill--warning' : 'status-pill--success'}`}>
+              {field}: {missing} missing
+            </span>
+          ))}
+        </div>
+        {analytics.lifecycle?.attrition_note && (
+          <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
+            {analytics.lifecycle.attrition_note}
+          </p>
+        )}
+      </div>
+    </>
+  );
+}
