@@ -20,6 +20,7 @@ import { RecruitmentPage } from './pages/app/RecruitmentPage';
 import { GoalsPage } from './pages/app/GoalsPage';
 import { AnalyticsPage } from './pages/app/AnalyticsPage';
 import { AdminPage } from './pages/app/AdminPage';
+import { WhatsAppContactWidget } from './components/brand/WhatsAppContactWidget';
 
 function ScrollManager() {
   const { pathname, hash } = useLocation();
@@ -91,6 +92,7 @@ export function App() {
               <Route path="admin" element={<AdminPage />} />
             </Route>
           </Routes>
+          <WhatsAppContactWidget />
         </BrowserRouter>
       </AuthProvider>
     </ThemeProvider>
