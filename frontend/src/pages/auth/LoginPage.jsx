@@ -134,25 +134,26 @@ export function LoginPage() {
 
   return (
     <div className="auth-page">
-      <div style={{ width: '100%', maxWidth: '440px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-        <Link to="/" className="btn btn-ghost btn-sm">
-          <ArrowLeft size={15} />
+      <div style={{ width: '100%', maxWidth: '420px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
+        <Link to="/" className="btn btn-ghost btn-sm" style={{ borderRadius: 8, height: 32, padding: '0 0.7rem' }}>
+          <ArrowLeft size={14} />
           <span>Back to website</span>
         </Link>
         <button
           type="button"
-          className="theme-toggle-btn"
+          className="ws-icon-btn"
           onClick={toggleTheme}
           aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+          title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
         >
-          {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+          {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
         </button>
       </div>
 
       <div className="auth-card">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
-          <HumaveliLogo size={34} />
-          <h1 style={{ fontSize: '1.55rem', marginTop: '0.4rem' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+          <HumaveliLogo size={30} />
+          <h1 style={{ fontSize: '1.35rem', marginTop: '0.35rem', letterSpacing: '-0.02em' }}>
             {mode === 'login' && 'Sign in to HumaveliOS'}
             {mode === 'forgot-password' && 'Request password reset'}
             {mode === 'reset-password' && 'Set new password'}
@@ -210,8 +211,8 @@ export function LoginPage() {
               />
             </div>
 
-            <button type="submit" className="btn btn-primary btn-lg" disabled={loading}>
-              <Lock size={15} />
+            <button type="submit" className="btn btn-primary" style={{ borderRadius: 8, height: 38 }} disabled={loading}>
+              <Lock size={14} />
               <span>{loading ? 'Signing in...' : 'Sign in'}</span>
             </button>
           </form>

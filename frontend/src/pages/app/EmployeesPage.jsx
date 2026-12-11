@@ -1,5 +1,30 @@
-import { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, Edit3, GitBranch, Plus, Search, Trash2, Users } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Briefcase,
+  Building2,
+  Calendar,
+  Edit3,
+  Eye,
+  GitBranch,
+  Plus,
+  Trash2,
+  UserCheck,
+  Users,
+} from 'lucide-react';
+import {
+  AlertBanner,
+  Drawer,
+  EmptyPanel,
+  FilterChip,
+  LoadingPanel,
+  Modal,
+  PageHeader,
+  PersonCell,
+  ResetFiltersButton,
+  SearchInput,
+  StatusBadge,
+  ViewTabs,
+} from '../../components/workspace/WorkspaceUI';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 
@@ -28,14 +53,17 @@ export function EmployeesPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
+  const [viewMode, setViewMode] = useState('table');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [deptFilter, setDeptFilter] = useState('');
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(EMPTY_EMP);
   const [saving, setSaving] = useState(false);
 
+  const [detailEmp, setDetailEmp] = useState(null);
   const [lifecycleEmp, setLifecycleEmp] = useState(null);
   const [lifecycleForm, setLifecycleForm] = useState({
     lifecycle_status: 'Active',
@@ -44,12 +72,11 @@ export function EmployeesPage() {
     exit_notes: '',
   });
 
-  const loadEmployees = async () => {
+  const loadEmployees = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
       const params = new URLSearchParams();
-      if (search.trim()) params.set('search', search.trim());
       if (statusFilter) params.set('status', statusFilter);
       const query = params.toString() ? `?${params.toString()}` : '';
       const res = await apiRequest(`/employees/search${query}`);
@@ -59,11 +86,41 @@ export function EmployeesPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [statusFilter]);
 
   useEffect(() => {
     loadEmployees();
-  }, [statusFilter]);
+  }, [loadEmployees]);
+
+  const departments = useMemo(() => {
+    return Array.from(new Set(employees.map((e) => e.department).filter(Boolean))).sort();
+  }, [employees]);
+
+  const filteredEmployees = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return employees.filter((emp) => {
+      if (deptFilter && emp.department !== deptFilter) return false;
+      if (!q) return true;
+      return (
+        (emp.employee_id || '').toLowerCase().includes(q) ||
+        (emp.full_name || '').toLowerCase().includes(q) ||
+        (emp.email || '').toLowerCase().includes(q) ||
+        (emp.designation || '').toLowerCase().includes(q) ||
+        (emp.skills || '').toLowerCase().includes(q) ||
+        (emp.manager || '').toLowerCase().includes(q)
+      );
+    });
+  }, [employees, deptFilter, search]);
+
+  const groupedByDepartment = useMemo(() => {
+    const map = new Map();
+    for (const emp of filteredEmployees) {
+      const key = emp.department || 'Unassigned';
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(emp);
+    }
+    return Array.from(map.entries());
+  }, [filteredEmployees]);
 
   const openCreate = () => {
     setEditingId(null);
@@ -129,6 +186,8 @@ export function EmployeesPage() {
     setNotice('');
     try {
       await apiRequest(`/employees/${emp.id}`, { method: 'DELETE' });
+      if (detailEmp?.id === emp.id) setDetailEmp(null);
+      if (lifecycleEmp?.id === emp.id) setLifecycleEmp(null);
       setNotice(`Deleted ${emp.full_name}.`);
       await loadEmployees();
     } catch (err) {
@@ -140,6 +199,7 @@ export function EmployeesPage() {
     setError('');
     try {
       const lc = await apiRequest(`/employees/${emp.id}/lifecycle`);
+      setDetailEmp(null);
       setLifecycleEmp(emp);
       setLifecycleForm({
         lifecycle_status: lc.lifecycle_status || 'Active',
@@ -178,119 +238,237 @@ export function EmployeesPage() {
     }
   };
 
+  const hasFilters = Boolean(search.trim() || statusFilter || deptFilter);
+
   return (
     <>
-      <div className="app-page-header">
-        <div>
-          <h1 className="app-page-title">{user?.role === 'manager' ? 'My Team' : 'Employees 360'}</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
-            {user?.role === 'manager'
-              ? 'Direct reports assigned to your manager profile (server-scoped).'
-              : 'Centralized employee directory, reporting lines and lifecycle status.'}
-          </p>
+      <PageHeader
+        title={user?.role === 'manager' ? 'My Team' : 'Employees 360'}
+        count={filteredEmployees.length}
+        subtitle={
+          user?.role === 'manager'
+            ? 'Direct reports assigned to your manager profile.'
+            : 'Manage your workforce directory, reporting lines and employee lifecycle.'
+        }
+        actions={
+          canEdit && (
+            <button type="button" className="btn btn-primary btn-sm" onClick={openCreate}>
+              <Plus size={14} />
+              <span>Add Employee</span>
+            </button>
+          )
+        }
+      />
+
+      <AlertBanner tone="error" message={error} />
+      <AlertBanner tone="success" message={notice} />
+
+      <div className="ws-controls-bar">
+        <div className="ws-filter-bar">
+          <ViewTabs
+            value={viewMode}
+            onChange={setViewMode}
+            options={[
+              { id: 'table', label: 'Table' },
+              { id: 'board', label: 'Board' },
+              { id: 'list', label: 'List' },
+            ]}
+          />
+
+          <FilterChip icon={Building2} label="Department">
+            <select
+              aria-label="Filter by department"
+              value={deptFilter}
+              onChange={(e) => setDeptFilter(e.target.value)}
+            >
+              <option value="">All</option>
+              {departments.map((d) => (
+                <option key={d} value={d}>{d}</option>
+              ))}
+            </select>
+          </FilterChip>
+
+          <FilterChip icon={UserCheck} label="Status">
+            <select
+              aria-label="Filter by status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+            >
+              <option value="">All</option>
+              <option value="Active">Active</option>
+              <option value="Inactive">Inactive</option>
+            </select>
+          </FilterChip>
+
+          {hasFilters && (
+            <ResetFiltersButton
+              onClick={() => {
+                setSearch('');
+                setStatusFilter('');
+                setDeptFilter('');
+              }}
+            />
+          )}
         </div>
-        {canEdit && (
-          <button type="button" className="btn btn-primary btn-sm" onClick={openCreate}>
-            <Plus size={15} />
-            <span>Add Employee</span>
-          </button>
-        )}
+
+        <SearchInput
+          value={search}
+          onChange={setSearch}
+          placeholder="Search name, ID, email, skills..."
+        />
       </div>
 
-      {error && (
-        <div className="app-alert app-alert--error" role="alert">
-          <AlertCircle size={16} />
-          <span>{error}</span>
-        </div>
-      )}
-      {notice && (
-        <div className="app-alert app-alert--success" role="status">
-          <CheckCircle2 size={16} />
-          <span>{notice}</span>
-        </div>
-      )}
-
-      <form
-        className="app-toolbar"
-        onSubmit={(e) => {
-          e.preventDefault();
-          loadEmployees();
-        }}
-      >
-        <input
-          type="search"
-          className="form-input"
-          style={{ maxWidth: 320 }}
-          placeholder="Search ID, name, email, skills..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        <select
-          className="form-select"
-          style={{ width: 'auto' }}
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-        >
-          <option value="">All statuses</option>
-          <option value="Active">Active</option>
-          <option value="Inactive">Inactive</option>
-        </select>
-        <button type="submit" className="btn btn-secondary btn-sm">
-          <Search size={14} />
-          <span>Search</span>
-        </button>
-      </form>
-
       {loading ? (
-        <div className="surface-card" style={{ padding: '2rem' }}>Loading employees...</div>
-      ) : employees.length === 0 ? (
-        <div className="app-empty-state">
-          <Users size={28} color="var(--brand-primary)" />
-          <strong>No employees found</strong>
-          <p style={{ fontSize: '0.9rem' }}>Try clearing search filters or add your first employee record.</p>
+        <LoadingPanel message="Loading employees..." />
+      ) : filteredEmployees.length === 0 ? (
+        <EmptyPanel
+          icon={Users}
+          title="No employees found"
+          description="Try clearing your search or filters, or add a new employee record."
+        />
+      ) : viewMode === 'board' ? (
+        <div className="ws-board-grid">
+          {groupedByDepartment.map(([dept, items]) => (
+            <div key={dept} className="ws-board-col">
+              <div className="ws-board-col-header">
+                <span>{dept}</span>
+                <span className="ws-header-count" style={{ fontSize: '0.78rem' }}>{items.length}</span>
+              </div>
+              {items.map((emp) => (
+                <div key={emp.id} className="ws-board-card">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', alignItems: 'flex-start' }}>
+                    <PersonCell name={emp.full_name} subtitle={emp.designation} />
+                    <StatusBadge label={emp.status} tone={emp.is_active ? 'active' : 'neutral'} />
+                  </div>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                    {emp.employee_id} · Manager: {emp.manager || '—'}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.25rem', marginTop: '0.25rem' }}>
+                    <button type="button" className="ws-icon-btn ws-icon-btn--ghost" onClick={() => setDetailEmp(emp)} title="View details">
+                      <Eye size={14} />
+                    </button>
+                    <button type="button" className="ws-icon-btn ws-icon-btn--ghost" onClick={() => openLifecycle(emp)} title="Lifecycle">
+                      <GitBranch size={14} />
+                    </button>
+                    {canEdit && (
+                      <button type="button" className="ws-icon-btn ws-icon-btn--ghost" onClick={() => openEdit(emp)} title="Edit">
+                        <Edit3 size={14} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      ) : viewMode === 'list' ? (
+        <div className="ws-list-stack">
+          {filteredEmployees.map((emp) => (
+            <div key={emp.id} className="ws-list-row">
+              <PersonCell name={emp.full_name} subtitle={`${emp.employee_id} · ${emp.email}`} />
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                  {emp.designation} · {emp.department}
+                </span>
+                <StatusBadge label={emp.status} tone={emp.is_active ? 'active' : 'neutral'} />
+                <div style={{ display: 'flex', gap: '0.25rem' }}>
+                  <button type="button" className="ws-icon-btn ws-icon-btn--ghost" onClick={() => setDetailEmp(emp)} title="View details">
+                    <Eye size={14} />
+                  </button>
+                  <button type="button" className="ws-icon-btn ws-icon-btn--ghost" onClick={() => openLifecycle(emp)} title="Lifecycle">
+                    <GitBranch size={14} />
+                  </button>
+                  {canEdit && (
+                    <>
+                      <button type="button" className="ws-icon-btn ws-icon-btn--ghost" onClick={() => openEdit(emp)} title="Edit">
+                        <Edit3 size={14} />
+                      </button>
+                      <button type="button" className="ws-icon-btn ws-icon-btn--ghost ws-icon-btn--danger" onClick={() => handleDelete(emp)} title="Delete">
+                        <Trash2 size={14} />
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))}
         </div>
       ) : (
         <div className="data-table-wrap">
           <table className="data-table">
             <thead>
               <tr>
-                <th>Employee</th>
-                <th>Department</th>
-                <th>Designation</th>
+                <th>
+                  <span className="ws-th-inner"><Users size={13} /> Employee</span>
+                </th>
+                <th>
+                  <span className="ws-th-inner"><Building2 size={13} /> Department</span>
+                </th>
+                <th>
+                  <span className="ws-th-inner"><Briefcase size={13} /> Designation</span>
+                </th>
                 <th>Manager</th>
+                <th>
+                  <span className="ws-th-inner"><Calendar size={13} /> Joined</span>
+                </th>
                 <th>Status</th>
-                <th>Actions</th>
+                <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {employees.map((emp) => (
+              {filteredEmployees.map((emp) => (
                 <tr key={emp.id}>
                   <td>
-                    <div style={{ fontWeight: 600 }}>{emp.full_name}</div>
-                    <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                      {emp.employee_id} · {emp.email}
-                    </div>
+                    <PersonCell name={emp.full_name} subtitle={`${emp.employee_id} · ${emp.email}`} />
                   </td>
                   <td>{emp.department}</td>
                   <td>{emp.designation}</td>
-                  <td>{emp.manager || '—'}</td>
-                  <td>
-                    <span className={`status-pill ${emp.is_active ? 'status-pill--active' : 'status-pill--neutral'}`}>
-                      {emp.status}
-                    </span>
+                  <td style={{ color: 'var(--text-secondary)' }}>{emp.manager || '—'}</td>
+                  <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                    {String(emp.date_of_joining).slice(0, 10)}
                   </td>
                   <td>
-                    <div style={{ display: 'flex', gap: '0.4rem' }}>
-                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => openLifecycle(emp)} title="Lifecycle">
+                    <StatusBadge label={emp.status} tone={emp.is_active ? 'active' : 'neutral'} />
+                  </td>
+                  <td>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.25rem' }}>
+                      <button
+                        type="button"
+                        className="ws-icon-btn ws-icon-btn--ghost"
+                        onClick={() => setDetailEmp(emp)}
+                        title="View details"
+                        aria-label={`View ${emp.full_name}`}
+                      >
+                        <Eye size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="ws-icon-btn ws-icon-btn--ghost"
+                        onClick={() => openLifecycle(emp)}
+                        title="Lifecycle & exit tracking"
+                        aria-label={`Lifecycle for ${emp.full_name}`}
+                      >
                         <GitBranch size={14} />
                       </button>
                       {canEdit && (
                         <>
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(emp)} title="Edit">
+                          <button
+                            type="button"
+                            className="ws-icon-btn ws-icon-btn--ghost"
+                            onClick={() => openEdit(emp)}
+                            title="Edit employee"
+                            aria-label={`Edit ${emp.full_name}`}
+                          >
                             <Edit3 size={14} />
                           </button>
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleDelete(emp)} title="Delete">
-                            <Trash2 size={14} color="var(--status-danger)" />
+                          <button
+                            type="button"
+                            className="ws-icon-btn ws-icon-btn--ghost ws-icon-btn--danger"
+                            onClick={() => handleDelete(emp)}
+                            title="Delete employee"
+                            aria-label={`Delete ${emp.full_name}`}
+                          >
+                            <Trash2 size={14} />
                           </button>
                         </>
                       )}
@@ -303,132 +481,221 @@ export function EmployeesPage() {
         </div>
       )}
 
-      {modalOpen && (
-        <div className="modal-backdrop" onClick={() => setModalOpen(false)}>
-          <div className="modal-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={editingId ? 'Edit employee' : 'Add employee'}>
-            <h2 style={{ fontSize: '1.3rem', marginBottom: '1rem' }}>
-              {editingId ? 'Edit Employee' : 'Add Employee'}
-            </h2>
-            <form onSubmit={handleSave} style={{ display: 'grid', gap: '0.9rem' }}>
-              <div className="form-grid-2">
-                <div className="form-field">
-                  <label className="form-label">Employee ID *</label>
-                  <input className="form-input" required value={form.employee_id} onChange={(e) => setForm({ ...form, employee_id: e.target.value })} />
-                </div>
-                <div className="form-field">
-                  <label className="form-label">Full name *</label>
-                  <input className="form-input" required value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} />
-                </div>
-              </div>
-              <div className="form-grid-2">
-                <div className="form-field">
-                  <label className="form-label">Work email *</label>
-                  <input type="email" className="form-input" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-                </div>
-                <div className="form-field">
-                  <label className="form-label">Date of joining *</label>
-                  <input type="date" className="form-input" required value={form.date_of_joining} onChange={(e) => setForm({ ...form, date_of_joining: e.target.value })} />
-                </div>
-              </div>
-              <div className="form-grid-2">
-                <div className="form-field">
-                  <label className="form-label">Department *</label>
-                  <input className="form-input" required value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })} />
-                </div>
-                <div className="form-field">
-                  <label className="form-label">Designation *</label>
-                  <input className="form-input" required value={form.designation} onChange={(e) => setForm({ ...form, designation: e.target.value })} />
-                </div>
-              </div>
-              <div className="form-grid-2">
-                <div className="form-field">
-                  <label className="form-label">Employment type *</label>
-                  <select className="form-select" value={form.employment_type} onChange={(e) => setForm({ ...form, employment_type: e.target.value })}>
-                    <option value="Full-Time">Full-Time</option>
-                    <option value="Part-Time">Part-Time</option>
-                    <option value="Contract">Contract</option>
-                    <option value="Intern">Intern</option>
-                  </select>
-                </div>
-                <div className="form-field">
-                  <label className="form-label">Manager</label>
-                  <input className="form-input" value={form.manager} onChange={(e) => setForm({ ...form, manager: e.target.value })} />
-                </div>
-              </div>
-              <div className="form-grid-2">
-                <div className="form-field">
-                  <label className="form-label">Location</label>
-                  <input className="form-input" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
-                </div>
-                <div className="form-field">
-                  <label className="form-label">Skills</label>
-                  <input className="form-input" placeholder="React, Python, SQL" value={form.skills} onChange={(e) => setForm({ ...form, skills: e.target.value })} />
-                </div>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem', marginTop: '0.5rem' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save Employee'}</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {lifecycleEmp && (
-        <div className="modal-backdrop" onClick={() => setLifecycleEmp(null)}>
-          <div className="modal-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Employee lifecycle">
-            <h2 style={{ fontSize: '1.25rem', marginBottom: '0.75rem' }}>
-              Lifecycle · {lifecycleEmp.full_name}
-            </h2>
-            <form onSubmit={handleLifecycleSave} style={{ display: 'grid', gap: '0.9rem' }}>
-              <div className="form-field">
-                <label className="form-label">Lifecycle Status</label>
-                <select
-                  className="form-select"
-                  value={lifecycleForm.lifecycle_status}
-                  onChange={(e) => setLifecycleForm({ ...lifecycleForm, lifecycle_status: e.target.value })}
-                  disabled={!canEdit}
+      {/* Employee Details Slide-Over Drawer */}
+      <Drawer
+        open={Boolean(detailEmp)}
+        onClose={() => setDetailEmp(null)}
+        title={detailEmp?.full_name || 'Employee'}
+        subtitle={detailEmp ? `${detailEmp.employee_id} · ${detailEmp.email}` : ''}
+        badges={
+          detailEmp && (
+            <>
+              <StatusBadge label={detailEmp.status} tone={detailEmp.is_active ? 'active' : 'neutral'} />
+              <StatusBadge label={detailEmp.employment_type} tone="info" dot={false} />
+            </>
+          )
+        }
+        footer={
+          detailEmp && (
+            <>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => openLifecycle(detailEmp)}>
+                <GitBranch size={13} />
+                <span>Lifecycle</span>
+              </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    const target = detailEmp;
+                    setDetailEmp(null);
+                    openEdit(target);
+                  }}
                 >
-                  {['Onboarding', 'Active', 'On Leave', 'Offboarding', 'Exited'].map((s) => (
-                    <option key={s} value={s}>{s}</option>
-                  ))}
-                </select>
-              </div>
+                  <Edit3 size={13} />
+                  <span>Edit Profile</span>
+                </button>
+              )}
+            </>
+          )
+        }
+      >
+        {detailEmp && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.9rem', fontSize: '0.84rem' }}>
+            <div>
+              <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Department</div>
+              <div style={{ fontWeight: 600, marginTop: '0.2rem' }}>{detailEmp.department}</div>
+            </div>
+            <div>
+              <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Designation</div>
+              <div style={{ fontWeight: 600, marginTop: '0.2rem' }}>{detailEmp.designation}</div>
+            </div>
+            <div>
+              <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Manager</div>
+              <div style={{ fontWeight: 600, marginTop: '0.2rem' }}>{detailEmp.manager || '—'}</div>
+            </div>
+            <div>
+              <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Location</div>
+              <div style={{ fontWeight: 600, marginTop: '0.2rem' }}>{detailEmp.location || '—'}</div>
+            </div>
+            <div>
+              <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Date Joined</div>
+              <div style={{ fontWeight: 600, marginTop: '0.2rem' }}>{String(detailEmp.date_of_joining).slice(0, 10)}</div>
+            </div>
+            <div>
+              <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Skills</div>
+              <div style={{ fontWeight: 500, marginTop: '0.2rem' }}>{detailEmp.skills || '—'}</div>
+            </div>
+          </div>
+        )}
+      </Drawer>
 
-              {lifecycleForm.lifecycle_status === 'Exited' && (
-                <>
-                  <div className="form-grid-2">
-                    <div className="form-field">
-                      <label className="form-label">Exit Date *</label>
-                      <input type="date" className="form-input" required value={lifecycleForm.exit_date} onChange={(e) => setLifecycleForm({ ...lifecycleForm, exit_date: e.target.value })} disabled={!canEdit} />
-                    </div>
-                    <div className="form-field">
-                      <label className="form-label">Exit Reason</label>
-                      <select className="form-select" value={lifecycleForm.exit_reason} onChange={(e) => setLifecycleForm({ ...lifecycleForm, exit_reason: e.target.value })} disabled={!canEdit}>
-                        <option value="">Select reason</option>
-                        {['Resignation', 'Termination', 'Layoff', 'Retirement', 'Contract End', 'Relocation', 'Other'].map((r) => (
-                          <option key={r} value={r}>{r}</option>
-                        ))}
-                      </select>
-                    </div>
+      {/* Lifecycle Drawer */}
+      <Drawer
+        open={Boolean(lifecycleEmp)}
+        onClose={() => setLifecycleEmp(null)}
+        title={lifecycleEmp ? `Lifecycle · ${lifecycleEmp.full_name}` : 'Lifecycle'}
+        subtitle={lifecycleEmp ? `${lifecycleEmp.employee_id} · ${lifecycleEmp.department}` : ''}
+      >
+        {lifecycleEmp && (
+          <form onSubmit={handleLifecycleSave} style={{ display: 'grid', gap: '0.9rem' }}>
+            <div className="form-field">
+              <label className="form-label">Lifecycle Status</label>
+              <select
+                className="form-select"
+                value={lifecycleForm.lifecycle_status}
+                onChange={(e) => setLifecycleForm({ ...lifecycleForm, lifecycle_status: e.target.value })}
+                disabled={!canEdit}
+              >
+                {['Onboarding', 'Active', 'On Leave', 'Offboarding', 'Exited'].map((s) => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
+              </select>
+            </div>
+
+            {lifecycleForm.lifecycle_status === 'Exited' && (
+              <>
+                <div className="form-grid-2">
+                  <div className="form-field">
+                    <label className="form-label">Exit Date *</label>
+                    <input
+                      type="date"
+                      className="form-input"
+                      required
+                      value={lifecycleForm.exit_date}
+                      onChange={(e) => setLifecycleForm({ ...lifecycleForm, exit_date: e.target.value })}
+                      disabled={!canEdit}
+                    />
                   </div>
                   <div className="form-field">
-                    <label className="form-label">Exit Notes</label>
-                    <textarea rows={3} className="form-textarea" value={lifecycleForm.exit_notes} onChange={(e) => setLifecycleForm({ ...lifecycleForm, exit_notes: e.target.value })} disabled={!canEdit} />
+                    <label className="form-label">Exit Reason</label>
+                    <select
+                      className="form-select"
+                      value={lifecycleForm.exit_reason}
+                      onChange={(e) => setLifecycleForm({ ...lifecycleForm, exit_reason: e.target.value })}
+                      disabled={!canEdit}
+                    >
+                      <option value="">Select reason</option>
+                      {['Resignation', 'Termination', 'Layoff', 'Retirement', 'Contract End', 'Relocation', 'Other'].map((r) => (
+                        <option key={r} value={r}>{r}</option>
+                      ))}
+                    </select>
                   </div>
-                </>
-              )}
+                </div>
+                <div className="form-field">
+                  <label className="form-label">Exit Notes</label>
+                  <textarea
+                    rows={3}
+                    className="form-textarea"
+                    value={lifecycleForm.exit_notes}
+                    onChange={(e) => setLifecycleForm({ ...lifecycleForm, exit_notes: e.target.value })}
+                    disabled={!canEdit}
+                  />
+                </div>
+              </>
+            )}
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setLifecycleEmp(null)}>Close</button>
-                {canEdit && (
-                  <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Update Lifecycle'}</button>
-                )}
-              </div>
-            </form>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.35rem' }}>
+              <button type="button" className="btn btn-secondary" onClick={() => setLifecycleEmp(null)}>Close</button>
+              {canEdit && (
+                <button type="submit" className="btn btn-primary" disabled={saving}>
+                  {saving ? 'Saving...' : 'Update Lifecycle'}
+                </button>
+              )}
+            </div>
+          </form>
+        )}
+      </Drawer>
+
+      {/* Create / Edit Modal */}
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editingId ? 'Edit Employee' : 'Add Employee'}
+        subtitle="Enter core profile, department and reporting details."
+      >
+        <form onSubmit={handleSave} style={{ display: 'grid', gap: '0.85rem' }}>
+          <div className="form-grid-2">
+            <div className="form-field">
+              <label className="form-label">Employee ID *</label>
+              <input className="form-input" required value={form.employee_id} onChange={(e) => setForm({ ...form, employee_id: e.target.value })} />
+            </div>
+            <div className="form-field">
+              <label className="form-label">Full name *</label>
+              <input className="form-input" required value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} />
+            </div>
           </div>
-        </div>
-      )}
+          <div className="form-grid-2">
+            <div className="form-field">
+              <label className="form-label">Work email *</label>
+              <input type="email" className="form-input" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+            </div>
+            <div className="form-field">
+              <label className="form-label">Date of joining *</label>
+              <input type="date" className="form-input" required value={form.date_of_joining} onChange={(e) => setForm({ ...form, date_of_joining: e.target.value })} />
+            </div>
+          </div>
+          <div className="form-grid-2">
+            <div className="form-field">
+              <label className="form-label">Department *</label>
+              <input className="form-input" required value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })} />
+            </div>
+            <div className="form-field">
+              <label className="form-label">Designation *</label>
+              <input className="form-input" required value={form.designation} onChange={(e) => setForm({ ...form, designation: e.target.value })} />
+            </div>
+          </div>
+          <div className="form-grid-2">
+            <div className="form-field">
+              <label className="form-label">Employment type *</label>
+              <select className="form-select" value={form.employment_type} onChange={(e) => setForm({ ...form, employment_type: e.target.value })}>
+                <option value="Full-Time">Full-Time</option>
+                <option value="Part-Time">Part-Time</option>
+                <option value="Contract">Contract</option>
+                <option value="Intern">Intern</option>
+              </select>
+            </div>
+            <div className="form-field">
+              <label className="form-label">Manager</label>
+              <input className="form-input" value={form.manager} onChange={(e) => setForm({ ...form, manager: e.target.value })} />
+            </div>
+          </div>
+          <div className="form-grid-2">
+            <div className="form-field">
+              <label className="form-label">Location</label>
+              <input className="form-input" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
+            </div>
+            <div className="form-field">
+              <label className="form-label">Skills</label>
+              <input className="form-input" placeholder="React, Python, SQL" value={form.skills} onChange={(e) => setForm({ ...form, skills: e.target.value })} />
+            </div>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.35rem' }}>
+            <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save Employee'}</button>
+          </div>
+        </form>
+      </Modal>
     </>
   );
 }

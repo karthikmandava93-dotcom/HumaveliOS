@@ -1,5 +1,29 @@
-import { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, Plus, Shield, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  AtSign,
+  Calendar,
+  FileClock,
+  Plus,
+  Shield,
+  Trash2,
+  UserCheck,
+  UserX,
+  Users,
+} from 'lucide-react';
+import {
+  AlertBanner,
+  EmptyPanel,
+  FilterChip,
+  LoadingPanel,
+  Modal,
+  PageHeader,
+  PersonCell,
+  ResetFiltersButton,
+  SearchInput,
+  StatusBadge,
+  ViewTabs,
+} from '../../components/workspace/WorkspaceUI';
 import { apiRequest } from '../../lib/api';
 
 export function AdminPage() {
@@ -10,12 +34,17 @@ export function AdminPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
+  const [activeTab, setActiveTab] = useState('users');
+  const [roleFilter, setRoleFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [userSearch, setUserSearch] = useState('');
   const [logSearch, setLogSearch] = useState('');
+
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState({ email: '', password: '', role: 'employee', employee_id: '' });
   const [saving, setSaving] = useState(false);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
@@ -33,11 +62,26 @@ export function AdminPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [logSearch]);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
+
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    return users.filter((u) => {
+      if (roleFilter !== 'all' && u.role !== roleFilter) return false;
+      if (statusFilter === 'active' && !u.is_active) return false;
+      if (statusFilter === 'inactive' && u.is_active) return false;
+      if (!q) return true;
+      return (
+        (u.email || '').toLowerCase().includes(q) ||
+        (u.role || '').toLowerCase().includes(q) ||
+        (u.employee_name || '').toLowerCase().includes(q)
+      );
+    });
+  }, [users, roleFilter, statusFilter, userSearch]);
 
   const handleCreateUser = async (e) => {
     e.preventDefault();
@@ -93,173 +137,260 @@ export function AdminPage() {
     }
   };
 
+  const hasUserFilters = roleFilter !== 'all' || statusFilter !== 'all' || userSearch.trim() !== '';
+
   return (
     <>
-      <div className="app-page-header">
-        <div>
-          <h1 className="app-page-title">Users &amp; Audit Logs</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
-            Manage user roles, employee links and inspect server-recorded security audit events.
-          </p>
+      <PageHeader
+        title="Users & Audit Logs"
+        count={activeTab === 'users' ? filteredUsers.length : logs.length}
+        subtitle="Manage team member accounts, role permissions and inspect server-recorded security audit events."
+        actions={
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => setModalOpen(true)}>
+            <Plus size={14} />
+            <span>Create User</span>
+          </button>
+        }
+      />
+
+      <AlertBanner tone="error" message={error} />
+      <AlertBanner tone="success" message={notice} />
+
+      <div className="ws-controls-bar">
+        <div className="ws-filter-bar">
+          <ViewTabs
+            value={activeTab}
+            onChange={setActiveTab}
+            options={[
+              { id: 'users', label: `Users (${users.length})`, icon: Users },
+              { id: 'logs', label: `Audit Logs (${logs.length})`, icon: FileClock },
+            ]}
+          />
+
+          {activeTab === 'users' && (
+            <>
+              <FilterChip icon={Shield} label="Role">
+                <select
+                  aria-label="Filter users by role"
+                  value={roleFilter}
+                  onChange={(e) => setRoleFilter(e.target.value)}
+                >
+                  <option value="all">All</option>
+                  <option value="admin">Admin</option>
+                  <option value="hr">HR</option>
+                  <option value="manager">Manager</option>
+                  <option value="employee">Employee</option>
+                </select>
+              </FilterChip>
+
+              <FilterChip icon={UserCheck} label="Status">
+                <select
+                  aria-label="Filter users by status"
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                >
+                  <option value="all">All</option>
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                </select>
+              </FilterChip>
+
+              {hasUserFilters && (
+                <ResetFiltersButton
+                  onClick={() => {
+                    setRoleFilter('all');
+                    setStatusFilter('all');
+                    setUserSearch('');
+                  }}
+                />
+              )}
+            </>
+          )}
         </div>
-        <button type="button" className="btn btn-primary btn-sm" onClick={() => setModalOpen(true)}>
-          <Plus size={14} />
-          <span>Create User</span>
-        </button>
+
+        {activeTab === 'users' ? (
+          <SearchInput
+            value={userSearch}
+            onChange={setUserSearch}
+            placeholder="Search email or employee..."
+          />
+        ) : (
+          <SearchInput
+            value={logSearch}
+            onChange={setLogSearch}
+            placeholder="Search actor, action, details..."
+          />
+        )}
       </div>
 
-      {error && (
-        <div className="app-alert app-alert--error" role="alert">
-          <AlertCircle size={16} />
-          <span>{error}</span>
-        </div>
-      )}
-      {notice && (
-        <div className="app-alert app-alert--success" role="status">
-          <CheckCircle2 size={16} />
-          <span>{notice}</span>
-        </div>
-      )}
-
       {loading ? (
-        <div className="surface-card" style={{ padding: '2rem' }}>Loading users &amp; audit logs...</div>
-      ) : (
-        <>
-          <section style={{ display: 'grid', gap: '0.85rem' }}>
-            <h2 style={{ fontSize: '1.2rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <Shield size={17} color="var(--brand-primary)" />
-              <span>User Accounts ({users.length})</span>
-            </h2>
-            <div className="data-table-wrap">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Email</th>
-                    <th>Role</th>
-                    <th>Linked Employee</th>
-                    <th>Status</th>
-                    <th>Actions</th>
+        <LoadingPanel message="Loading users & audit logs..." />
+      ) : activeTab === 'users' ? (
+        filteredUsers.length === 0 ? (
+          <EmptyPanel
+            icon={Users}
+            title="No user accounts match"
+            description="Try clearing active role or status filters."
+          />
+        ) : (
+          <div className="data-table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th><span className="ws-th-inner"><AtSign size={13} /> User</span></th>
+                  <th><span className="ws-th-inner"><Shield size={13} /> Role</span></th>
+                  <th>Linked Employee</th>
+                  <th>Status</th>
+                  <th><span className="ws-th-inner"><Calendar size={13} /> Joined</span></th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredUsers.map((u) => (
+                  <tr key={u.id}>
+                    <td>
+                      <PersonCell name={u.email} subtitle={u.employee_name ? `Linked: ${u.employee_name}` : undefined} />
+                    </td>
+                    <td style={{ textTransform: 'capitalize', fontWeight: 500 }}>{u.role}</td>
+                    <td style={{ color: 'var(--text-secondary)' }}>{u.employee_name || '—'}</td>
+                    <td>
+                      <StatusBadge
+                        label={u.is_active ? 'Active' : 'Inactive'}
+                        tone={u.is_active ? 'active' : 'danger'}
+                      />
+                    </td>
+                    <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                      {String(u.created_at).slice(0, 10)}
+                    </td>
+                    <td>
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.3rem' }}>
+                        <button
+                          type="button"
+                          className="ws-icon-btn ws-icon-btn--ghost"
+                          onClick={() => handleToggleActive(u)}
+                          title={u.is_active ? 'Deactivate account' : 'Activate account'}
+                          aria-label={u.is_active ? `Deactivate ${u.email}` : `Activate ${u.email}`}
+                        >
+                          {u.is_active ? <UserX size={14} /> : <UserCheck size={14} />}
+                        </button>
+                        <button
+                          type="button"
+                          className="ws-icon-btn ws-icon-btn--ghost ws-icon-btn--danger"
+                          onClick={() => handleDeleteUser(u)}
+                          title="Delete user"
+                          aria-label={`Delete ${u.email}`}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {users.map((u) => (
-                    <tr key={u.id}>
-                      <td><strong>{u.email}</strong></td>
-                      <td style={{ textTransform: 'capitalize' }}>{u.role}</td>
-                      <td>{u.employee_name || '—'}</td>
-                      <td>
-                        <span className={`status-pill ${u.is_active ? 'status-pill--active' : 'status-pill--neutral'}`}>
-                          {u.is_active ? 'Active' : 'Inactive'}
-                        </span>
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', gap: '0.4rem' }}>
-                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleToggleActive(u)}>
-                            {u.is_active ? 'Deactivate' : 'Activate'}
-                          </button>
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleDeleteUser(u)} title="Delete user">
-                            <Trash2 size={14} color="var(--status-danger)" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          <section style={{ display: 'grid', gap: '0.85rem' }}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
-              <h2 style={{ fontSize: '1.2rem' }}>Audit Logs ({logs.length})</h2>
-              <form
-                style={{ display: 'flex', gap: '0.5rem' }}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  loadData();
-                }}
-              >
-                <input
-                  className="form-input"
-                  style={{ width: 240, padding: '0.45rem 0.7rem' }}
-                  placeholder="Search actor, details..."
-                  value={logSearch}
-                  onChange={(e) => setLogSearch(e.target.value)}
-                />
-                <button type="submit" className="btn btn-secondary btn-sm">Filter</button>
-              </form>
-            </div>
-            <div className="data-table-wrap">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Time</th>
-                    <th>Actor</th>
-                    <th>Action</th>
-                    <th>Module</th>
-                    <th>Details</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {logs.map((l) => (
-                    <tr key={l.id}>
-                      <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.78rem', whiteSpace: 'nowrap' }}>
-                        {String(l.created_at).slice(0, 19).replace('T', ' ')}
-                      </td>
-                      <td>{l.actor_email}</td>
-                      <td><span className="status-pill status-pill--info">{l.action}</span></td>
-                      <td>{l.module}</td>
-                      <td style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>{l.details || '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        </>
-      )}
-
-      {modalOpen && (
-        <div className="modal-backdrop" onClick={() => setModalOpen(false)}>
-          <div className="modal-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Create user">
-            <h2 style={{ fontSize: '1.3rem', marginBottom: '1rem' }}>Create User Account</h2>
-            <form onSubmit={handleCreateUser} style={{ display: 'grid', gap: '0.9rem' }}>
-              <div className="form-field">
-                <label className="form-label">Email *</label>
-                <input type="email" className="form-input" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-              </div>
-              <div className="form-field">
-                <label className="form-label">Temporary Password (min 8 chars) *</label>
-                <input type="password" className="form-input" required minLength={8} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
-              </div>
-              <div className="form-field">
-                <label className="form-label">Role *</label>
-                <select className="form-select" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
-                  <option value="employee">Employee</option>
-                  <option value="manager">Manager</option>
-                  <option value="hr">HR</option>
-                  <option value="admin">Admin</option>
-                </select>
-              </div>
-              {form.role === 'employee' && employees.length > 0 && (
-                <div className="form-field">
-                  <label className="form-label">Link Employee Profile (optional)</label>
-                  <select className="form-select" value={form.employee_id} onChange={(e) => setForm({ ...form, employee_id: e.target.value })}>
-                    <option value="">Not linked</option>
-                    {employees.map((emp) => (
-                      <option key={emp.id} value={emp.id}>{emp.full_name} ({emp.employee_id})</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Creating...' : 'Create User'}</button>
-              </div>
-            </form>
+                ))}
+              </tbody>
+            </table>
           </div>
+        )
+      ) : logs.length === 0 ? (
+        <EmptyPanel
+          icon={Activity}
+          title="No audit events found"
+          description="Try clearing your audit log search query."
+        />
+      ) : (
+        <div className="data-table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th><span className="ws-th-inner"><AtSign size={13} /> Actor</span></th>
+                <th>Action</th>
+                <th>Module</th>
+                <th>Details</th>
+              </tr>
+            </thead>
+            <tbody>
+              {logs.map((l) => (
+                <tr key={l.id}>
+                  <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.77rem', whiteSpace: 'nowrap', color: 'var(--text-secondary)' }}>
+                    {String(l.created_at).slice(0, 19).replace('T', ' ')}
+                  </td>
+                  <td style={{ fontWeight: 500 }}>{l.actor_email}</td>
+                  <td>
+                    <StatusBadge label={l.action} tone="info" dot={false} />
+                  </td>
+                  <td style={{ color: 'var(--text-secondary)' }}>{l.module}</td>
+                  <td style={{ fontSize: '0.81rem', color: 'var(--text-secondary)' }}>{l.details || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
+
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title="Create User Account"
+        subtitle="Provision a role-scoped account for Employee, Manager, HR or Admin access."
+      >
+        <form onSubmit={handleCreateUser} style={{ display: 'grid', gap: '0.85rem' }}>
+          <div className="form-field">
+            <label className="form-label">Email *</label>
+            <input
+              type="email"
+              className="form-input"
+              required
+              value={form.email}
+              onChange={(e) => setForm({ ...form, email: e.target.value })}
+            />
+          </div>
+          <div className="form-field">
+            <label className="form-label">Temporary Password (min 8 chars) *</label>
+            <input
+              type="password"
+              className="form-input"
+              required
+              minLength={8}
+              value={form.password}
+              onChange={(e) => setForm({ ...form, password: e.target.value })}
+            />
+          </div>
+          <div className="form-field">
+            <label className="form-label">Role *</label>
+            <select
+              className="form-select"
+              value={form.role}
+              onChange={(e) => setForm({ ...form, role: e.target.value })}
+            >
+              <option value="employee">Employee</option>
+              <option value="manager">Manager</option>
+              <option value="hr">HR</option>
+              <option value="admin">Admin</option>
+            </select>
+          </div>
+          {form.role === 'employee' && employees.length > 0 && (
+            <div className="form-field">
+              <label className="form-label">Link Employee Profile (optional)</label>
+              <select
+                className="form-select"
+                value={form.employee_id}
+                onChange={(e) => setForm({ ...form, employee_id: e.target.value })}
+              >
+                <option value="">Not linked</option>
+                {employees.map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.full_name} ({emp.employee_id})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.25rem' }}>
+            <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Creating...' : 'Create User'}</button>
+          </div>
+        </form>
+      </Modal>
     </>
   );
 }
