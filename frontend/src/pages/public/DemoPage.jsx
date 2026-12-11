@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { CheckCircle2, AlertCircle, Lock, Mail, Radar } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Lock, Mail, MessageCircle, Radar } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import { usePageMeta } from '../../lib/seo';
+import { buildWhatsAppUrl } from '../../lib/whatsapp';
 
 const COMPANY_SIZES = ['1–19', '20–50', '51–150', '151–300', '301–500', '500+'];
 const ROLES = [
@@ -125,6 +126,24 @@ export function DemoPage() {
                     <strong style={{ fontSize: '0.94rem' }}>Role-scoped portals review</strong>
                     <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
                       Walk through Employee, Manager, HR and Admin access boundaries.
+                    </p>
+                  </div>
+                </div>
+                <div className="surface-card" style={{ padding: '1rem 1.2rem', display: 'flex', gap: '0.75rem', alignItems: 'flex-start' }}>
+                  <MessageCircle size={18} color="#25D366" style={{ marginTop: '2px', flexShrink: 0 }} />
+                  <div>
+                    <strong style={{ fontSize: '0.94rem' }}>Prefer instant chat? Contact us on WhatsApp</strong>
+                    <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
+                      Reach Sales &amp; Support directly on{' '}
+                      <a
+                        href={buildWhatsAppUrl('Hi HumaveliOS team, I would like to request a demo.')}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ color: 'var(--brand-primary)', fontWeight: 600, textDecoration: 'underline' }}
+                      >
+                        +91 95058 84612
+                      </a>
+                      .
                     </p>
                   </div>
                 </div>
