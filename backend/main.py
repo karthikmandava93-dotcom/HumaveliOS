@@ -240,9 +240,11 @@ async def authentication_middleware(request, call_next):
         allowed = role in {"admin", "hr"}
 
     elif path.startswith("/goals"):
-        if request.method == "GET":
-            allowed = role in {"admin", "hr", "manager", "employee"}
-        elif request.method in {"PUT", "PATCH"}:
+        if path.endswith("/status") and request.method == "PATCH":
+            allowed = role in {"admin", "hr"}
+        elif path.endswith("/history") and request.method == "GET":
+            allowed = role in {"admin", "hr"}
+        elif request.method == "GET":
             allowed = role in {"admin", "hr", "manager", "employee"}
         else:
             allowed = role in {"admin", "hr", "manager"}
@@ -447,6 +449,7 @@ class EmployeeLifecycleResponse(BaseModel):
 GOAL_STATUSES = [
     "Not Started",
     "In Progress",
+    "Under Review",
     "Completed",
     "On Hold",
 ]
@@ -482,11 +485,17 @@ class PerformanceGoalUpdate(BaseModel):
     priority: Optional[str] = None
 
 
+class GoalStatusUpdate(BaseModel):
+    status: str
+
+
 class PerformanceGoalResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     employee_id: int
+    employee_name: Optional[str] = None
+    employee_code: Optional[str] = None
     title: str
     description: Optional[str] = None
     category: str
@@ -1308,6 +1317,27 @@ def validate_goal_values(
         )
 
 
+def serialize_goals(goals: list[PerformanceGoal], db: Session) -> list[PerformanceGoalResponse]:
+    if not goals:
+        return []
+    emp_ids = {g.employee_id for g in goals}
+    emp_rows = db.query(Employee).filter(Employee.id.in_(emp_ids)).all()
+    emp_map = {emp.id: emp for emp in emp_rows}
+    results: list[PerformanceGoalResponse] = []
+    for goal in goals:
+        emp = emp_map.get(goal.employee_id)
+        item = PerformanceGoalResponse.model_validate(goal)
+        if emp:
+            item.employee_name = emp.full_name
+            item.employee_code = emp.employee_id
+        results.append(item)
+    return results
+
+
+def serialize_goal(goal: PerformanceGoal, db: Session) -> PerformanceGoalResponse:
+    return serialize_goals([goal], db)[0]
+
+
 def get_goal_or_404(goal_id: int, db: Session) -> PerformanceGoal:
     goal = (
         db.query(PerformanceGoal)
@@ -1386,7 +1416,7 @@ def get_goals(
             PerformanceGoal.status == status
         )
 
-    return query.all()
+    return serialize_goals(query.all(), db)
 
 
 @app.get("/goals/summary")
@@ -1427,6 +1457,7 @@ def get_goals_summary(
                 "total_goals": 0,
                 "completed_goals": 0,
                 "in_progress_goals": 0,
+                "under_review_goals": 0,
                 "not_started_goals": 0,
                 "on_hold_goals": 0,
                 "average_progress": 0,
@@ -1454,6 +1485,10 @@ def get_goals_summary(
         1 for goal in goals
         if goal.status == "In Progress"
     )
+    under_review = sum(
+        1 for goal in goals
+        if goal.status == "Under Review"
+    )
     not_started = sum(
         1 for goal in goals
         if goal.status == "Not Started"
@@ -1476,10 +1511,46 @@ def get_goals_summary(
         "total_goals": total,
         "completed_goals": completed,
         "in_progress_goals": in_progress,
+        "under_review_goals": under_review,
         "not_started_goals": not_started,
         "on_hold_goals": on_hold,
         "average_progress": average_progress,
     }
+
+
+@app.get(
+    "/goals/{goal_id}",
+    response_model=PerformanceGoalResponse,
+)
+def get_goal_by_id(
+    goal_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    role = request.state.user.get("role")
+    goal = get_goal_or_404(goal_id, db)
+
+    if role == "employee":
+        linked_employee_id = get_linked_employee_id(request, db)
+        if linked_employee_id is None:
+            raise HTTPException(
+                status_code=404,
+                detail="No employee profile is linked to this account",
+            )
+        if goal.employee_id != linked_employee_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Employees can only view their own assigned goals",
+            )
+    elif role == "manager":
+        ensure_manager_employee_access(request, goal.employee_id, db, allow_self=True)
+    elif role not in {"admin", "hr"}:
+        raise HTTPException(
+            status_code=403,
+            detail="You do not have permission to view goals",
+        )
+
+    return serialize_goal(goal, db)
 
 
 @app.post(
@@ -1581,7 +1652,7 @@ def create_goal(
         ),
     )
 
-    return goal
+    return serialize_goal(goal, db)
 
 
 @app.put(
@@ -1595,54 +1666,17 @@ def update_goal(
     db: Session = Depends(get_db),
 ):
     role = request.state.user.get("role")
+    if role not in {"admin", "hr", "manager"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Only administrators, HR and managers can update goals",
+        )
+
     goal = get_goal_or_404(goal_id, db)
     ensure_manager_employee_access(request, goal.employee_id, db, allow_self=True)
 
     employee_id_for_access = goal.employee_id
-
-    if role == "employee":
-        linked_employee_id = get_linked_employee_id(request, db)
-
-        if linked_employee_id is None:
-            raise HTTPException(
-                status_code=404,
-                detail="No employee profile is linked to this account",
-            )
-
-        if goal.employee_id != linked_employee_id:
-            raise HTTPException(
-                status_code=403,
-                detail="Employees can only update their own goals",
-            )
-
-        supplied_fields = set(
-            goal_data.model_dump(exclude_unset=True).keys()
-        )
-
-        allowed_employee_fields = {
-            "progress",
-            "status",
-        }
-
-        if not supplied_fields.issubset(
-            allowed_employee_fields
-        ):
-            raise HTTPException(
-                status_code=403,
-                detail=(
-                    "Employees can only update goal "
-                    "progress and status"
-                ),
-            )
-
-    elif role not in {"admin", "hr", "manager"}:
-        raise HTTPException(
-            status_code=403,
-            detail="You do not have permission to update goals",
-        )
-
-    if role == "manager":
-        ensure_manager_employee_access(request, goal.employee_id, db, allow_self=True)
+    previous_status = goal.status
 
     updates = goal_data.model_dump(
         exclude_unset=True
@@ -1749,12 +1783,104 @@ def update_goal(
         target_type="PerformanceGoal",
         target_id=goal.id,
         details=(
-            f"Updated goal '{goal.title}' "
-            f"for employee {employee_id_for_access}"
+            f"Updated goal '{goal.title}' for employee {employee_id_for_access}"
+            + (
+                f" (status: {previous_status} -> {goal.status})"
+                if previous_status != goal.status
+                else ""
+            )
         ),
     )
 
-    return goal
+    return serialize_goal(goal, db)
+
+
+@app.patch(
+    "/goals/{goal_id}/status",
+    response_model=PerformanceGoalResponse,
+)
+def update_goal_status(
+    goal_id: int,
+    status_data: GoalStatusUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    role = request.state.user.get("role")
+    if role not in {"admin", "hr"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Only HR and administrators can update goal status",
+        )
+
+    goal = get_goal_or_404(goal_id, db)
+    next_status = status_data.status.strip()
+    if next_status not in GOAL_STATUSES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid goal status. Choose one of: {', '.join(GOAL_STATUSES)}",
+        )
+
+    previous_status = goal.status
+    goal.status = next_status
+    if next_status == "Completed" and goal.progress != 100:
+        goal.progress = 100
+
+    validate_goal_values(
+        progress=goal.progress,
+        status=goal.status,
+        priority=goal.priority,
+    )
+
+    db.commit()
+    db.refresh(goal)
+
+    log_audit(
+        db,
+        request,
+        "GOAL_STATUS_UPDATED",
+        "Performance & Goals",
+        target_type="PerformanceGoal",
+        target_id=goal.id,
+        details=json.dumps(
+            {
+                "previous_status": previous_status,
+                "new_status": goal.status,
+                "employee_id": goal.employee_id,
+                "updated_by": request.state.user.get("email"),
+                "updated_at": goal.updated_at.isoformat() if goal.updated_at else datetime.utcnow().isoformat(),
+            }
+        ),
+    )
+
+    return serialize_goal(goal, db)
+
+
+@app.get(
+    "/goals/{goal_id}/history",
+    response_model=list[AuditLogResponse],
+)
+def get_goal_status_history(
+    goal_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    role = request.state.user.get("role")
+    if role not in {"admin", "hr"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Only HR and administrators can view goal status history",
+        )
+
+    get_goal_or_404(goal_id, db)
+    return (
+        db.query(AuditLog)
+        .filter(
+            AuditLog.target_type == "PerformanceGoal",
+            AuditLog.target_id == str(goal_id),
+        )
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .all()
+    )
 
 
 @app.delete("/goals/{goal_id}")
