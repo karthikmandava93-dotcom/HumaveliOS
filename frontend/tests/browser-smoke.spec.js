@@ -84,3 +84,18 @@ test('Friction Radar handles legacy API severity and active counts', async ({pag
   await expect(page.getByText('1 of 2 findings')).toBeVisible();
   await expect(page.getByRole('heading',{name:'Legacy open finding'})).toBeVisible();
 });
+
+test('Friction Radar queue and investigation use independent surfaces', async ({page}) => {
+  await page.setViewportSize({width:1440,height:900});
+  await loginFixture(page,'hr');
+  await page.goto(base+'/app/friction-radar');
+  const queue = page.locator('.radar-queue-pane');
+  const detail = page.locator('.radar-detail-pane');
+  await expect(queue).toBeVisible();
+  await expect(detail).toBeVisible();
+  await expect(page.locator('.radar-workbench')).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  await expect(queue).toHaveCSS('border-top-width','1px');
+  await expect(detail).toHaveCSS('border-top-width','1px');
+  expect((await queue.boundingBox()).height).toBeLessThan((await detail.boundingBox()).height);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+});
