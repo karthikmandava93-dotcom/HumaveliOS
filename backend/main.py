@@ -3026,6 +3026,12 @@ def get_people_friction(
         )
         action_map = {row.finding_id: row for row in stored_actions}
 
+    history_map = {}
+    if finding_ids:
+        for event in db.query(AuditLog).filter(AuditLog.target_type == "PeopleFrictionAction", AuditLog.target_id.in_(finding_ids), AuditLog.action == "FRICTION_ACTION_UPDATED").order_by(AuditLog.created_at.asc(), AuditLog.id.asc()).all():
+            before = parse_audit_json(event.before_data) or {}
+            after = parse_audit_json(event.after_data) or {}
+            history_map.setdefault(event.target_id, []).append({"at": event.created_at.isoformat() + "Z", "before_status": before.get("status"), "status": after.get("status"), "owner_changed": before.get("owner") != after.get("owner")})
     for f in findings:
         act = action_map.get(f["id"])
         act_status = act.status if act else "open"
@@ -3041,7 +3047,7 @@ def get_people_friction(
         }
 
         threshold = {"onboarding_delay": 7, "recruitment_bottleneck": recruitment_stale_days, "performance_followup": goal_stale_days}[f["category"]]
-        enrich_finding(f, threshold=threshold, workflow_owner=f.pop("_workflow_owner", None), overdue_days=f.pop("_overdue_days", 0))
+        enrich_finding(f, threshold=threshold, workflow_owner=f.pop("_workflow_owner", None), overdue_days=f.pop("_overdue_days", 0), history=history_map.get(f["id"], []))
 
     available_owners: list[dict] = []
     seen_owners: set[str] = set()
@@ -3081,9 +3087,9 @@ def get_people_friction(
     summary = {
         "total_findings": len(findings),
         "active_findings": len(active_findings),
-        "critical_findings": sum(1 for f in active_findings if f["severity"] == "Critical"),
-        "high_priority": sum(1 for f in active_findings if f["severity"] == "High"),
-        "needs_review": sum(1 for f in active_findings if f["severity"] == "Needs Review"),
+        "critical_findings": sum(1 for f in active_findings if f["priority"]["level"] == "Critical"),
+        "high_priority": sum(1 for f in active_findings if f["priority"]["level"] == "High"),
+        "needs_review": sum(1 for f in active_findings if f["priority"]["level"] in {"Medium", "Low", "Unknown"}),
         "overdue_actions": sum(1 for f in findings if f["action"]["is_overdue"]),
         "by_category": {
             "onboarding_delay": sum(1 for f in findings if f["category"] == "onboarding_delay"),
@@ -3171,6 +3177,8 @@ def list_people_friction_actions(
         raise HTTPException(status_code=403, detail="Administrator, HR, or Manager access required")
 
     rows = db.query(PeopleFrictionAction).order_by(PeopleFrictionAction.updated_at.desc()).all()
+    if role != "hr":
+        rows = [r for r in rows if not r.finding_id.startswith("candidate_stage:")]
     if role == "manager":
         direct_ids = get_manager_scope(request, db)["direct_report_ids"]
         rows = [r for r in rows if _manager_owns_friction_finding(r.finding_id, direct_ids, db)]
@@ -3192,6 +3200,9 @@ def upsert_people_friction_action(
     clean_finding_id = finding_id.strip()
     if not clean_finding_id or len(clean_finding_id) > 120:
         raise HTTPException(status_code=400, detail="Invalid finding_id")
+
+    if clean_finding_id.startswith("candidate_stage:") and role != "hr":
+        raise HTTPException(status_code=403, detail="HR recruitment access required")
 
     if role == "manager":
         direct_ids = get_manager_scope(request, db)["direct_report_ids"]
@@ -3225,6 +3236,7 @@ def upsert_people_friction_action(
         .first()
     )
     now_dt = datetime.utcnow()
+    before = {"status": row.status, "owner": row.owner} if row else {"status": "open", "owner": None}
 
     if row is None:
         row = PeopleFrictionAction(
@@ -3246,6 +3258,7 @@ def upsert_people_friction_action(
         row.updated_by = actor
         row.updated_at = now_dt
 
+    db.add(AuditLog(actor_email=str(actor), actor_role=role, action="FRICTION_ACTION_UPDATED", module="Friction Radar", target_type="PeopleFrictionAction", target_id=clean_finding_id, before_data=serialize_audit_json(before), after_data=serialize_audit_json({"status": normalized_status, "owner": clean_owner}), result="allowed"))
     db.commit()
     db.refresh(row)
     return _serialize_friction_action(row)
