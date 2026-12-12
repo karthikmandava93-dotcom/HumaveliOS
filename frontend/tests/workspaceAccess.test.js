@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { canAccessWorkspace, WORKSPACE_ACCESS } from '../src/lib/workspaceAccess.js';
 
 const expected = {
-  admin: ['/', '/friction-radar', '/onboarding', '/goals', '/analytics', '/admin'],
-  hr: ['/', '/friction-radar', '/employees', '/onboarding', '/recruitment', '/goals', '/analytics'],
-  manager: ['/', '/friction-radar', '/employees', '/onboarding', '/goals', '/analytics'],
+  admin: ['/', '/friction-radar', '/action-centre', '/onboarding', '/goals', '/analytics', '/admin'],
+  hr: ['/', '/friction-radar', '/action-centre', '/employees', '/onboarding', '/recruitment', '/goals', '/analytics'],
+  manager: ['/', '/friction-radar', '/action-centre', '/employees', '/onboarding', '/goals', '/analytics'],
   employee: ['/', '/onboarding', '/goals'],
 };
 for (const [role, routes] of Object.entries(expected)) {
