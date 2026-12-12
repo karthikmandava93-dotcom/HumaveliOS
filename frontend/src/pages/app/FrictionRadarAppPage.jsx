@@ -161,17 +161,17 @@ export function FrictionRadarAppPage() {
       {payload && (
         <div className="app-kpi-grid">
           <div className="app-kpi-card">
-            <div className="kpi-tile-label">Total Findings</div>
+            <div className="kpi-tile-label">All Findings</div>
             <div className="kpi-tile-value">{payload.summary.total_findings}</div>
           </div>
           <div className="app-kpi-card">
-            <div className="kpi-tile-label">Critical</div>
+            <div className="kpi-tile-label">Active Critical</div>
             <div className="kpi-tile-value" style={{ color: 'var(--status-danger)' }}>
               {payload.summary.critical_findings}
             </div>
           </div>
           <div className="app-kpi-card">
-            <div className="kpi-tile-label">High Priority</div>
+            <div className="kpi-tile-label">Active High Priority</div>
             <div className="kpi-tile-value" style={{ color: 'var(--status-warning)' }}>
               {payload.summary.high_priority}
             </div>
