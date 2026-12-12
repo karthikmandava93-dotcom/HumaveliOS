@@ -938,6 +938,46 @@ def ensure_admin_request(request: Request) -> None:
         raise HTTPException(status_code=403, detail="Administrator access required")
 
 
+def _apply_optional_page(query, skip, limit):
+    # Internal callers may receive FastAPI Query defaults rather than integers.
+    if isinstance(skip, int) and skip > 0:
+        query = query.offset(skip)
+    if isinstance(limit, int):
+        query = query.limit(limit)
+    return query
+
+
+def _id_batches(ids, size=500):
+    values = list(dict.fromkeys(ids))
+    for start in range(0, len(values), size):
+        yield values[start:start + size]
+
+
+def _build_users_page(users, db: Session) -> list[dict]:
+    # Batch only the links and employees associated with the authorized user page.
+    links = {}
+    for ids in _id_batches(user.id for user in users):
+        for row in db.query(UserEmployeeLink).filter(UserEmployeeLink.user_id.in_(ids)).all():
+            links[row.user_id] = row.employee_id
+    employees = {}
+    for ids in _id_batches(links.values()):
+        for row in db.query(Employee.id, Employee.full_name).filter(Employee.id.in_(ids)).all():
+            employees[row.id] = row.full_name
+    return [
+        {
+            "id": user.id,
+            "email": user.email,
+            "role": user.role,
+            "is_active": user.is_active,
+            "employee_id": links.get(user.id) if links.get(user.id) in employees else None,
+            "employee_name": employees.get(links.get(user.id)),
+            "created_at": user.created_at,
+            "updated_at": user.updated_at,
+        }
+        for user in users
+    ]
+
+
 def build_user_response(user: User, db: Session) -> dict:
     link = db.query(UserEmployeeLink).filter(UserEmployeeLink.user_id == user.id).first()
     employee = None
@@ -1095,10 +1135,16 @@ def ensure_manager_employee_access(
         )
 
 @app.get("/users", response_model=list[UserResponse])
-def list_users(request: Request, db: Session = Depends(get_db)):
+def list_users(
+    request: Request,
+    db: Session = Depends(get_db),
+    skip: int = Query(default=0, ge=0),
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
+):
     ensure_admin_request(request)
-    users = db.query(User).filter(User.deleted_at.is_(None)).order_by(User.created_at.asc()).all()
-    return [build_user_response(user, db) for user in users]
+    query = db.query(User).filter(User.deleted_at.is_(None)).order_by(User.created_at.asc(), User.id.asc())
+    users = _apply_optional_page(query, skip, limit).all()
+    return _build_users_page(users, db)
 
 
 @app.delete("/users/{user_id}")
@@ -1368,9 +1414,10 @@ def validate_goal_values(
 def serialize_goals(goals: list[PerformanceGoal], db: Session) -> list[PerformanceGoalResponse]:
     if not goals:
         return []
-    emp_ids = {g.employee_id for g in goals}
-    emp_rows = db.query(Employee).filter(Employee.id.in_(emp_ids)).all()
-    emp_map = {emp.id: emp for emp in emp_rows}
+    emp_map = {}
+    for ids in _id_batches(g.employee_id for g in goals):
+        for emp in db.query(Employee.id, Employee.full_name, Employee.employee_id).filter(Employee.id.in_(ids)).all():
+            emp_map[emp.id] = emp
     results: list[PerformanceGoalResponse] = []
     for goal in goals:
         emp = emp_map.get(goal.employee_id)
@@ -1412,6 +1459,8 @@ def get_goals(
     cycle: Optional[str] = Query(default=None),
     status: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
+    skip: int = Query(default=0, ge=0),
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
 ):
     role = request.state.user.get("role")
 
@@ -1464,7 +1513,7 @@ def get_goals(
             PerformanceGoal.status == status
         )
 
-    return serialize_goals(query.all(), db)
+    return serialize_goals(_apply_optional_page(query, skip, limit).all(), db)
 
 
 @app.get("/goals/summary")
@@ -2353,11 +2402,13 @@ def get_onboarding_plans(
     employee_id: Optional[int] = Query(default=None),
     status: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
+    skip: int = Query(default=0, ge=0),
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
 ):
     """Retrieve onboarding plans. Employees can only view their own plan."""
     role = request.state.user.get("role")
 
-    query = db.query(OnboardingPlan).order_by(OnboardingPlan.created_at.desc())
+    query = db.query(OnboardingPlan).order_by(OnboardingPlan.created_at.desc(), OnboardingPlan.id.desc())
 
     if role == "employee":
         linked_employee_id = get_linked_employee_id(request, db)
@@ -2381,17 +2432,25 @@ def get_onboarding_plans(
     if status and status != "All":
         query = query.filter(OnboardingPlan.status == status)
 
-    plans = query.all()
-    results = []
-
-    for plan in plans:
+    plans = _apply_optional_page(query, skip, limit).all()
+    tasks_by_plan = {plan.id: [] for plan in plans}
+    for ids in _id_batches(plan.id for plan in plans):
         tasks = (
             db.query(OnboardingTask)
-            .filter(OnboardingTask.plan_id == plan.id)
+            .filter(OnboardingTask.plan_id.in_(ids))
             .order_by(OnboardingTask.due_day.asc(), OnboardingTask.id.asc())
             .all()
         )
-        emp = db.query(Employee).filter(Employee.id == plan.employee_id).first()
+        for task in tasks:
+            tasks_by_plan[task.plan_id].append(task)
+    employees = {}
+    for ids in _id_batches(plan.employee_id for plan in plans):
+        for emp in db.query(Employee.id, Employee.full_name, Employee.email).filter(Employee.id.in_(ids)).all():
+            employees[emp.id] = emp
+    results = []
+    for plan in plans:
+        tasks = tasks_by_plan[plan.id]
+        emp = employees.get(plan.employee_id)
 
         plan_dict = {
             "id": plan.id,
@@ -2831,6 +2890,9 @@ def get_people_friction(
     recruitment_stale_days: int = Query(default=14, ge=1, le=180),
     goal_stale_days: int = Query(default=30, ge=1, le=365),
     db: Session = Depends(get_db),
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
+    summary_only: bool = Query(default=False),
+    include_owners: bool = Query(default=True),
 ):
     role = getattr(request.state, "user", {}).get("role")
     if role not in {"admin", "hr", "manager"}:
@@ -3064,36 +3126,37 @@ def get_people_friction(
         enrich_finding(f, threshold=threshold, workflow_owner=f.pop("_workflow_owner", None), overdue_days=f.pop("_overdue_days", 0), history=history_map.get(f["id"], []), dependency_count=dependency_counts.get(f["source_record_id"]) if f["category"] == "onboarding_delay" else None)
 
     available_owners: list[dict] = []
-    seen_owners: set[str] = set()
-    for emp in employees.values():
-        full_name = (getattr(emp, "full_name", None) or "").strip()
-        email = (getattr(emp, "email", None) or "").strip()
-        dept = clean_dimension(getattr(emp, "department", None))
-        if not full_name and not email:
-            continue
-        value = f"{full_name} ({email})" if (full_name and email) else (full_name or email)
-        key = value.lower()
-        if key in seen_owners:
-            continue
-        seen_owners.add(key)
-        available_owners.append({
-            "value": value,
-            "name": full_name or email,
-            "email": email or None,
-            "department": dept,
-        })
+    if include_owners is not False:
+        seen_owners: set[str] = set()
+        for emp in employees.values():
+            full_name = (getattr(emp, "full_name", None) or "").strip()
+            email = (getattr(emp, "email", None) or "").strip()
+            dept = clean_dimension(getattr(emp, "department", None))
+            if not full_name and not email:
+                continue
+            value = f"{full_name} ({email})" if (full_name and email) else (full_name or email)
+            key = value.lower()
+            if key in seen_owners:
+                continue
+            seen_owners.add(key)
+            available_owners.append({
+                "value": value,
+                "name": full_name or email,
+                "email": email or None,
+                "department": dept,
+            })
 
-    current_user = getattr(request.state, "user", {}) or {}
-    actor_email = (current_user.get("email") or current_user.get("username") or "").strip()
-    if actor_email and all((o["email"] or "").lower() != actor_email.lower() for o in available_owners):
-        available_owners.append({
-            "value": actor_email,
-            "name": actor_email,
-            "email": actor_email,
-            "department": "Current User",
-        })
+        current_user = getattr(request.state, "user", {}) or {}
+        actor_email = (current_user.get("email") or current_user.get("username") or "").strip()
+        if actor_email and all((o["email"] or "").lower() != actor_email.lower() for o in available_owners):
+            available_owners.append({
+                "value": actor_email,
+                "name": actor_email,
+                "email": actor_email,
+                "department": "Current User",
+            })
 
-    available_owners.sort(key=lambda o: o["name"].lower())
+        available_owners.sort(key=lambda o: o["name"].lower())
 
     findings.sort(key=lambda item: (item["action"]["status"] == "resolved", -(item["priority"]["score"] or 0), -item["elapsed_days"], item["id"]))
 
@@ -3125,7 +3188,7 @@ def get_people_friction(
         },
         "summary": summary,
         "available_owners": available_owners,
-        "findings": findings,
+        "findings": [] if summary_only is True else (findings[:limit] if isinstance(limit, int) else findings),
     }
 
 

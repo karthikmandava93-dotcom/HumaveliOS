@@ -105,6 +105,39 @@ def test_upgrade_preserves_legacy_records_and_enables_friction(tmp_path):
     assert employee_client.post("/auth/login",json={"email":"legacy-employee@example.com","password":password}).status_code == 200
     assert employee_client.get("/people-friction").status_code == 403
     assert employee_client.post("/v2/friction-radar",json={"title":"Denied","department":"Operations","summary":"Denied"}).status_code == 403
+    # The main-branch query contracts must still work after upgrading.
+    with SessionLocal() as db:
+        employee = db.scalar(select(models.Employee).where(models.Employee.employee_id == "LEGACY-001"))
+        db.add(models.PerformanceGoal(employee_id=employee.id, title="Second overdue goal",
+            progress=15, status="In Progress", due_date=now-timedelta(days=25),
+            created_at=now-timedelta(days=70), updated_at=now-timedelta(days=50)))
+        db.add(models.OnboardingPlan(employee_id=employee.id, role_title="Analyst", department="Operations"))
+        db.commit()
+    full = client.get("/people-friction").json()
+    assert len(full["findings"]) >= 2
+    brief = client.get("/people-friction?summary_only=true&include_owners=false").json()
+    assert brief["summary"] == full["summary"]
+    assert brief["findings"] == [] and brief["available_owners"] == []
+    limited = client.get("/people-friction?limit=1").json()
+    assert limited["summary"] == full["summary"]
+    assert limited["findings"] == full["findings"][:1]
+    assert client.get("/people-friction?limit=0").status_code == 422
+    goals = client.get("/goals").json()
+    assert len(goals) == 2
+    assert client.get("/goals?limit=1&skip=1").json() == goals[1:2]
+    assert client.get("/goals?skip=-1").status_code == 422
+    plans = client.get("/onboarding").json()
+    assert len(plans) == 1
+    assert client.get("/onboarding?skip=1&limit=1").json() == []
+    assert client.get("/onboarding?limit=1").json() == plans
+    admin_client = TestClient(app)
+    assert admin_client.post("/auth/login",json={"email":"legacy-admin@example.com","password":password}).status_code == 200
+    users = admin_client.get("/users").json()
+    assert len(users) == 3
+    assert admin_client.get("/users?skip=1&limit=1").json() == users[1:2]
+    assert client.get("/users?limit=1").status_code == 403
+    assert employee_client.get("/people-friction?summary_only=true").status_code == 403
+    admin_client.close()
     client.close()
     employee_client.close()
     engine.dispose()

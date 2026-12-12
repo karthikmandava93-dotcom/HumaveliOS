@@ -17,3 +17,6 @@ The frozen legacy model fixture contains schema definitions only. The test creat
 5. Verify authenticated role-specific scan, priority and evidence coverage, manual report creation/transition, existing saved actions and all modules on staging before production; monitor errors after release.
 
 No production changes are made by this commit. A synthetic migration pass does not prove compatibility with the actual production database or reconcile branch divergence.
+
+## Phase 2: API reconciliation (development)
+Restores optional skip/limit for user, goal and onboarding lists and limit/summary_only/include_owners for Friction Radar. Authorization is evaluated before paging. Radar totals are computed over all scoped findings, not the returned page. Batches user links, goal employee metadata and onboarding tasks by selected IDs; no global summary cache or shared role data is introduced. Adds these contracts to the legacy database rehearsal on SQLite and PostgreSQL. Still outstanding: main-only caching, monitoring endpoint, GZip/pooling/index review, wider contract and load testing, staging validation and production approval. The summary-only flag reduces response size, not scan computation.
