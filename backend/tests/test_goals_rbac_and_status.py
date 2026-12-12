@@ -168,7 +168,8 @@ def test_employee_goal_viewing_and_strict_isolation_and_hr_status_management():
     g1_id = ctx["g1_id"]
     g2_id = ctx["g2_id"]
 
-    # 1. Unauthenticated requests are rejected
+    # 1. Unauthenticated requests are rejected (login now also sets a cookie).
+    client.cookies.clear()
     assert client.get("/goals").status_code == 401
     assert client.patch(f"/goals/{g1_id}/status", json={"status": "Completed"}).status_code == 401
 
