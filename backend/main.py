@@ -3152,6 +3152,18 @@ class TaskDependencyInput(BaseModel):
     dependent_id: int = Field(gt=0)
 
 
+@app.get("/people-friction/dependencies/{prerequisite_id}")
+def list_task_dependencies(prerequisite_id: int, request: Request, db: Session = Depends(get_db)):
+    if getattr(request.state, "user", {}).get("role") != "hr":
+        raise HTTPException(status_code=403, detail="HR access required")
+    task = db.get(OnboardingTask, prerequisite_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    candidates = db.query(OnboardingTask).filter(OnboardingTask.plan_id == task.plan_id, OnboardingTask.id != task.id).order_by(OnboardingTask.id).all()
+    linked = {row.dependent_id for row in db.query(FrictionTaskDependency).filter_by(prerequisite_id=task.id).all()}
+    return {"prerequisite_id": task.id, "tasks": [{"id": row.id, "title": row.title, "completed": row.is_completed, "linked": row.id in linked} for row in candidates]}
+
+
 @app.put("/people-friction/dependencies")
 def confirm_task_dependency(payload: TaskDependencyInput, request: Request, db: Session = Depends(get_db)):
     if getattr(request.state, "user", {}).get("role") != "hr":
