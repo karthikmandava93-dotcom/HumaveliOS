@@ -399,3 +399,18 @@
   .app-shell .radar-search { flex-basis: 100%; width: 100%; }
   .app-shell .intelligence-score-number { font-size: 2.2rem; }
 }
+
+/* Phase 3 Action Centre */
+.app-shell .automation-briefing { padding: 20px; display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.app-shell .automation-briefing ul { padding-inline-start: 20px; list-style: disc; }
+.app-shell .automation-briefing p { color: var(--text-secondary); font-size: .88rem; }
+.app-shell .automation-queue { display: grid; gap: 12px; }
+.app-shell .automation-item { padding: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; }
+.app-shell .automation-item > div { min-width: 0; overflow-wrap: anywhere; }
+.app-shell .automation-item h3 { font-size: 1rem; margin-block: 5px; }
+.app-shell .automation-item p { font-size: .84rem; color: var(--text-secondary); }
+.app-shell .automation-item .automation-escalation { color: var(--status-danger); }
+.app-shell .automation-form { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.app-shell .automation-form label { display: grid; gap: 6px; min-width: 0; }
+.app-shell .automation-form .app-toolbar { grid-column: 1/-1; }
+@media(max-width:640px){ .app-shell .automation-item { align-items: stretch; flex-direction: column; } .app-shell .automation-form { grid-template-columns: minmax(0,1fr); } }
