@@ -3129,6 +3129,22 @@ def get_people_friction(
     }
 
 
+@app.get("/people-friction/workspace")
+def get_friction_workspace(request: Request, db: Session = Depends(get_db)):
+    """Unified read model; keep distinct source identities and existing write contracts."""
+    from friction_router import list_friction_signals
+    radar = get_people_friction(request=request, recruitment_stale_days=14, goal_stale_days=30, db=db)
+    role = getattr(request.state, "user", {}).get("role")
+    manual = list_friction_signals(request=request, db=db) if role == "hr" else []
+    status_map = {"Open": "open", "Investigating": "in_progress", "Actioned": "in_progress", "Resolved": "resolved"}
+    return {
+        "generated_at": radar["generated_at"],
+        "detected": [{"key": "detected:" + row["id"], "source": "detected", "id": row["id"], "title": row["title"], "department": row.get("department"), "status": row["action"]["status"], "priority": row.get("priority")} for row in radar["findings"]],
+        "manual": [{"key": "manual:" + str(row["id"]), "source": "manual", "id": row["id"], "title": row["title"], "department": row["department"], "status": status_map.get(row["status"], "unknown"), "native_status": row["status"], "severity": row["severity"], "resolution_note": row["resolution_note"]} for row in manual],
+        "policy": "Sources remain distinct; manual transitions use v2 and detected actions use the existing action API. No inferred cross-source deduplication."
+    }
+
+
 @app.get("/people-friction/action-centre")
 def get_action_centre(request: Request, recruitment_stale_days: int = Query(default=14, ge=1, le=180), goal_stale_days: int = Query(default=30, ge=1, le=365), db: Session = Depends(get_db)):
     from hr_automation import build_action_centre
