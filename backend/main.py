@@ -3201,7 +3201,13 @@ def upsert_people_friction_action(
     if not clean_finding_id or len(clean_finding_id) > 120:
         raise HTTPException(status_code=400, detail="Invalid finding_id")
 
-    if clean_finding_id.startswith("candidate_stage:") and role != "hr":
+    kind, separator, raw_id = clean_finding_id.partition(":")
+    if not separator or kind not in {"candidate_stage", "onboarding_task", "performance_goal"} or not raw_id.isascii() or not raw_id.isdecimal() or len(raw_id) > 10:
+        raise HTTPException(status_code=400, detail="Invalid finding_id")
+    record_id = int(raw_id)
+    if not 0 < record_id <= 2147483647 or str(record_id) != raw_id:
+        raise HTTPException(status_code=400, detail="Invalid finding_id")
+    if kind == "candidate_stage" and role != "hr":
         raise HTTPException(status_code=403, detail="HR recruitment access required")
 
     if role == "manager":
@@ -3211,6 +3217,13 @@ def upsert_people_friction_action(
                 status_code=403,
                 detail="Managers can only update friction actions for their direct reports",
             )
+
+    source_model = {"candidate_stage": Candidate, "onboarding_task": OnboardingTask, "performance_goal": PerformanceGoal}[kind]
+    source_query = db.query(source_model).filter(source_model.id == record_id)
+    if hasattr(source_model, "deleted_at"):
+        source_query = source_query.filter(source_model.deleted_at.is_(None))
+    if source_query.first() is None:
+        raise HTTPException(status_code=404, detail="Source record not found")
 
     normalized_status = (payload.status or "open").strip().lower()
     if normalized_status not in VALID_FRICTION_STATUSES:
@@ -3228,6 +3241,8 @@ def upsert_people_friction_action(
 
     clean_owner = payload.owner.strip() if payload.owner and payload.owner.strip() else None
     clean_notes = payload.notes.strip() if payload.notes and payload.notes.strip() else None
+    if clean_owner and len(clean_owner) > 150:
+        raise HTTPException(status_code=422, detail="Owner is too long")
     actor = user.get("email") or user.get("username") or user.get("sub") or role
 
     row = (
