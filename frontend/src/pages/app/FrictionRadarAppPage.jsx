@@ -173,13 +173,13 @@ export function FrictionRadarAppPage() {
           <div className="app-kpi-card">
             <div className="kpi-tile-label">Active Critical</div>
             <div className="kpi-tile-value" style={{ color: 'var(--status-danger)' }}>
-              {payload.findings.filter(f => f.action.status !== 'resolved' && f.priority?.level === 'Critical').length}
+              {payload.summary.critical_findings}
             </div>
           </div>
           <div className="app-kpi-card">
             <div className="kpi-tile-label">Active High Priority</div>
             <div className="kpi-tile-value" style={{ color: 'var(--status-warning)' }}>
-              {payload.findings.filter(f => f.action.status !== 'resolved' && f.priority?.level === 'High').length}
+              {payload.summary.high_priority}
             </div>
           </div>
           <div className="app-kpi-card">
@@ -304,6 +304,18 @@ export function FrictionRadarAppPage() {
                   <p style={{ fontSize: '0.84rem' }}>{selected.recommended_action}</p>
                   {selected.intervention && <><ol className="intelligence-playbook">{selected.intervention.steps.map(step => <li key={step}>{step}</li>)}</ol><p><strong>Suggested owner:</strong> {selected.intervention.suggested_owner || selected.intervention.suggested_role}</p><p>Suggested review within {selected.intervention.target_business_days} business day(s). Human approval required.</p></>}
                 </div>
+
+                <section className="radar-detail-box">
+                  <div className="radar-detail-label">Action activity</div>
+                  <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Recorded reopenings: {selected.reopen_count ?? 'Unknown'}</p>
+                  {selected.activity?.length ? <ol className="intelligence-playbook">
+                    {[...selected.activity].reverse().map((event, index) => <li key={event.at + index}>
+                      <strong>{event.before_status || 'Unknown'} → {event.status || 'Unknown'}</strong>
+                      {event.owner_changed && <span> · Owner changed</span>}
+                      <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>{new Date(event.at).toLocaleString()}</div>
+                    </li>)}
+                  </ol> : <p style={{ fontSize: '0.8rem' }}>No recorded action transitions yet.</p>}
+                </section>
 
                 <div className="form-field">
                   <label htmlFor="fr-status" className="form-label">Action Status</label>
