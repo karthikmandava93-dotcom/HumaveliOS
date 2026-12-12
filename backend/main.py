@@ -338,6 +338,8 @@ with SessionLocal() as db:
 
 from friction_router import router as friction_router
 app.include_router(friction_router)
+from portal_router import router as portal_router
+app.include_router(portal_router)
 
 
 # ============================================================
