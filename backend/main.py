@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, Field
 from sqlalchemy.orm import Session
 
-from security import (AUTH_COOKIE_NAME, SECURITY_HEADERS, secure_auth_cookie, auth_rate_limiter, get_client_ip, create_user_session, verify_session_token, extract_request_token, revoke_session_by_token, validate_password_policy, revoke_all_user_sessions, serialize_audit_json, parse_audit_json)
+from security import (AUTH_COOKIE_NAME, SECURITY_HEADERS, secure_auth_cookie, trusted_web_origins, unsafe_browser_origin_allowed, auth_rate_limiter, get_client_ip, create_user_session, verify_session_token, extract_request_token, revoke_session_by_token, validate_password_policy, revoke_all_user_sessions, serialize_audit_json, parse_audit_json)
 from rbac_engine import PORTAL_ROLE_MAP, PORTAL_HOME_MAP, verify_totp_code, ensure_rbac_seeds
 from database import Base, SessionLocal, engine, get_db
 from models import (
@@ -216,9 +216,14 @@ def ensure_admin_user() -> None:
 
 
 # Protect API routes by default. Authentication endpoints and API docs remain public.
+WEB_ORIGINS = trusted_web_origins()
+
+
 @app.middleware("http")
 async def authentication_middleware(request, call_next):
     path = request.url.path
+    if not unsafe_browser_origin_allowed(request, WEB_ORIGINS):
+        return JSONResponse(status_code=403, content={"detail": "Untrusted request origin"})
     if request.method == "OPTIONS" or path in AUTH_PUBLIC_PATHS or path.startswith("/docs/") or path.startswith("/redoc/"):
         return await call_next(request)
 
@@ -317,15 +322,7 @@ app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.add_middleware(PerformanceMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "https://www.humavelios.cv",
-        "https://humavelios.cv",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
-    allow_origin_regex=r"https://.*\.vercel\.app$",
+    allow_origins=WEB_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

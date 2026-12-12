@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import time
+from urllib.parse import urlsplit
 from typing import Any
 
 from fastapi import HTTPException, Request
@@ -198,9 +199,38 @@ def revoke_all_user_sessions(db: Session, user_id: int) -> int:
     return len(active_sessions)
 
 
+def trusted_web_origins() -> list[str]:
+    """Allow first-party domains and explicitly configured preview origins only."""
+    origins = {
+        "https://www.humavelios.cv", "https://humavelios.cv",
+        "http://localhost:3000", "http://127.0.0.1:3000",
+        "http://localhost:5173", "http://127.0.0.1:5173",
+    }
+    for raw in os.getenv("HUMAVELIOS_EXTRA_WEB_ORIGINS", "").split(","):
+        origin = raw.strip()
+        if not origin:
+            continue
+        parsed = urlsplit(origin)
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
+                or parsed.path or parsed.query or parsed.fragment or "*" in origin
+                or origin != f"https://{parsed.netloc}"):
+            raise ValueError("HUMAVELIOS_EXTRA_WEB_ORIGINS must contain exact HTTPS origins")
+        origins.add(origin)
+    return sorted(origins)
+
+
+def unsafe_browser_origin_allowed(request: Request, allowed_origins: list[str]) -> bool:
+    if request.method in {"GET", "HEAD", "OPTIONS"}:
+        return True
+    origin = request.headers.get("origin")
+    if origin is not None:
+        return origin in allowed_origins
+    return request.headers.get("sec-fetch-site", "").lower() != "cross-site"
+
+
 def secure_auth_cookie(request: Request) -> bool:
     """HTTPS cookies always stay secure; deployment can force Secure behind a proxy."""
-    return request.url.scheme == "https" or os.getenv("COOKIE_SECURE", "").strip().lower() in {"1", "true", "yes", "on"}
+    return request.scope.get("scheme") == "https" or os.getenv("COOKIE_SECURE", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def extract_request_token(request: Request) -> str | None:

@@ -102,6 +102,11 @@ def test_upgrade_preserves_legacy_records_and_enables_friction(tmp_path):
         assert user.token_version == 1 and user.password_hash == base64.urlsafe_b64encode(digest).decode()
         assert db.scalar(select(models.AuditLog).where(models.AuditLog.action=="LEGACY_EVENT")).details == "Preserve existing audit"
     client = TestClient(app)
+    assert client.options("/people-friction", headers={"Origin":"https://www.humavelios.cv","Access-Control-Request-Method":"GET"}).headers.get("access-control-allow-origin") == "https://www.humavelios.cv"
+    denied = client.options("/people-friction", headers={"Origin":"https://unrelated-preview.vercel.app","Access-Control-Request-Method":"GET"})
+    assert denied.status_code == 400
+    assert "access-control-allow-origin" not in denied.headers
+    assert client.post("/auth/login",headers={"Origin":"https://unrelated-preview.vercel.app"},json={"email":"legacy-hr@example.com","password":password}).status_code == 403
     assert client.get("/people-friction").status_code == 401
     login = client.post("/auth/login", json={"email":"legacy-hr@example.com","password":password})
     assert login.status_code == 200, login.text
