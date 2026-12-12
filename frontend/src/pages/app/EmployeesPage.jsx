@@ -1,7 +1,50 @@
-import { useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, Edit3, GitBranch, Plus, Search, Trash2, Users } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { useDebounce } from '../../lib/useDebounce';
+import { TableSkeleton } from '../../components/workspace/Skeleton';
+import { PaginationBar } from '../../components/workspace/PaginationBar';
+
+const PAGE_SIZE = 50;
+
+const EmployeeRow = memo(function EmployeeRow({ emp, canEdit, onLifecycle, onEdit, onDelete }) {
+  return (
+    <tr>
+      <td>
+        <div style={{ fontWeight: 600 }}>{emp.full_name}</div>
+        <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+          {emp.employee_id} · {emp.email}
+        </div>
+      </td>
+      <td>{emp.department}</td>
+      <td>{emp.designation}</td>
+      <td>{emp.manager || '—'}</td>
+      <td>
+        <span className={`status-pill ${emp.is_active ? 'status-pill--active' : 'status-pill--neutral'}`}>
+          {emp.status}
+        </span>
+      </td>
+      <td>
+        <div style={{ display: 'flex', gap: '0.4rem' }}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => onLifecycle(emp)} title="Lifecycle">
+            <GitBranch size={14} />
+          </button>
+          {canEdit && (
+            <>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => onEdit(emp)} title="Edit">
+                <Edit3 size={14} />
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => onDelete(emp)} title="Delete">
+                <Trash2 size={14} color="var(--status-danger)" />
+              </button>
+            </>
+          )}
+        </div>
+      </td>
+    </tr>
+  );
+});
 
 const EMPTY_EMP = {
   employee_id: '',
@@ -29,7 +72,10 @@ export function EmployeesPage() {
   const [notice, setNotice] = useState('');
 
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounce(search, 250);
   const [statusFilter, setStatusFilter] = useState('');
+  const [page, setPage] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -44,26 +90,33 @@ export function EmployeesPage() {
     exit_notes: '',
   });
 
-  const loadEmployees = async () => {
+  const loadEmployees = useCallback(async (forceRefresh = false, targetPage = page) => {
     setLoading(true);
     setError('');
     try {
       const params = new URLSearchParams();
-      if (search.trim()) params.set('search', search.trim());
+      if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim());
       if (statusFilter) params.set('status', statusFilter);
+      params.set('skip', String(targetPage * PAGE_SIZE));
+      params.set('limit', String(PAGE_SIZE + 1));
       const query = params.toString() ? `?${params.toString()}` : '';
-      const res = await apiRequest(`/employees/search${query}`);
-      setEmployees(res);
+      const res = await apiRequest(`/employees/search${query}`, { cacheTtlMs: forceRefresh ? 0 : 15000 });
+      setHasMore(res.length > PAGE_SIZE);
+      setEmployees(res.slice(0, PAGE_SIZE));
     } catch (err) {
       setError(err.message || 'Could not load employees.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [debouncedSearch, statusFilter, page]);
 
   useEffect(() => {
-    loadEmployees();
-  }, [statusFilter]);
+    setPage(0);
+  }, [debouncedSearch, statusFilter]);
+
+  useEffect(() => {
+    loadEmployees(false, page);
+  }, [loadEmployees, page]);
 
   const openCreate = () => {
     setEditingId(null);
@@ -115,7 +168,7 @@ export function EmployeesPage() {
         setNotice(`Added employee ${form.full_name}.`);
       }
       setModalOpen(false);
-      await loadEmployees();
+      await loadEmployees(true, page);
     } catch (err) {
       setError(err.message || 'Failed to save employee.');
     } finally {
@@ -130,7 +183,7 @@ export function EmployeesPage() {
     try {
       await apiRequest(`/employees/${emp.id}`, { method: 'DELETE' });
       setNotice(`Deleted ${emp.full_name}.`);
-      await loadEmployees();
+      await loadEmployees(true, page);
     } catch (err) {
       setError(err.message || 'Could not delete employee.');
     }
@@ -170,7 +223,7 @@ export function EmployeesPage() {
       });
       setNotice(`Updated lifecycle status for ${lifecycleEmp.full_name}.`);
       setLifecycleEmp(null);
-      await loadEmployees();
+      await loadEmployees(true, page);
     } catch (err) {
       setError(err.message || 'Could not update lifecycle.');
     } finally {
@@ -214,7 +267,7 @@ export function EmployeesPage() {
         className="app-toolbar"
         onSubmit={(e) => {
           e.preventDefault();
-          loadEmployees();
+          loadEmployees(true, page);
         }}
       >
         <input
@@ -242,7 +295,7 @@ export function EmployeesPage() {
       </form>
 
       {loading ? (
-        <div className="surface-card" style={{ padding: '2rem' }}>Loading employees...</div>
+        <TableSkeleton rows={6} />
       ) : employees.length === 0 ? (
         <div className="app-empty-state">
           <Users size={28} color="var(--brand-primary)" />
@@ -264,42 +317,23 @@ export function EmployeesPage() {
             </thead>
             <tbody>
               {employees.map((emp) => (
-                <tr key={emp.id}>
-                  <td>
-                    <div style={{ fontWeight: 600 }}>{emp.full_name}</div>
-                    <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                      {emp.employee_id} · {emp.email}
-                    </div>
-                  </td>
-                  <td>{emp.department}</td>
-                  <td>{emp.designation}</td>
-                  <td>{emp.manager || '—'}</td>
-                  <td>
-                    <span className={`status-pill ${emp.is_active ? 'status-pill--active' : 'status-pill--neutral'}`}>
-                      {emp.status}
-                    </span>
-                  </td>
-                  <td>
-                    <div style={{ display: 'flex', gap: '0.4rem' }}>
-                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => openLifecycle(emp)} title="Lifecycle">
-                        <GitBranch size={14} />
-                      </button>
-                      {canEdit && (
-                        <>
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(emp)} title="Edit">
-                            <Edit3 size={14} />
-                          </button>
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleDelete(emp)} title="Delete">
-                            <Trash2 size={14} color="var(--status-danger)" />
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </td>
-                </tr>
+                <EmployeeRow
+                  key={emp.id}
+                  emp={emp}
+                  canEdit={canEdit}
+                  onLifecycle={openLifecycle}
+                  onEdit={openEdit}
+                  onDelete={handleDelete}
+                />
               ))}
             </tbody>
           </table>
+          <PaginationBar
+            page={page}
+            pageSize={PAGE_SIZE}
+            hasMore={hasMore}
+            onPageChange={setPage}
+          />
         </div>
       )}
 

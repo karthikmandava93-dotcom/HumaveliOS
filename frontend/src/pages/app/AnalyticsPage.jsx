@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AlertCircle, BarChart3 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
+import { KpiSkeletonGrid, TableSkeleton } from '../../components/workspace/Skeleton';
 
 function BreakdownBars({ title, data }) {
   const entries = Object.entries(data || {});
@@ -34,14 +35,19 @@ export function AnalyticsPage() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    apiRequest('/analytics/summary')
+    apiRequest('/analytics/summary', { cacheTtlMs: 20000 })
       .then(setAnalytics)
       .catch((err) => setError(err.message || 'Could not load analytics.'))
       .finally(() => setLoading(false));
   }, []);
 
   if (loading) {
-    return <div className="surface-card" style={{ padding: '2rem' }}>Computing workforce analytics...</div>;
+    return (
+      <>
+        <KpiSkeletonGrid count={4} />
+        <TableSkeleton rows={4} />
+      </>
+    );
   }
 
   if (error) {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Navigate, Outlet, useNavigate } from 'react-router-dom';
 import {
   BarChart3,
@@ -21,6 +21,8 @@ import { HumaveliLogo } from '../../components/brand/HumaveliLogo';
 import { useAuth } from '../../lib/auth';
 import { usePageMeta } from '../../lib/seo';
 import { useTheme } from '../../lib/theme';
+import { prefetchRoute } from '../../lib/routePrefetch';
+import { WorkspaceSkeleton } from '../../components/workspace/Skeleton';
 
 export function AppShell() {
   const { user, loading, isAuthenticated, logout } = useAuth();
@@ -143,6 +145,8 @@ export function AppShell() {
                   key={item.to}
                   to={item.to}
                   end={item.end}
+                  onMouseEnter={() => prefetchRoute(item.to)}
+                  onFocus={() => prefetchRoute(item.to)}
                   onClick={() => setMobileMenuOpen(false)}
                   className={({ isActive }) => `app-nav-link ${isActive ? 'is-active' : ''}`}
                 >
@@ -217,7 +221,9 @@ export function AppShell() {
         </header>
 
         <main className="app-content">
-          <Outlet />
+          <Suspense fallback={<WorkspaceSkeleton />}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
 
@@ -245,6 +251,8 @@ export function AppShell() {
                     type="button"
                     className="app-nav-link"
                     style={{ border: 'none', background: 'transparent', cursor: 'pointer', width: '100%', textAlign: 'left' }}
+                    onMouseEnter={() => prefetchRoute(item.to)}
+                    onFocus={() => prefetchRoute(item.to)}
                     onClick={() => {
                       setQuickOpen(false);
                       setQuickQuery('');

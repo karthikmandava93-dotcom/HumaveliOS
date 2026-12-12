@@ -1,26 +1,40 @@
-import { useEffect } from 'react';
+import { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
 import { ThemeProvider } from './lib/theme';
 import { AuthProvider } from './lib/auth';
 import { MarketingLayout } from './components/marketing/MarketingLayout';
 import { HomePage } from './pages/public/HomePage';
-import { PlatformPage } from './pages/public/PlatformPage';
-import { FrictionRadarPage } from './pages/public/FrictionRadarPage';
-import { SolutionsPage } from './pages/public/SolutionsPage';
-import { AboutPage } from './pages/public/AboutPage';
-import { DemoPage } from './pages/public/DemoPage';
-import { PrivacyPage, SecurityPage, TermsPage } from './pages/public/LegalPages';
-import { LoginPage } from './pages/auth/LoginPage';
-import { AppShell } from './pages/app/AppShell';
-import { OverviewPage } from './pages/app/OverviewPage';
-import { FrictionRadarAppPage } from './pages/app/FrictionRadarAppPage';
-import { EmployeesPage } from './pages/app/EmployeesPage';
-import { OnboardingPage } from './pages/app/OnboardingPage';
-import { RecruitmentPage } from './pages/app/RecruitmentPage';
-import { GoalsPage } from './pages/app/GoalsPage';
-import { AnalyticsPage } from './pages/app/AnalyticsPage';
-import { AdminPage } from './pages/app/AdminPage';
+import { WorkspaceSkeleton } from './components/workspace/Skeleton';
 import { WhatsAppContactWidget } from './components/brand/WhatsAppContactWidget';
+
+const PlatformPage = lazy(() => import('./pages/public/PlatformPage').then((m) => ({ default: m.PlatformPage })));
+const FrictionRadarPage = lazy(() => import('./pages/public/FrictionRadarPage').then((m) => ({ default: m.FrictionRadarPage })));
+const SolutionsPage = lazy(() => import('./pages/public/SolutionsPage').then((m) => ({ default: m.SolutionsPage })));
+const AboutPage = lazy(() => import('./pages/public/AboutPage').then((m) => ({ default: m.AboutPage })));
+const DemoPage = lazy(() => import('./pages/public/DemoPage').then((m) => ({ default: m.DemoPage })));
+const PrivacyPage = lazy(() => import('./pages/public/LegalPages').then((m) => ({ default: m.PrivacyPage })));
+const TermsPage = lazy(() => import('./pages/public/LegalPages').then((m) => ({ default: m.TermsPage })));
+const SecurityPage = lazy(() => import('./pages/public/LegalPages').then((m) => ({ default: m.SecurityPage })));
+const LoginPage = lazy(() => import('./pages/auth/LoginPage').then((m) => ({ default: m.LoginPage })));
+const AppShell = lazy(() => import('./pages/app/AppShell').then((m) => ({ default: m.AppShell })));
+const OverviewPage = lazy(() => import('./pages/app/OverviewPage').then((m) => ({ default: m.OverviewPage })));
+const FrictionRadarAppPage = lazy(() => import('./pages/app/FrictionRadarAppPage').then((m) => ({ default: m.FrictionRadarAppPage })));
+const EmployeesPage = lazy(() => import('./pages/app/EmployeesPage').then((m) => ({ default: m.EmployeesPage })));
+const OnboardingPage = lazy(() => import('./pages/app/OnboardingPage').then((m) => ({ default: m.OnboardingPage })));
+const RecruitmentPage = lazy(() => import('./pages/app/RecruitmentPage').then((m) => ({ default: m.RecruitmentPage })));
+const GoalsPage = lazy(() => import('./pages/app/GoalsPage').then((m) => ({ default: m.GoalsPage })));
+const AnalyticsPage = lazy(() => import('./pages/app/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage })));
+const AdminPage = lazy(() => import('./pages/app/AdminPage').then((m) => ({ default: m.AdminPage })));
+
+function PublicRouteFallback() {
+  return (
+    <section className="section-band">
+      <div className="container-narrow" style={{ padding: '3rem 1.5rem' }}>
+        <WorkspaceSkeleton />
+      </div>
+    </section>
+  );
+}
 
 function ScrollManager() {
   const { pathname, hash } = useLocation();
@@ -62,36 +76,38 @@ export function App() {
       <AuthProvider>
         <BrowserRouter>
           <ScrollManager />
-          <Routes>
-            {/* Public Marketing Website */}
-            <Route element={<MarketingLayout />}>
-              <Route path="/" element={<HomePage />} />
-              <Route path="/platform" element={<PlatformPage />} />
-              <Route path="/friction-radar" element={<FrictionRadarPage />} />
-              <Route path="/solutions" element={<SolutionsPage />} />
-              <Route path="/about" element={<AboutPage />} />
-              <Route path="/demo" element={<DemoPage />} />
-              <Route path="/privacy" element={<PrivacyPage />} />
-              <Route path="/terms" element={<TermsPage />} />
-              <Route path="/security" element={<SecurityPage />} />
-              <Route path="*" element={<NotFoundPage />} />
-            </Route>
+          <Suspense fallback={<PublicRouteFallback />}>
+            <Routes>
+              {/* Public Marketing Website */}
+              <Route element={<MarketingLayout />}>
+                <Route path="/" element={<HomePage />} />
+                <Route path="/platform" element={<PlatformPage />} />
+                <Route path="/friction-radar" element={<FrictionRadarPage />} />
+                <Route path="/solutions" element={<SolutionsPage />} />
+                <Route path="/about" element={<AboutPage />} />
+                <Route path="/demo" element={<DemoPage />} />
+                <Route path="/privacy" element={<PrivacyPage />} />
+                <Route path="/terms" element={<TermsPage />} />
+                <Route path="/security" element={<SecurityPage />} />
+                <Route path="*" element={<NotFoundPage />} />
+              </Route>
 
-            {/* Authentication */}
-            <Route path="/login" element={<LoginPage />} />
+              {/* Authentication */}
+              <Route path="/login" element={<LoginPage />} />
 
-            {/* Authenticated Workspace */}
-            <Route path="/app" element={<AppShell />}>
-              <Route index element={<OverviewPage />} />
-              <Route path="friction-radar" element={<FrictionRadarAppPage />} />
-              <Route path="employees" element={<EmployeesPage />} />
-              <Route path="onboarding" element={<OnboardingPage />} />
-              <Route path="recruitment" element={<RecruitmentPage />} />
-              <Route path="goals" element={<GoalsPage />} />
-              <Route path="analytics" element={<AnalyticsPage />} />
-              <Route path="admin" element={<AdminPage />} />
-            </Route>
-          </Routes>
+              {/* Authenticated Workspace */}
+              <Route path="/app" element={<AppShell />}>
+                <Route index element={<OverviewPage />} />
+                <Route path="friction-radar" element={<FrictionRadarAppPage />} />
+                <Route path="employees" element={<EmployeesPage />} />
+                <Route path="onboarding" element={<OnboardingPage />} />
+                <Route path="recruitment" element={<RecruitmentPage />} />
+                <Route path="goals" element={<GoalsPage />} />
+                <Route path="analytics" element={<AnalyticsPage />} />
+                <Route path="admin" element={<AdminPage />} />
+              </Route>
+            </Routes>
+          </Suspense>
           <WhatsAppContactWidget />
         </BrowserRouter>
       </AuthProvider>

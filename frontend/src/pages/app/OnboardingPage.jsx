@@ -1,7 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, CheckSquare, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { TableSkeleton } from '../../components/workspace/Skeleton';
+import { PaginationBar } from '../../components/workspace/PaginationBar';
+
+const PLAN_PAGE_SIZE = 20;
 
 export function OnboardingPage() {
   const { user } = useAuth();
@@ -24,17 +28,23 @@ export function OnboardingPage() {
   const [saving, setSaving] = useState(false);
 
   const [taskDrafts, setTaskDrafts] = useState({});
+  const [page, setPage] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
 
-  const loadData = async () => {
+  const loadData = useCallback(async (forceRefresh = false, targetPage = page) => {
     setLoading(true);
     setError('');
     try {
-      const reqs = [apiRequest('/onboarding')];
-      if (canManage) {
-        reqs.push(apiRequest('/employees/search'));
+      const cacheTtlMs = forceRefresh ? 0 : 15000;
+      const reqs = [
+        apiRequest(`/onboarding?skip=${targetPage * PLAN_PAGE_SIZE}&limit=${PLAN_PAGE_SIZE + 1}`, { cacheTtlMs }),
+      ];
+      if (canManage && employees.length === 0) {
+        reqs.push(apiRequest('/employees/search?limit=200', { cacheTtlMs: 30000 }));
       }
       const [planList, empList] = await Promise.all(reqs);
-      setPlans(planList);
+      setHasMore(planList.length > PLAN_PAGE_SIZE);
+      setPlans(planList.slice(0, PLAN_PAGE_SIZE));
       if (empList) {
         setEmployees(empList);
         if (empList.length > 0 && !genForm.employee_id) {
@@ -46,11 +56,11 @@ export function OnboardingPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [canManage, employees.length, genForm.employee_id, page]);
 
   useEffect(() => {
-    loadData();
-  }, []);
+    loadData(false, page);
+  }, [loadData, page]);
 
   const handleGenerate = async (e) => {
     e.preventDefault();
@@ -70,7 +80,7 @@ export function OnboardingPage() {
       });
       setGenOpen(false);
       setNotice('AI-assisted 30-60-90 onboarding draft created. Review and edit tasks below.');
-      await loadData();
+      await loadData(true, page);
     } catch (err) {
       setError(err.message || 'Could not generate onboarding plan.');
     } finally {
@@ -80,13 +90,26 @@ export function OnboardingPage() {
 
   const handleToggleTask = async (task) => {
     setError('');
+    const previousPlans = plans;
+    setPlans((prev) =>
+      prev.map((plan) => {
+        if (!plan.tasks.some((t) => t.id === task.id)) return plan;
+        const nextTasks = plan.tasks.map((t) =>
+          t.id === task.id ? { ...t, is_completed: !task.is_completed } : t
+        );
+        const doneCount = nextTasks.filter((t) => t.is_completed).length;
+        const nextProgress = nextTasks.length ? Math.round((doneCount / nextTasks.length) * 100) : 0;
+        const nextStatus = nextProgress === 100 ? 'Completed' : 'In Progress';
+        return { ...plan, tasks: nextTasks, progress: nextProgress, status: nextStatus };
+      })
+    );
     try {
       await apiRequest(`/onboarding/tasks/${task.id}`, {
         method: 'PATCH',
         body: { is_completed: !task.is_completed },
       });
-      await loadData();
     } catch (err) {
+      setPlans(previousPlans);
       setError(err.message || 'Could not update task.');
     }
   };
@@ -102,7 +125,7 @@ export function OnboardingPage() {
         body: { phase: 'day_30', title, category: 'Technical', due_day: 30 },
       });
       setTaskDrafts((prev) => ({ ...prev, [employeeId]: '' }));
-      await loadData();
+      await loadData(true, page);
     } catch (err) {
       setError(err.message || 'Could not add task.');
     }
@@ -112,7 +135,7 @@ export function OnboardingPage() {
     setError('');
     try {
       await apiRequest(`/onboarding/tasks/${taskId}`, { method: 'DELETE' });
-      await loadData();
+      await loadData(true, page);
     } catch (err) {
       setError(err.message || 'Could not remove task.');
     }
@@ -149,7 +172,7 @@ export function OnboardingPage() {
       )}
 
       {loading ? (
-        <div className="surface-card" style={{ padding: '2rem' }}>Loading onboarding plans...</div>
+        <TableSkeleton rows={4} />
       ) : plans.length === 0 ? (
         <div className="app-empty-state">
           <CheckSquare size={28} color="var(--brand-primary)" />
@@ -246,6 +269,12 @@ export function OnboardingPage() {
               )}
             </section>
           ))}
+          <PaginationBar
+            page={page}
+            pageSize={PLAN_PAGE_SIZE}
+            hasMore={hasMore}
+            onPageChange={setPage}
+          />
         </div>
       )}
 

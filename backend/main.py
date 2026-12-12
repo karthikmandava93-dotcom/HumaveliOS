@@ -4,17 +4,27 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import time
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from database import Base, SessionLocal, engine, get_db
+from perf_cache import (
+    ensure_performance_indexes,
+    install_perf_hooks,
+    measure_request_sql,
+    perf_monitor,
+    summary_cache,
+)
 from models import (
     DemoRequest,
     PasswordResetToken,
@@ -40,6 +50,8 @@ app = FastAPI(
     description="People Analytics and HR Operations Platform",
     version="1.0.0",
 )
+perf_logger = logging.getLogger("humavelios.perf")
+install_perf_hooks(engine, SessionLocal)
 
 
 # ============================================================
@@ -205,86 +217,110 @@ def ensure_admin_user() -> None:
 # Protect API routes by default. Authentication endpoints and API docs remain public.
 @app.middleware("http")
 async def authentication_middleware(request, call_next):
+    t_start = time.perf_counter()
     path = request.url.path
-    if request.method == "OPTIONS" or path in AUTH_PUBLIC_PATHS or path.startswith("/docs/") or path.startswith("/redoc/"):
-        return await call_next(request)
-
-    authorization = request.headers.get("Authorization", "")
-    if not authorization.lower().startswith("bearer "):
-        return JSONResponse(status_code=401, content={"detail": "Authentication required"})
-
-    token = authorization.split(" ", 1)[1].strip()
-    try:
-        payload = decode_token(token)
-        user_id = int(payload.get("sub"))
-    except Exception:
-        return JSONResponse(status_code=401, content={"detail": "Invalid or expired authentication token"})
-
-    with SessionLocal() as db:
-        user = db.query(User).filter(User.id == user_id).first()
-        if not user or not user.is_active:
-            return JSONResponse(status_code=401, content={"detail": "User account is inactive"})
-
-        role = user.role
-        request.state.user = {"sub": str(user.id), "email": user.email, "role": role}
-
-        allowed = True
-
-    if path.startswith("/audit-logs"):
-        allowed = role == "admin"
-
-    elif path.startswith("/users"):
-        allowed = role == "admin"
-
-    elif path.startswith("/candidates") or path.startswith("/recruitment"):
-        allowed = role in {"admin", "hr"}
-
-    elif path.startswith("/goals"):
-        if path.endswith("/status") and request.method == "PATCH":
-            allowed = role in {"admin", "hr"}
-        elif path.endswith("/history") and request.method == "GET":
-            allowed = role in {"admin", "hr"}
-        elif request.method == "GET":
-            allowed = role in {"admin", "hr", "manager", "employee"}
+    with measure_request_sql() as sql_stats:
+        if request.method == "OPTIONS" or path in AUTH_PUBLIC_PATHS or path.startswith("/docs/") or path.startswith("/redoc/"):
+            response = await call_next(request)
         else:
-            allowed = role in {"admin", "hr", "manager"}
+            authorization = request.headers.get("Authorization", "")
+            if not authorization.lower().startswith("bearer "):
+                return JSONResponse(status_code=401, content={"detail": "Authentication required"})
 
-    elif path.startswith("/onboarding"):
-        if request.method == "GET":
-            allowed = role in {"admin", "hr", "manager", "employee"}
-        elif request.method in {"PATCH"}:
-            allowed = role in {"admin", "hr", "manager", "employee"}
-        else:
-            allowed = role in {"admin", "hr", "manager"}
+            token = authorization.split(" ", 1)[1].strip()
+            try:
+                payload = decode_token(token)
+                user_id = int(payload.get("sub"))
+            except Exception:
+                return JSONResponse(status_code=401, content={"detail": "Invalid or expired authentication token"})
 
-    elif path.startswith("/people-friction"):
-        allowed = role in {"admin", "hr", "manager"}
+            with SessionLocal() as db:
+                user_row = (
+                    db.query(User.id, User.email, User.role, User.is_active)
+                    .filter(User.id == user_id)
+                    .first()
+                )
+                if not user_row or not user_row.is_active:
+                    return JSONResponse(status_code=401, content={"detail": "User account is inactive"})
 
-    elif path.startswith("/manager"):
-        allowed = role in {"admin", "hr", "manager"}
+                role = user_row.role
+                request.state.user = {"sub": str(user_row.id), "email": user_row.email, "role": role}
 
-    elif path.startswith("/analytics"):
-        allowed = role in {"admin", "hr"}
+            allowed = True
 
-    elif path == "/employees/me":
-        allowed = True
+            if path.startswith("/audit-logs") or path.startswith("/metrics"):
+                allowed = role == "admin"
 
-    elif "/lifecycle" in path or path.startswith("/lifecycle"):
-        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
-            allowed = role in {"admin", "hr"}
-        else:
-            allowed = role in {"admin", "hr", "manager"}
+            elif path.startswith("/users"):
+                allowed = role == "admin"
 
-    elif path.startswith("/employees"):
-        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
-            allowed = role in {"admin", "hr"}
-        else:
-            allowed = role in {"admin", "hr", "manager"}
+            elif path.startswith("/candidates") or path.startswith("/recruitment"):
+                allowed = role in {"admin", "hr"}
 
-    if not allowed:
-        return JSONResponse(status_code=403, content={"detail": "Your role does not have access to this resource"})
+            elif path.startswith("/goals"):
+                if path.endswith("/status") and request.method == "PATCH":
+                    allowed = role in {"admin", "hr"}
+                elif path.endswith("/history") and request.method == "GET":
+                    allowed = role in {"admin", "hr"}
+                elif request.method == "GET":
+                    allowed = role in {"admin", "hr", "manager", "employee"}
+                else:
+                    allowed = role in {"admin", "hr", "manager"}
 
-    return await call_next(request)
+            elif path.startswith("/onboarding"):
+                if request.method == "GET":
+                    allowed = role in {"admin", "hr", "manager", "employee"}
+                elif request.method in {"PATCH"}:
+                    allowed = role in {"admin", "hr", "manager", "employee"}
+                else:
+                    allowed = role in {"admin", "hr", "manager"}
+
+            elif path.startswith("/people-friction"):
+                allowed = role in {"admin", "hr", "manager"}
+
+            elif path.startswith("/manager"):
+                allowed = role in {"admin", "hr", "manager"}
+
+            elif path.startswith("/analytics"):
+                allowed = role in {"admin", "hr"}
+
+            elif path == "/employees/me":
+                allowed = True
+
+            elif "/lifecycle" in path or path.startswith("/lifecycle"):
+                if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+                    allowed = role in {"admin", "hr"}
+                else:
+                    allowed = role in {"admin", "hr", "manager"}
+
+            elif path.startswith("/employees"):
+                if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+                    allowed = role in {"admin", "hr"}
+                else:
+                    allowed = role in {"admin", "hr", "manager"}
+
+            if not allowed:
+                return JSONResponse(status_code=403, content={"detail": "Your role does not have access to this resource"})
+
+            response = await call_next(request)
+
+    elapsed_ms = (time.perf_counter() - t_start) * 1000.0
+    sql_count = sql_stats["sql_count"]
+    sql_ms = sql_stats["sql_ms"]
+    response.headers["X-Process-Time-Ms"] = f"{elapsed_ms:.2f}"
+    response.headers["X-SQL-Queries"] = str(sql_count)
+    response.headers["Server-Timing"] = f"total;dur={elapsed_ms:.2f}, sql;dur={sql_ms:.2f}"
+    perf_monitor.record_request(
+        method=request.method,
+        path=path,
+        status_code=getattr(response, "status_code", 200),
+        duration_ms=elapsed_ms,
+        sql_count=sql_count,
+        sql_ms=sql_ms,
+    )
+    if elapsed_ms >= 250.0:
+        perf_logger.warning("Slow request %s %s %.2fms (%d SQL, %.2fms)", request.method, path, elapsed_ms, sql_count, sql_ms)
+    return response
 
 
 # ============================================================
@@ -292,6 +328,7 @@ async def authentication_middleware(request, call_next):
 # ============================================================
 # Allows local development, custom domain, and Vercel deployments.
 
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -315,6 +352,7 @@ app.add_middleware(
 # Creates missing tables without deleting existing data.
 
 Base.metadata.create_all(bind=engine)
+ensure_performance_indexes(engine)
 ensure_admin_user()
 
 
@@ -912,21 +950,43 @@ def ensure_admin_request(request: Request) -> None:
         raise HTTPException(status_code=403, detail="Administrator access required")
 
 
+def build_users_response(users: list[User], db: Session) -> list[dict]:
+    if not users:
+        return []
+    user_ids = [u.id for u in users]
+    links = (
+        db.query(UserEmployeeLink.user_id, UserEmployeeLink.employee_id)
+        .filter(UserEmployeeLink.user_id.in_(user_ids))
+        .all()
+    )
+    emp_id_by_user = {row.user_id: row.employee_id for row in links}
+    emp_ids = list({emp_id for emp_id in emp_id_by_user.values() if emp_id is not None})
+    emp_name_by_id: dict[int, str] = {}
+    if emp_ids:
+        emp_rows = (
+            db.query(Employee.id, Employee.full_name)
+            .filter(Employee.id.in_(emp_ids))
+            .all()
+        )
+        emp_name_by_id = {row.id: row.full_name for row in emp_rows}
+
+    return [
+        {
+            "id": user.id,
+            "email": user.email,
+            "role": user.role,
+            "is_active": user.is_active,
+            "employee_id": emp_id_by_user.get(user.id),
+            "employee_name": emp_name_by_id.get(emp_id_by_user.get(user.id)) if emp_id_by_user.get(user.id) else None,
+            "created_at": user.created_at,
+            "updated_at": user.updated_at,
+        }
+        for user in users
+    ]
+
+
 def build_user_response(user: User, db: Session) -> dict:
-    link = db.query(UserEmployeeLink).filter(UserEmployeeLink.user_id == user.id).first()
-    employee = None
-    if link:
-        employee = db.query(Employee).filter(Employee.id == link.employee_id).first()
-    return {
-        "id": user.id,
-        "email": user.email,
-        "role": user.role,
-        "is_active": user.is_active,
-        "employee_id": employee.id if employee else None,
-        "employee_name": employee.full_name if employee else None,
-        "created_at": user.created_at,
-        "updated_at": user.updated_at,
-    }
+    return build_users_response([user], db)[0]
 
 
 def ensure_employee_link_available(employee_id: int, db: Session, *, exclude_user_id: int | None = None) -> Employee:
@@ -1005,7 +1065,12 @@ def get_linked_employee_id(request: Request, db: Session) -> Optional[int]:
 
 def get_manager_scope(request: Request, db: Session) -> dict:
     """Resolve the current manager's own employee record and direct report IDs."""
-    state_user = getattr(getattr(request, "state", None), "user", {}) or {}
+    state = getattr(request, "state", None)
+    cached_scope = getattr(state, "_manager_scope_cache", None) if state is not None else None
+    if cached_scope is not None:
+        return cached_scope
+
+    state_user = getattr(state, "user", {}) or {}
     user_email = str(state_user.get("email", "")).strip().lower()
     own_id = get_linked_employee_id(request, db)
     own_emp = db.query(Employee).filter(Employee.id == own_id).first() if own_id else None
@@ -1021,25 +1086,29 @@ def get_manager_scope(request: Request, db: Session) -> dict:
 
     direct_reports = []
     if match_keys:
-        for emp in db.query(Employee).all():
-            if own_emp and emp.id == own_emp.id:
-                continue
-            mgr_val = (emp.manager or "").strip().lower()
-            if mgr_val and mgr_val in match_keys:
-                direct_reports.append(emp)
+        report_query = db.query(Employee).filter(
+            Employee.manager.isnot(None),
+            func.lower(func.trim(Employee.manager)).in_(match_keys),
+        )
+        if own_emp:
+            report_query = report_query.filter(Employee.id != own_emp.id)
+        direct_reports = report_query.all()
 
     direct_report_ids = {emp.id for emp in direct_reports}
     allowed_ids = set(direct_report_ids)
     if own_emp:
         allowed_ids.add(own_emp.id)
 
-    return {
+    scope = {
         "own_employee": own_emp,
         "own_employee_id": own_emp.id if own_emp else None,
         "direct_reports": direct_reports,
         "direct_report_ids": direct_report_ids,
         "allowed_employee_ids": allowed_ids,
     }
+    if state is not None:
+        state._manager_scope_cache = scope
+    return scope
 
 
 def ensure_manager_employee_access(
@@ -1062,10 +1131,20 @@ def ensure_manager_employee_access(
         )
 
 @app.get("/users", response_model=list[UserResponse])
-def list_users(request: Request, db: Session = Depends(get_db)):
+def list_users(
+    request: Request,
+    skip: int = Query(default=0, ge=0),
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
     ensure_admin_request(request)
-    users = db.query(User).order_by(User.created_at.asc()).all()
-    return [build_user_response(user, db) for user in users]
+    query = db.query(User).order_by(User.created_at.asc())
+    if isinstance(skip, int) and skip > 0:
+        query = query.offset(skip)
+    if isinstance(limit, int):
+        query = query.limit(limit)
+    users = query.all()
+    return build_users_response(users, db)
 
 
 @app.delete("/users/{user_id}")
@@ -1320,8 +1399,20 @@ def validate_goal_values(
 def serialize_goals(goals: list[PerformanceGoal], db: Session) -> list[PerformanceGoalResponse]:
     if not goals:
         return []
-    emp_ids = {g.employee_id for g in goals}
-    emp_rows = db.query(Employee).filter(Employee.id.in_(emp_ids)).all()
+    emp_ids = list({g.employee_id for g in goals})
+    if len(emp_ids) <= 500:
+        emp_rows = (
+            db.query(Employee.id, Employee.full_name, Employee.employee_id)
+            .filter(Employee.id.in_(emp_ids))
+            .all()
+        )
+    else:
+        emp_id_set = set(emp_ids)
+        emp_rows = [
+            row
+            for row in db.query(Employee.id, Employee.full_name, Employee.employee_id).all()
+            if row.id in emp_id_set
+        ]
     emp_map = {emp.id: emp for emp in emp_rows}
     results: list[PerformanceGoalResponse] = []
     for goal in goals:
@@ -1363,6 +1454,8 @@ def get_goals(
     employee_id: Optional[int] = Query(default=None),
     cycle: Optional[str] = Query(default=None),
     status: Optional[str] = Query(default=None),
+    skip: int = Query(default=0, ge=0),
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
     db: Session = Depends(get_db),
 ):
     role = request.state.user.get("role")
@@ -1416,6 +1509,11 @@ def get_goals(
             PerformanceGoal.status == status
         )
 
+    if isinstance(skip, int) and skip > 0:
+        query = query.offset(skip)
+    if isinstance(limit, int):
+        query = query.limit(limit)
+
     return serialize_goals(query.all(), db)
 
 
@@ -1427,8 +1525,9 @@ def get_goals_summary(
     db: Session = Depends(get_db),
 ):
     role = request.state.user.get("role")
+    user_scope_id = None
 
-    query = db.query(PerformanceGoal)
+    query = db.query(PerformanceGoal.status, PerformanceGoal.progress)
 
     if role == "employee":
         linked_employee_id = get_linked_employee_id(request, db)
@@ -1439,12 +1538,14 @@ def get_goals_summary(
                 detail="No employee profile is linked to this account",
             )
 
+        user_scope_id = linked_employee_id
         query = query.filter(
             PerformanceGoal.employee_id == linked_employee_id
         )
     elif role == "manager":
         scope = get_manager_scope(request, db)
         allowed_ids = scope["allowed_employee_ids"]
+        user_scope_id = tuple(sorted(allowed_ids))
         if employee_id is not None:
             if employee_id not in allowed_ids:
                 raise HTTPException(
@@ -1474,48 +1575,41 @@ def get_goals_summary(
             PerformanceGoal.cycle == cycle
         )
 
-    goals = query.all()
+    cache_key = ("goals_summary", role, user_scope_id, employee_id, cycle)
 
-    total = len(goals)
-    completed = sum(
-        1 for goal in goals
-        if goal.status == "Completed"
-    )
-    in_progress = sum(
-        1 for goal in goals
-        if goal.status == "In Progress"
-    )
-    under_review = sum(
-        1 for goal in goals
-        if goal.status == "Under Review"
-    )
-    not_started = sum(
-        1 for goal in goals
-        if goal.status == "Not Started"
-    )
-    on_hold = sum(
-        1 for goal in goals
-        if goal.status == "On Hold"
-    )
+    def _compute():
+        rows = query.all()
+        total = len(rows)
+        completed = 0
+        in_progress = 0
+        under_review = 0
+        not_started = 0
+        on_hold = 0
+        progress_sum = 0
+        for g_status, g_progress in rows:
+            progress_sum += g_progress or 0
+            if g_status == "Completed":
+                completed += 1
+            elif g_status == "In Progress":
+                in_progress += 1
+            elif g_status == "Under Review":
+                under_review += 1
+            elif g_status == "Not Started":
+                not_started += 1
+            elif g_status == "On Hold":
+                on_hold += 1
 
-    average_progress = (
-        round(
-            sum(goal.progress for goal in goals) / total,
-            1,
-        )
-        if total
-        else 0
-    )
+        return {
+            "total_goals": total,
+            "completed_goals": completed,
+            "in_progress_goals": in_progress,
+            "under_review_goals": under_review,
+            "not_started_goals": not_started,
+            "on_hold_goals": on_hold,
+            "average_progress": round(progress_sum / total, 1) if total else 0,
+        }
 
-    return {
-        "total_goals": total,
-        "completed_goals": completed,
-        "in_progress_goals": in_progress,
-        "under_review_goals": under_review,
-        "not_started_goals": not_started,
-        "on_hold_goals": on_hold,
-        "average_progress": average_progress,
-    }
+    return summary_cache.get_or_compute(cache_key, _compute)
 
 
 @app.get(
@@ -2304,6 +2398,8 @@ def get_onboarding_plans(
     request: Request,
     employee_id: Optional[int] = Query(default=None),
     status: Optional[str] = Query(default=None),
+    skip: int = Query(default=0, ge=0),
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
     db: Session = Depends(get_db),
 ):
     """Retrieve onboarding plans. Employees can only view their own plan."""
@@ -2333,19 +2429,59 @@ def get_onboarding_plans(
     if status and status != "All":
         query = query.filter(OnboardingPlan.status == status)
 
-    plans = query.all()
-    results = []
+    if isinstance(skip, int) and skip > 0:
+        query = query.offset(skip)
+    if isinstance(limit, int):
+        query = query.limit(limit)
 
-    for plan in plans:
-        tasks = (
+    plans = query.all()
+    if not plans:
+        return []
+
+    plan_ids = [plan.id for plan in plans]
+    emp_ids = list({plan.employee_id for plan in plans})
+
+    tasks_by_plan: dict[int, list[OnboardingTask]] = {pid: [] for pid in plan_ids}
+    if len(plan_ids) <= 500:
+        task_rows = (
             db.query(OnboardingTask)
-            .filter(OnboardingTask.plan_id == plan.id)
+            .filter(OnboardingTask.plan_id.in_(plan_ids))
             .order_by(OnboardingTask.due_day.asc(), OnboardingTask.id.asc())
             .all()
         )
-        emp = db.query(Employee).filter(Employee.id == plan.employee_id).first()
+    else:
+        plan_id_set = set(plan_ids)
+        task_rows = [
+            t
+            for t in db.query(OnboardingTask)
+            .order_by(OnboardingTask.due_day.asc(), OnboardingTask.id.asc())
+            .all()
+            if t.plan_id in plan_id_set
+        ]
+    for t in task_rows:
+        tasks_by_plan[t.plan_id].append(t)
 
-        plan_dict = {
+    emp_map: dict[int, tuple[str, str]] = {}
+    if emp_ids:
+        if len(emp_ids) <= 500:
+            emp_rows = (
+                db.query(Employee.id, Employee.full_name, Employee.email)
+                .filter(Employee.id.in_(emp_ids))
+                .all()
+            )
+        else:
+            emp_id_set = set(emp_ids)
+            emp_rows = [
+                row
+                for row in db.query(Employee.id, Employee.full_name, Employee.email).all()
+                if row.id in emp_id_set
+            ]
+        emp_map = {row.id: (row.full_name, row.email) for row in emp_rows}
+
+    results = []
+    for plan in plans:
+        emp_info = emp_map.get(plan.employee_id)
+        results.append({
             "id": plan.id,
             "employee_id": plan.employee_id,
             "role_title": plan.role_title,
@@ -2361,11 +2497,10 @@ def get_onboarding_plans(
             "progress": plan.progress,
             "created_at": plan.created_at,
             "updated_at": plan.updated_at,
-            "tasks": tasks,
-            "employee_name": emp.full_name if emp else f"Employee #{plan.employee_id}",
-            "employee_email": emp.email if emp else "",
-        }
-        results.append(plan_dict)
+            "tasks": tasks_by_plan.get(plan.id, []),
+            "employee_name": emp_info[0] if emp_info else f"Employee #{plan.employee_id}",
+            "employee_email": emp_info[1] if emp_info else "",
+        })
 
     return results
 
@@ -2377,52 +2512,94 @@ def get_onboarding_summary(
 ):
     """Analytics and summary metrics for hyper-personalized onboarding."""
     role = request.state.user.get("role")
-    plan_query = db.query(OnboardingPlan)
+    user_scope_id = None
+    plan_query = db.query(OnboardingPlan.id, OnboardingPlan.progress, OnboardingPlan.status)
+
     if role == "employee":
         linked_employee_id = get_linked_employee_id(request, db)
+        user_scope_id = linked_employee_id
         if linked_employee_id is None:
-            plans = []
-        else:
-            plans = plan_query.filter(OnboardingPlan.employee_id == linked_employee_id).all()
+            return {
+                "total_plans": 0,
+                "active_plans": 0,
+                "completed_plans": 0,
+                "average_progress": 0,
+                "on_track_count": 0,
+                "needs_attention_count": 0,
+                "total_tasks_completed": 0,
+                "total_tasks_count": 0,
+                "recent_onboardings": [],
+            }
+        plan_query = plan_query.filter(OnboardingPlan.employee_id == linked_employee_id)
     elif role == "manager":
         scope = get_manager_scope(request, db)
         allowed_ids = scope["allowed_employee_ids"]
-        plans = plan_query.filter(OnboardingPlan.employee_id.in_(allowed_ids)).all() if allowed_ids else []
-    else:
-        plans = plan_query.all()
-    total_plans = len(plans)
+        user_scope_id = tuple(sorted(allowed_ids))
+        if not allowed_ids:
+            return {
+                "total_plans": 0,
+                "active_plans": 0,
+                "completed_plans": 0,
+                "average_progress": 0,
+                "on_track_count": 0,
+                "needs_attention_count": 0,
+                "total_tasks_completed": 0,
+                "total_tasks_count": 0,
+                "recent_onboardings": [],
+            }
+        plan_query = plan_query.filter(OnboardingPlan.employee_id.in_(allowed_ids))
 
-    if total_plans == 0:
+    cache_key = ("onboarding_summary", role, user_scope_id)
+
+    def _compute():
+        plans = plan_query.all()
+        total_plans = len(plans)
+        if total_plans == 0:
+            return {
+                "total_plans": 0,
+                "active_plans": 0,
+                "completed_plans": 0,
+                "average_progress": 0,
+                "on_track_count": 0,
+                "needs_attention_count": 0,
+                "total_tasks_completed": 0,
+                "total_tasks_count": 0,
+                "recent_onboardings": [],
+            }
+
+        completed_plans = sum(1 for _, prog, st in plans if prog == 100 or st == "Completed")
+        active_plans = total_plans - completed_plans
+        avg_progress = int(round(sum((prog or 0) for _, prog, _ in plans) / total_plans))
+        on_track_count = sum(1 for _, prog, st in plans if (prog or 0) >= 50 or st == "Completed")
+        needs_attention_count = sum(1 for _, prog, st in plans if (prog or 0) < 30 and st != "Completed")
+
+        plan_ids = [pid for pid, _, _ in plans]
+        task_q = db.query(
+            func.count(OnboardingTask.id),
+            func.coalesce(func.sum(case((OnboardingTask.is_completed == True, 1), else_=0)), 0),
+        )
+        if len(plan_ids) <= 500:
+            task_q = task_q.filter(OnboardingTask.plan_id.in_(plan_ids))
+        else:
+            task_q = task_q.join(OnboardingPlan, OnboardingTask.plan_id == OnboardingPlan.id)
+            if role == "manager" and user_scope_id:
+                task_q = task_q.filter(OnboardingPlan.employee_id.in_(user_scope_id))
+            elif role == "employee" and user_scope_id is not None:
+                task_q = task_q.filter(OnboardingPlan.employee_id == user_scope_id)
+        total_tasks_count, completed_tasks = task_q.one()
+
         return {
-            "total_plans": 0,
-            "active_plans": 0,
-            "completed_plans": 0,
-            "average_progress": 0,
-            "on_track_count": 0,
-            "needs_attention_count": 0,
-            "total_tasks_completed": 0,
-            "total_tasks_count": 0,
-            "recent_onboardings": [],
+            "total_plans": total_plans,
+            "active_plans": active_plans,
+            "completed_plans": completed_plans,
+            "average_progress": avg_progress,
+            "on_track_count": on_track_count,
+            "needs_attention_count": needs_attention_count,
+            "total_tasks_completed": int(completed_tasks or 0),
+            "total_tasks_count": int(total_tasks_count or 0),
         }
 
-    completed_plans = sum(1 for p in plans if p.progress == 100 or p.status == "Completed")
-    active_plans = total_plans - completed_plans
-    avg_progress = int(round(sum(p.progress for p in plans) / total_plans))
-
-    plan_ids = [p.id for p in plans]
-    all_tasks = db.query(OnboardingTask).filter(OnboardingTask.plan_id.in_(plan_ids)).all() if plan_ids else []
-    completed_tasks = sum(1 for t in all_tasks if t.is_completed)
-
-    return {
-        "total_plans": total_plans,
-        "active_plans": active_plans,
-        "completed_plans": completed_plans,
-        "average_progress": avg_progress,
-        "on_track_count": sum(1 for p in plans if p.progress >= 50 or p.status == "Completed"),
-        "needs_attention_count": sum(1 for p in plans if p.progress < 30 and p.status != "Completed"),
-        "total_tasks_completed": completed_tasks,
-        "total_tasks_count": len(all_tasks),
-    }
+    return summary_cache.get_or_compute(cache_key, _compute)
 
 
 @app.get(
@@ -2782,6 +2959,9 @@ def get_people_friction(
     request: Request,
     recruitment_stale_days: int = Query(default=14, ge=1, le=180),
     goal_stale_days: int = Query(default=30, ge=1, le=365),
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
+    summary_only: bool = Query(default=False),
+    include_owners: bool = Query(default=True),
     db: Session = Depends(get_db),
 ):
     role = getattr(request.state, "user", {}).get("role")
@@ -2792,263 +2972,360 @@ def get_people_friction(
     if role == "manager":
         manager_allowed_ids = get_manager_scope(request, db)["direct_report_ids"]
 
-    now = datetime.utcnow()
-    today = date.today()
-    findings: list[dict] = []
+    limit_val = limit if isinstance(limit, int) else None
+    summary_only_flag = summary_only if isinstance(summary_only, bool) else False
+    include_owners_flag = include_owners if isinstance(include_owners, bool) else True
+    scope_key = tuple(sorted(manager_allowed_ids)) if manager_allowed_ids is not None else None
+    cache_key = (
+        "people_friction",
+        role,
+        scope_key,
+        recruitment_stale_days,
+        goal_stale_days,
+        summary_only_flag,
+        include_owners_flag,
+        limit_val,
+    )
 
-    def to_date(val):
-        if val is None:
+    def _compute():
+        now = datetime.utcnow()
+        today = date.today()
+        findings: list[dict] = []
+
+        def to_date(val):
+            if val is None:
+                return None
+            if isinstance(val, datetime):
+                return val.date()
+            if isinstance(val, date):
+                return val
             return None
-        if isinstance(val, datetime):
-            return val.date()
-        if isinstance(val, date):
-            return val
-        return None
 
-    def to_dt(val):
-        if val is None:
+        def to_dt(val):
+            if val is None:
+                return None
+            if isinstance(val, datetime):
+                return val
+            if isinstance(val, date):
+                return datetime.combine(val, datetime.min.time())
             return None
-        if isinstance(val, datetime):
-            return val
-        if isinstance(val, date):
-            return datetime.combine(val, datetime.min.time())
-        return None
 
-    all_employees = db.query(Employee).all()
-    if manager_allowed_ids is not None:
-        employees = {e.id: e for e in all_employees if e.id in manager_allowed_ids}
-    else:
-        employees = {e.id: e for e in all_employees}
-
-    # 1. Onboarding delays (incomplete tasks past valid calculated deadline)
-    plans = db.query(OnboardingPlan).all()
-    plans_by_id = {
-        p.id: p
-        for p in plans
-        if manager_allowed_ids is None or p.employee_id in manager_allowed_ids
-    }
-    for task in db.query(OnboardingTask).filter(OnboardingTask.is_completed == False).all():
-        plan = plans_by_id.get(task.plan_id)
-        if not plan:
-            continue
-        emp = employees.get(plan.employee_id)
-        if emp and emp.is_active is False:
-            continue
-
-        join_dt = to_dt(emp.date_of_joining) if emp else None
-        phase_target = None
-        if task.phase == "day_30" and plan.target_date_30:
-            phase_target = to_dt(plan.target_date_30)
-        elif task.phase == "day_60" and plan.target_date_60:
-            phase_target = to_dt(plan.target_date_60)
-        elif task.phase == "day_90" and plan.target_date_90:
-            phase_target = to_dt(plan.target_date_90)
-
-        if phase_target is not None:
-            due_dt = phase_target
-        elif join_dt is not None and isinstance(task.due_day, int) and task.due_day >= 0:
-            due_dt = join_dt + timedelta(days=task.due_day)
+        emp_query = db.query(
+            Employee.id,
+            Employee.full_name,
+            Employee.email,
+            Employee.department,
+            Employee.manager,
+            Employee.date_of_joining,
+            Employee.is_active,
+        )
+        if manager_allowed_ids is not None:
+            if not manager_allowed_ids:
+                employees = {}
+            else:
+                emp_query = emp_query.filter(Employee.id.in_(manager_allowed_ids))
+                employees = {row.id: row for row in emp_query.all()}
         else:
-            continue
+            employees = {row.id: row for row in emp_query.all()}
 
-        due_d = due_dt.date()
-        if due_d >= today:
-            continue
+        # 1. Onboarding delays (incomplete tasks past valid calculated deadline)
+        plan_query = db.query(
+            OnboardingPlan.id,
+            OnboardingPlan.employee_id,
+            OnboardingPlan.department,
+            OnboardingPlan.mentor_name,
+            OnboardingPlan.target_date_30,
+            OnboardingPlan.target_date_60,
+            OnboardingPlan.target_date_90,
+        )
+        if manager_allowed_ids is not None:
+            plans = plan_query.filter(OnboardingPlan.employee_id.in_(manager_allowed_ids)).all() if manager_allowed_ids else []
+        else:
+            plans = plan_query.all()
+        plans_by_id = {p.id: p for p in plans}
 
-        overdue_days = (today - due_d).days
-        if overdue_days <= 0:
-            continue
+        if plans_by_id:
+            task_query = db.query(
+                OnboardingTask.id,
+                OnboardingTask.plan_id,
+                OnboardingTask.phase,
+                OnboardingTask.title,
+                OnboardingTask.due_day,
+            ).filter(OnboardingTask.is_completed == False)
+            if len(plans_by_id) <= 500:
+                task_query = task_query.filter(OnboardingTask.plan_id.in_(plans_by_id.keys()))
+            for task in task_query.all():
+                plan = plans_by_id.get(task.plan_id)
+                if not plan:
+                    continue
+                emp = employees.get(plan.employee_id)
+                if emp and emp.is_active is False:
+                    continue
 
-        severity = "Critical" if overdue_days >= 14 else ("High" if overdue_days >= 5 else "Needs Review")
-        emp_name = emp.full_name if emp else f"Employee #{plan.employee_id}"
-        dept = clean_dimension(plan.department) or (clean_dimension(emp.department) if emp else None)
+                join_dt = to_dt(emp.date_of_joining) if emp else None
+                phase_target = None
+                if task.phase == "day_30" and plan.target_date_30:
+                    phase_target = to_dt(plan.target_date_30)
+                elif task.phase == "day_60" and plan.target_date_60:
+                    phase_target = to_dt(plan.target_date_60)
+                elif task.phase == "day_90" and plan.target_date_90:
+                    phase_target = to_dt(plan.target_date_90)
 
-        findings.append({
-            "id": f"onboarding_task:{task.id}",
-            "category": "onboarding_delay",
-            "severity": severity,
-            "title": f"Overdue onboarding task: {task.title}",
-            "description": f"Onboarding task '{task.title}' ({task.phase}) for {emp_name} is {overdue_days} day(s) past its due date ({due_d.isoformat()}).",
-            "evidence": f"Task is incomplete (is_completed=False), calculated due date {due_d.isoformat()} is {overdue_days} day(s) before {today.isoformat()}.",
-            "recommended_action": f"Follow up with {emp_name}, assigned mentor ({plan.mentor_name or 'unassigned'}), or manager to unblock and complete '{task.title}'.",
-            "source_record_type": "OnboardingTask",
-            "source_record_id": task.id,
-            "subject_name": emp_name,
-            "department": dept,
-            "relevant_dates": {"due_date": due_d.isoformat()},
-            "elapsed_days": overdue_days,
-            "rule": "incomplete_task_past_due_date",
-        })
+                if phase_target is not None:
+                    due_dt = phase_target
+                elif join_dt is not None and isinstance(task.due_day, int) and task.due_day >= 0:
+                    due_dt = join_dt + timedelta(days=task.due_day)
+                else:
+                    continue
 
-    # 2. Recruitment bottlenecks (active candidates un-updated past threshold; exclude Hired/Rejected/Withdrawn)
-    if role in {"admin", "hr"}:
-        excluded_stages = {"Hired", "Rejected", "Withdrawn"}
-        for cand in db.query(Candidate).all():
-            stage = (cand.stage or "").strip()
-            if stage in excluded_stages:
-                continue
-            last_dt = to_dt(cand.updated_at) or to_dt(cand.created_at) or to_dt(cand.applied_date)
+                due_d = due_dt.date()
+                if due_d >= today:
+                    continue
+
+                overdue_days = (today - due_d).days
+                if overdue_days <= 0:
+                    continue
+
+                severity = "Critical" if overdue_days >= 14 else ("High" if overdue_days >= 5 else "Needs Review")
+                emp_name = emp.full_name if emp else f"Employee #{plan.employee_id}"
+                dept = clean_dimension(plan.department) or (clean_dimension(emp.department) if emp else None)
+
+                findings.append({
+                    "id": f"onboarding_task:{task.id}",
+                    "category": "onboarding_delay",
+                    "severity": severity,
+                    "title": f"Overdue onboarding task: {task.title}",
+                    "description": f"Onboarding task '{task.title}' ({task.phase}) for {emp_name} is {overdue_days} day(s) past its due date ({due_d.isoformat()}).",
+                    "evidence": f"Task is incomplete (is_completed=False), calculated due date {due_d.isoformat()} is {overdue_days} day(s) before {today.isoformat()}.",
+                    "recommended_action": f"Follow up with {emp_name}, assigned mentor ({plan.mentor_name or 'unassigned'}), or manager to unblock and complete '{task.title}'.",
+                    "source_record_type": "OnboardingTask",
+                    "source_record_id": task.id,
+                    "subject_name": emp_name,
+                    "department": dept,
+                    "relevant_dates": {"due_date": due_d.isoformat()},
+                    "elapsed_days": overdue_days,
+                    "rule": "incomplete_task_past_due_date",
+                })
+
+        # 2. Recruitment bottlenecks (filter active stages directly in SQL)
+        if role in {"admin", "hr"}:
+            excluded_stages = ("Hired", "Rejected", "Withdrawn")
+            cand_rows = (
+                db.query(
+                    Candidate.id,
+                    Candidate.full_name,
+                    Candidate.role,
+                    Candidate.department,
+                    Candidate.stage,
+                    Candidate.recruiter,
+                    Candidate.applied_date,
+                    Candidate.created_at,
+                    Candidate.updated_at,
+                )
+                .filter(Candidate.stage.notin_(excluded_stages))
+                .all()
+            )
+            for cand in cand_rows:
+                stage = (cand.stage or "").strip()
+                last_dt = to_dt(cand.updated_at) or to_dt(cand.created_at) or to_dt(cand.applied_date)
+                if last_dt is None or last_dt > now:
+                    continue
+                stale_days = (now - last_dt).days
+                if stale_days < recruitment_stale_days:
+                    continue
+
+                severity = "Critical" if stale_days >= recruitment_stale_days * 2 else ("High" if stale_days >= recruitment_stale_days + 7 else "Needs Review")
+                dept = clean_dimension(cand.department)
+                findings.append({
+                    "id": f"candidate_stage:{cand.id}",
+                    "category": "recruitment_bottleneck",
+                    "severity": severity,
+                    "title": f"Stalled candidate in {stage}: {cand.full_name}",
+                    "description": f"Candidate {cand.full_name} ({cand.role}) has remained in stage '{stage}' for {stale_days} day(s) without updates.",
+                    "evidence": f"Stage is '{stage}' (active pipeline) with last recorded update at {last_dt.date().isoformat()} ({stale_days} day(s) elapsed vs {recruitment_stale_days}-day threshold).",
+                    "recommended_action": f"Check pipeline status with recruiter ({cand.recruiter or 'unassigned'}) or hiring manager to advance or close out {cand.full_name}'s application.",
+                    "source_record_type": "Candidate",
+                    "source_record_id": cand.id,
+                    "subject_name": cand.full_name,
+                    "department": dept,
+                    "relevant_dates": {
+                        "applied_date": to_date(cand.applied_date).isoformat() if to_date(cand.applied_date) else None,
+                        "last_updated_at": last_dt.date().isoformat(),
+                    },
+                    "elapsed_days": stale_days,
+                    "rule": f"active_candidate_stale_days>={recruitment_stale_days}",
+                })
+
+        # 3. Performance follow-ups (filter incomplete goals directly in SQL)
+        excluded_goal_statuses = ("Completed", "On Hold")
+        goal_query = db.query(
+            PerformanceGoal.id,
+            PerformanceGoal.employee_id,
+            PerformanceGoal.title,
+            PerformanceGoal.status,
+            PerformanceGoal.progress,
+            PerformanceGoal.due_date,
+            PerformanceGoal.created_at,
+            PerformanceGoal.updated_at,
+        ).filter(
+            PerformanceGoal.status.notin_(excluded_goal_statuses),
+            PerformanceGoal.progress < 100,
+        )
+        if manager_allowed_ids is not None:
+            goal_rows = goal_query.filter(PerformanceGoal.employee_id.in_(manager_allowed_ids)).all() if manager_allowed_ids else []
+        else:
+            goal_rows = goal_query.all()
+
+        for goal in goal_rows:
+            g_status = (goal.status or "").strip()
+            last_dt = to_dt(goal.updated_at) or to_dt(goal.created_at)
             if last_dt is None or last_dt > now:
                 continue
             stale_days = (now - last_dt).days
-            if stale_days < recruitment_stale_days:
+            due_d = to_date(goal.due_date)
+            is_overdue = due_d is not None and due_d < today
+            if stale_days < goal_stale_days and not is_overdue:
                 continue
 
-            severity = "Critical" if stale_days >= recruitment_stale_days * 2 else ("High" if stale_days >= recruitment_stale_days + 7 else "Needs Review")
-            dept = clean_dimension(cand.department)
+            emp = employees.get(goal.employee_id)
+            emp_name = emp.full_name if emp else f"Employee #{goal.employee_id}"
+            dept = clean_dimension(emp.department) if emp else None
+            severity = "Critical" if (stale_days >= goal_stale_days * 2 or (is_overdue and (today - due_d).days >= 14)) else ("High" if (stale_days >= goal_stale_days + 15 or is_overdue) else "Needs Review")
+
             findings.append({
-                "id": f"candidate_stage:{cand.id}",
-                "category": "recruitment_bottleneck",
+                "id": f"performance_goal:{goal.id}",
+                "category": "performance_followup",
                 "severity": severity,
-                "title": f"Stalled candidate in {stage}: {cand.full_name}",
-                "description": f"Candidate {cand.full_name} ({cand.role}) has remained in stage '{stage}' for {stale_days} day(s) without updates.",
-                "evidence": f"Stage is '{stage}' (active pipeline) with last recorded update at {last_dt.date().isoformat()} ({stale_days} day(s) elapsed vs {recruitment_stale_days}-day threshold).",
-                "recommended_action": f"Check pipeline status with recruiter ({cand.recruiter or 'unassigned'}) or hiring manager to advance or close out {cand.full_name}'s application.",
-                "source_record_type": "Candidate",
-                "source_record_id": cand.id,
-                "subject_name": cand.full_name,
+                "title": f"Goal follow-up needed: {goal.title}",
+                "description": (
+                    f"Goal '{goal.title}' ({goal.progress}% complete, status '{g_status}') for {emp_name} is overdue by {(today - due_d).days} day(s) (due {due_d.isoformat()})."
+                    if (is_overdue and due_d and stale_days < goal_stale_days)
+                    else f"Goal '{goal.title}' ({goal.progress}% complete, status '{g_status}') for {emp_name} has not been updated for {stale_days} day(s)."
+                ),
+                "evidence": f"Status is '{g_status}' with {goal.progress}% progress; last updated {last_dt.date().isoformat()} ({stale_days} day(s) elapsed vs {goal_stale_days}-day threshold)" + (f"; due {due_d.isoformat()}" if due_d else "") + ".",
+                "recommended_action": f"Schedule a check-in with {emp_name} and manager ({emp.manager if emp and emp.manager else 'assigned manager'}) to update progress or adjust goal scope.",
+                "source_record_type": "PerformanceGoal",
+                "source_record_id": goal.id,
+                "subject_name": emp_name,
                 "department": dept,
                 "relevant_dates": {
-                    "applied_date": to_date(cand.applied_date).isoformat() if to_date(cand.applied_date) else None,
                     "last_updated_at": last_dt.date().isoformat(),
+                    "due_date": due_d.isoformat() if due_d else None,
                 },
                 "elapsed_days": stale_days,
-                "rule": f"active_candidate_stale_days>={recruitment_stale_days}",
+                "rule": f"incomplete_goal_stale_days>={goal_stale_days}_or_overdue",
             })
 
-    # 3. Performance follow-ups (incomplete goals not updated past threshold; exclude Completed/On Hold)
-    excluded_goal_statuses = {"Completed", "On Hold"}
-    for goal in db.query(PerformanceGoal).all():
-        if manager_allowed_ids is not None and goal.employee_id not in manager_allowed_ids:
-            continue
-        g_status = (goal.status or "").strip()
-        if g_status in excluded_goal_statuses or goal.progress >= 100:
-            continue
-        last_dt = to_dt(goal.updated_at) or to_dt(goal.created_at)
-        if last_dt is None or last_dt > now:
-            continue
-        stale_days = (now - last_dt).days
-        due_d = to_date(goal.due_date)
-        is_overdue = due_d is not None and due_d < today
-        if stale_days < goal_stale_days and not is_overdue:
-            continue
+        finding_ids = [f["id"] for f in findings]
+        action_map: dict[str, PeopleFrictionAction] = {}
+        if finding_ids:
+            if len(finding_ids) <= 400:
+                stored_actions = (
+                    db.query(PeopleFrictionAction)
+                    .filter(PeopleFrictionAction.finding_id.in_(finding_ids))
+                    .all()
+                )
+            else:
+                stored_actions = db.query(PeopleFrictionAction).all()
+            action_map = {row.finding_id: row for row in stored_actions}
 
-        emp = employees.get(goal.employee_id)
-        emp_name = emp.full_name if emp else f"Employee #{goal.employee_id}"
-        dept = clean_dimension(emp.department) if emp else None
-        severity = "Critical" if (stale_days >= goal_stale_days * 2 or (is_overdue and (today - due_d).days >= 14)) else ("High" if (stale_days >= goal_stale_days + 15 or is_overdue) else "Needs Review")
+        for f in findings:
+            act = action_map.get(f["id"])
+            act_status = act.status if act else "open"
+            act_due = act.due_date if act else None
+            f["action"] = {
+                "status": act_status,
+                "owner": act.owner if act else None,
+                "due_date": act_due,
+                "notes": act.notes if act else None,
+                "updated_by": act.updated_by if act else None,
+                "updated_at": (act.updated_at.isoformat() + "Z") if (act and act.updated_at) else None,
+                "is_overdue": _is_action_overdue(act_status, act_due, today),
+            }
 
-        findings.append({
-            "id": f"performance_goal:{goal.id}",
-            "category": "performance_followup",
-            "severity": severity,
-            "title": f"Goal follow-up needed: {goal.title}",
-            "description": (
-                f"Goal '{goal.title}' ({goal.progress}% complete, status '{g_status}') for {emp_name} is overdue by {(today - due_d).days} day(s) (due {due_d.isoformat()})."
-                if (is_overdue and due_d and stale_days < goal_stale_days)
-                else f"Goal '{goal.title}' ({goal.progress}% complete, status '{g_status}') for {emp_name} has not been updated for {stale_days} day(s)."
-            ),
-            "evidence": f"Status is '{g_status}' with {goal.progress}% progress; last updated {last_dt.date().isoformat()} ({stale_days} day(s) elapsed vs {goal_stale_days}-day threshold)" + (f"; due {due_d.isoformat()}" if due_d else "") + ".",
-            "recommended_action": f"Schedule a check-in with {emp_name} and manager ({emp.manager if emp and emp.manager else 'assigned manager'}) to update progress or adjust goal scope.",
-            "source_record_type": "PerformanceGoal",
-            "source_record_id": goal.id,
-            "subject_name": emp_name,
-            "department": dept,
-            "relevant_dates": {
-                "last_updated_at": last_dt.date().isoformat(),
-                "due_date": due_d.isoformat() if due_d else None,
-            },
-            "elapsed_days": stale_days,
-            "rule": f"incomplete_goal_stale_days>={goal_stale_days}_or_overdue",
-        })
+        available_owners: list[dict] = []
+        if not summary_only_flag and include_owners_flag:
+            seen_owners: set[str] = set()
+            for emp in employees.values():
+                full_name = (getattr(emp, "full_name", None) or "").strip()
+                email = (getattr(emp, "email", None) or "").strip()
+                dept = clean_dimension(getattr(emp, "department", None))
+                if not full_name and not email:
+                    continue
+                value = f"{full_name} ({email})" if (full_name and email) else (full_name or email)
+                key = value.lower()
+                if key in seen_owners:
+                    continue
+                seen_owners.add(key)
+                available_owners.append({
+                    "value": value,
+                    "name": full_name or email,
+                    "email": email or None,
+                    "department": dept,
+                })
 
-    finding_ids = [f["id"] for f in findings]
-    action_map: dict[str, PeopleFrictionAction] = {}
-    if finding_ids:
-        stored_actions = (
-            db.query(PeopleFrictionAction)
-            .filter(PeopleFrictionAction.finding_id.in_(finding_ids))
-            .all()
-        )
-        action_map = {row.finding_id: row for row in stored_actions}
+            current_user = getattr(request.state, "user", {}) or {}
+            actor_email = (current_user.get("email") or current_user.get("username") or "").strip()
+            if actor_email and all((o["email"] or "").lower() != actor_email.lower() for o in available_owners):
+                available_owners.append({
+                    "value": actor_email,
+                    "name": actor_email,
+                    "email": actor_email,
+                    "department": "Current User",
+                })
 
-    for f in findings:
-        act = action_map.get(f["id"])
-        act_status = act.status if act else "open"
-        act_due = act.due_date if act else None
-        f["action"] = {
-            "status": act_status,
-            "owner": act.owner if act else None,
-            "due_date": act_due,
-            "notes": act.notes if act else None,
-            "updated_by": act.updated_by if act else None,
-            "updated_at": (act.updated_at.isoformat() + "Z") if (act and act.updated_at) else None,
-            "is_overdue": _is_action_overdue(act_status, act_due, today),
+            available_owners.sort(key=lambda o: o["name"].lower())
+
+        severity_rank = {"Critical": 0, "High": 1, "Needs Review": 2}
+        findings.sort(key=lambda item: (severity_rank.get(item["severity"], 9), -item["elapsed_days"], item["id"]))
+
+        critical_count = 0
+        high_count = 0
+        review_count = 0
+        overdue_count = 0
+        cat_counts = {"onboarding_delay": 0, "recruitment_bottleneck": 0, "performance_followup": 0}
+        status_counts = {"open": 0, "in_progress": 0, "resolved": 0}
+        for f in findings:
+            sev = f["severity"]
+            if sev == "Critical":
+                critical_count += 1
+            elif sev == "High":
+                high_count += 1
+            elif sev == "Needs Review":
+                review_count += 1
+            if f["action"]["is_overdue"]:
+                overdue_count += 1
+            cat = f["category"]
+            if cat in cat_counts:
+                cat_counts[cat] += 1
+            act_st = f["action"]["status"]
+            if act_st in status_counts:
+                status_counts[act_st] += 1
+
+        summary = {
+            "total_findings": len(findings),
+            "critical_findings": critical_count,
+            "high_priority": high_count,
+            "needs_review": review_count,
+            "overdue_actions": overdue_count,
+            "by_category": cat_counts,
+            "by_status": status_counts,
         }
 
-    available_owners: list[dict] = []
-    seen_owners: set[str] = set()
-    for emp in employees.values():
-        full_name = (getattr(emp, "full_name", None) or "").strip()
-        email = (getattr(emp, "email", None) or "").strip()
-        dept = clean_dimension(getattr(emp, "department", None))
-        if not full_name and not email:
-            continue
-        value = f"{full_name} ({email})" if (full_name and email) else (full_name or email)
-        key = value.lower()
-        if key in seen_owners:
-            continue
-        seen_owners.add(key)
-        available_owners.append({
-            "value": value,
-            "name": full_name or email,
-            "email": email or None,
-            "department": dept,
-        })
+        returned_findings = [] if summary_only_flag else (findings[:limit_val] if limit_val is not None else findings)
 
-    current_user = getattr(request.state, "user", {}) or {}
-    actor_email = (current_user.get("email") or current_user.get("username") or "").strip()
-    if actor_email and all((o["email"] or "").lower() != actor_email.lower() for o in available_owners):
-        available_owners.append({
-            "value": actor_email,
-            "name": actor_email,
-            "email": actor_email,
-            "department": "Current User",
-        })
+        return {
+            "generated_at": now.isoformat() + "Z",
+            "thresholds": {
+                "recruitment_stale_days": recruitment_stale_days,
+                "goal_stale_days": goal_stale_days,
+            },
+            "summary": summary,
+            "available_owners": available_owners,
+            "findings": returned_findings,
+        }
 
-    available_owners.sort(key=lambda o: o["name"].lower())
-
-    severity_rank = {"Critical": 0, "High": 1, "Needs Review": 2}
-    findings.sort(key=lambda item: (severity_rank.get(item["severity"], 9), -item["elapsed_days"], item["id"]))
-
-    summary = {
-        "total_findings": len(findings),
-        "critical_findings": sum(1 for f in findings if f["severity"] == "Critical"),
-        "high_priority": sum(1 for f in findings if f["severity"] == "High"),
-        "needs_review": sum(1 for f in findings if f["severity"] == "Needs Review"),
-        "overdue_actions": sum(1 for f in findings if f["action"]["is_overdue"]),
-        "by_category": {
-            "onboarding_delay": sum(1 for f in findings if f["category"] == "onboarding_delay"),
-            "recruitment_bottleneck": sum(1 for f in findings if f["category"] == "recruitment_bottleneck"),
-            "performance_followup": sum(1 for f in findings if f["category"] == "performance_followup"),
-        },
-        "by_status": {
-            "open": sum(1 for f in findings if f["action"]["status"] == "open"),
-            "in_progress": sum(1 for f in findings if f["action"]["status"] == "in_progress"),
-            "resolved": sum(1 for f in findings if f["action"]["status"] == "resolved"),
-        },
-    }
-
-    return {
-        "generated_at": now.isoformat() + "Z",
-        "thresholds": {
-            "recruitment_stale_days": recruitment_stale_days,
-            "goal_stale_days": goal_stale_days,
-        },
-        "summary": summary,
-        "available_owners": available_owners,
-        "findings": findings,
-    }
+    return summary_cache.get_or_compute(cache_key, _compute)
 
 
 VALID_FRICTION_STATUSES = {"open", "in_progress", "resolved"}
@@ -3213,10 +3490,19 @@ def root():
 
 @app.get("/health")
 def health():
-    return {
-        "status": "healthy",
-        "service": "HumaveliOS",
-    }
+    return JSONResponse(
+        content={"status": "healthy", "service": "HumaveliOS"},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/metrics/performance")
+def get_performance_metrics(request: Request):
+    ensure_admin_request(request)
+    return JSONResponse(
+        content=perf_monitor.snapshot(summary_cache),
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 # ============================================================
@@ -3440,6 +3726,8 @@ def search_employees(
         default=None,
         description="Filter by active state",
     ),
+    skip: int = Query(default=0, ge=0),
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
     db: Session = Depends(get_db),
 ):
     query = db.query(Employee)
@@ -3494,11 +3782,12 @@ def search_employees(
             Employee.is_active == is_active
         )
 
-    return (
-        query
-        .order_by(Employee.id)
-        .all()
-    )
+    query = query.order_by(Employee.id)
+    if isinstance(skip, int) and skip > 0:
+        query = query.offset(skip)
+    if isinstance(limit, int):
+        query = query.limit(limit)
+    return query.all()
 
 
 # ============================================================
@@ -4043,9 +4332,36 @@ def update_employee_lifecycle(
 
 
 @app.get("/lifecycle/summary")
-def lifecycle_summary(db: Session = Depends(get_db)):
-    employees = db.query(Employee).order_by(Employee.id).all()
-    records = db.query(EmployeeLifecycle).all()
+def lifecycle_summary(db: Session = Depends(get_db), _employees=None):
+    if _employees is not None:
+        return summary_cache.get_or_compute(
+            ("lifecycle_summary",),
+            lambda: _compute_lifecycle_summary(db, _employees),
+        )
+    return summary_cache.get_or_compute(
+        ("lifecycle_summary",),
+        lambda: _compute_lifecycle_summary(db, None),
+    )
+
+
+def _compute_lifecycle_summary(db: Session, _employees=None):
+    employees = _employees if _employees is not None else (
+        db.query(
+            Employee.id,
+            Employee.is_active,
+            Employee.date_of_joining,
+            Employee.department,
+            Employee.location,
+        )
+        .order_by(Employee.id)
+        .all()
+    )
+    records = db.query(
+        EmployeeLifecycle.employee_id,
+        EmployeeLifecycle.lifecycle_status,
+        EmployeeLifecycle.exit_date,
+        EmployeeLifecycle.exit_reason,
+    ).all()
     record_by_employee = {record.employee_id: record for record in records}
     today = date.today()
 
@@ -4474,7 +4790,24 @@ def delete_candidate(candidate_id: int, request: Request, db: Session = Depends(
 
 @app.get("/recruitment/summary")
 def recruitment_summary(db: Session = Depends(get_db)):
-    candidates = db.query(Candidate).order_by(Candidate.id).all()
+    return summary_cache.get_or_compute(
+        ("recruitment_summary",),
+        lambda: _compute_recruitment_summary(db),
+    )
+
+
+def _compute_recruitment_summary(db: Session):
+    candidates = (
+        db.query(
+            Candidate.stage,
+            Candidate.source,
+            Candidate.department,
+            Candidate.applied_date,
+            Candidate.hired_date,
+        )
+        .order_by(Candidate.id)
+        .all()
+    )
     total = len(candidates)
     open_pipeline = sum(1 for c in candidates if c.stage in {"Applied", "Screening", "Interview", "Offer"})
     hired = sum(1 for c in candidates if c.stage == "Hired")
@@ -4660,7 +4993,30 @@ def get_analytics_summary(
     db: Session = Depends(get_db),
 ):
     """Return workforce KPIs and actionable analytics derived from employee data."""
-    employees = db.query(Employee).order_by(Employee.id).all()
+    return summary_cache.get_or_compute(
+        ("analytics_summary",),
+        lambda: _compute_analytics_summary(db),
+    )
+
+
+def _compute_analytics_summary(db: Session):
+    employees = (
+        db.query(
+            Employee.id,
+            Employee.is_active,
+            Employee.status,
+            Employee.department,
+            Employee.employment_type,
+            Employee.location,
+            Employee.performance_score,
+            Employee.date_of_joining,
+            Employee.email,
+            Employee.designation,
+            Employee.manager,
+        )
+        .order_by(Employee.id)
+        .all()
+    )
 
     total_employees = len(employees)
     active_employees = sum(1 for employee in employees if employee.is_active)
@@ -4914,5 +5270,5 @@ def get_analytics_summary(
         "data_quality": missing_fields,
         "insights": insights,
         "recruitment": recruitment_summary(db),
-        "lifecycle": lifecycle_summary(db),
+        "lifecycle": lifecycle_summary(db, _employees=employees),
     }

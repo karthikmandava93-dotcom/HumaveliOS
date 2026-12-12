@@ -14,6 +14,10 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { TableSkeleton } from '../../components/workspace/Skeleton';
+import { PaginationBar } from '../../components/workspace/PaginationBar';
+
+const GOALS_PAGE_SIZE = 50;
 
 const GOAL_STATUSES = [
   'Not Started',
@@ -79,6 +83,8 @@ export function GoalsPage() {
   const [employees, setEmployees] = useState([]);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [page, setPage] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -112,32 +118,39 @@ export function GoalsPage() {
     return map;
   }, [employees]);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (forceRefresh = false, targetPage = page) => {
     setLoading(true);
     setError('');
     try {
+      const cacheTtlMs = forceRefresh ? 0 : 15000;
       const goalParams = new URLSearchParams();
       if (statusFilter !== 'All') goalParams.set('status', statusFilter);
       if (canCreate && selectedEmployeeId !== 'All') {
         goalParams.set('employee_id', selectedEmployeeId);
       }
+      goalParams.set('skip', String(targetPage * GOALS_PAGE_SIZE));
+      goalParams.set('limit', String(GOALS_PAGE_SIZE + 1));
 
       const summaryParams = new URLSearchParams();
       if (canCreate && selectedEmployeeId !== 'All') {
         summaryParams.set('employee_id', selectedEmployeeId);
       }
 
-      const goalQuery = goalParams.toString() ? `?${goalParams.toString()}` : '';
+      const goalQuery = `?${goalParams.toString()}`;
       const summaryQuery = summaryParams.toString() ? `?${summaryParams.toString()}` : '';
 
       const reqs = [
-        apiRequest(`/goals${goalQuery}`),
-        apiRequest(`/goals/summary${summaryQuery}`),
+        apiRequest(`/goals${goalQuery}`, { cacheTtlMs }),
+        apiRequest(`/goals/summary${summaryQuery}`, { cacheTtlMs }),
       ];
-      if (canCreate) reqs.push(apiRequest('/employees/search'));
+      if (canCreate && employees.length === 0) {
+        reqs.push(apiRequest('/employees/search?limit=200', { cacheTtlMs: 30000 }));
+      }
 
       const [gList, gSum, empList] = await Promise.all(reqs);
-      setGoals(gList);
+      const sliced = gList.slice(0, GOALS_PAGE_SIZE);
+      setHasMore(gList.length > GOALS_PAGE_SIZE);
+      setGoals(sliced);
       setSummary(gSum);
 
       if (empList) {
@@ -147,17 +160,21 @@ export function GoalsPage() {
         }
       }
 
-      setSelectedGoal((prev) => (prev ? gList.find((item) => item.id === prev.id) || null : null));
+      setSelectedGoal((prev) => (prev ? sliced.find((item) => item.id === prev.id) || null : null));
     } catch (err) {
       setError(err.message || 'Could not load performance goals.');
     } finally {
       setLoading(false);
     }
-  }, [canCreate, selectedEmployeeId, statusFilter]);
+  }, [canCreate, employees.length, selectedEmployeeId, statusFilter, page]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    setPage(0);
+  }, [selectedEmployeeId, statusFilter]);
+
+  useEffect(() => {
+    loadData(false, page);
+  }, [loadData, page]);
 
   const loadGoalHistory = useCallback(
     async (goalId) => {
@@ -222,7 +239,7 @@ export function GoalsPage() {
         status: 'Not Started',
       }));
       setNotice('Goal created.');
-      await loadData();
+      await loadData(true, page);
     } catch (err) {
       setError(err.message || 'Could not create goal.');
     } finally {
@@ -235,14 +252,21 @@ export function GoalsPage() {
     setError('');
     setNotice('');
     const resolvedStatus = nextProgress === 100 ? 'Completed' : nextStatus;
+    const prevGoals = goals;
+    setGoals((prev) =>
+      prev.map((item) =>
+        item.id === goal.id ? { ...item, progress: nextProgress, status: resolvedStatus } : item
+      )
+    );
     try {
       await apiRequest(`/goals/${goal.id}`, {
         method: 'PUT',
         body: { progress: nextProgress, status: resolvedStatus },
       });
       setNotice(`Updated "${goal.title}".`);
-      await loadData();
+      await loadData(true, page);
     } catch (err) {
+      setGoals(prevGoals);
       setError(err.message || 'Could not update goal.');
     }
   };
@@ -263,7 +287,7 @@ export function GoalsPage() {
       setSelectedGoal(updated);
       setDraftStatus(updated.status);
       setNotice(`Goal status for "${updated.title}" updated to ${updated.status}.`);
-      await Promise.all([loadData(), loadGoalHistory(updated.id)]);
+      await Promise.all([loadData(true, page), loadGoalHistory(updated.id)]);
     } catch (err) {
       setModalError(err.message || 'Could not update goal status.');
     } finally {
@@ -282,7 +306,7 @@ export function GoalsPage() {
         closeGoalDetails();
       }
       setNotice('Goal deleted.');
-      await loadData();
+      await loadData(true, page);
     } catch (err) {
       setError(err.message || 'Could not delete goal.');
     }
@@ -313,7 +337,7 @@ export function GoalsPage() {
           </p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={loadData} disabled={loading}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => loadData(true, page)} disabled={loading}>
             <RefreshCw size={14} />
             <span>Refresh</span>
           </button>
@@ -401,9 +425,7 @@ export function GoalsPage() {
       </div>
 
       {loading ? (
-        <div className="surface-card" style={{ padding: '2rem', color: 'var(--text-secondary)' }}>
-          Loading {isEmployee ? 'your goals' : 'performance goals'}...
-        </div>
+        <TableSkeleton rows={5} />
       ) : goals.length === 0 ? (
         <div className="app-empty-state">
           <Target size={28} color="var(--brand-primary)" />
@@ -574,6 +596,12 @@ export function GoalsPage() {
               ))}
             </tbody>
           </table>
+          <PaginationBar
+            page={page}
+            pageSize={GOALS_PAGE_SIZE}
+            hasMore={hasMore}
+            onPageChange={setPage}
+          />
         </div>
       )}
 

@@ -1,7 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, CheckCircle2, Radar, RefreshCw } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { TableSkeleton } from '../../components/workspace/Skeleton';
+import { PaginationBar } from '../../components/workspace/PaginationBar';
+
+const PAGE_SIZE = 25;
 
 const STATUS_CHOICES = [
   { value: 'open', label: 'Open' },
@@ -21,6 +25,7 @@ export function FrictionRadarAppPage() {
   const [goalDays, setGoalDays] = useState(30);
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [page, setPage] = useState(0);
   const [selectedId, setSelectedId] = useState(null);
 
   const [draftStatus, setDraftStatus] = useState('open');
@@ -29,12 +34,13 @@ export function FrictionRadarAppPage() {
   const [draftNotes, setDraftNotes] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const loadFindings = async () => {
+  const loadFindings = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     setError('');
     try {
       const res = await apiRequest(
-        `/people-friction?recruitment_stale_days=${recruitmentDays}&goal_stale_days=${goalDays}`
+        `/people-friction?recruitment_stale_days=${recruitmentDays}&goal_stale_days=${goalDays}`,
+        { cacheTtlMs: forceRefresh ? 0 : 15000 }
       );
       setPayload(res);
       if (res.findings.length > 0 && !res.findings.some((f) => f.id === selectedId)) {
@@ -45,10 +51,10 @@ export function FrictionRadarAppPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [recruitmentDays, goalDays, selectedId]);
 
   useEffect(() => {
-    loadFindings();
+    loadFindings(false);
   }, []);
 
   const filtered = useMemo(() => {
@@ -59,6 +65,15 @@ export function FrictionRadarAppPage() {
       return catOk && stOk;
     });
   }, [payload, categoryFilter, statusFilter]);
+
+  useEffect(() => {
+    setPage(0);
+  }, [categoryFilter, statusFilter]);
+
+  const pagedFindings = useMemo(
+    () => filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE),
+    [filtered, page]
+  );
 
   const selected = useMemo(() => {
     if (!payload?.findings) return null;
@@ -80,7 +95,7 @@ export function FrictionRadarAppPage() {
     setSaveNotice('');
     setError('');
     try {
-      await apiRequest(`/people-friction/actions/${encodeURIComponent(selected.id)}`, {
+      const updatedAction = await apiRequest(`/people-friction/actions/${encodeURIComponent(selected.id)}`, {
         method: 'PUT',
         body: {
           status: draftStatus,
@@ -89,8 +104,17 @@ export function FrictionRadarAppPage() {
           notes: draftNotes || null,
         },
       });
+      setPayload((prev) =>
+        prev
+          ? {
+              ...prev,
+              findings: prev.findings.map((f) =>
+                f.id === selected.id ? { ...f, action: updatedAction } : f
+              ),
+            }
+          : prev
+      );
       setSaveNotice('Action saved.');
-      await loadFindings();
     } catch (err) {
       setError(err.message || 'Could not update friction action.');
     } finally {
@@ -137,7 +161,7 @@ export function FrictionRadarAppPage() {
               onChange={(e) => setGoalDays(Number(e.target.value) || 30)}
             />
           </label>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={loadFindings}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => loadFindings(true)}>
             <RefreshCw size={14} />
             <span>Run Scan</span>
           </button>
@@ -214,7 +238,7 @@ export function FrictionRadarAppPage() {
       </div>
 
       {loading ? (
-        <div className="surface-card" style={{ padding: '2rem' }}>Scanning records for operational friction...</div>
+        <TableSkeleton rows={6} />
       ) : filtered.length === 0 ? (
         <div className="app-empty-state">
           <Radar size={28} color="var(--brand-primary)" />
@@ -238,7 +262,7 @@ export function FrictionRadarAppPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.map((item) => (
+                  {pagedFindings.map((item) => (
                     <tr
                       key={item.id}
                       className={`radar-finding-row ${selected?.id === item.id ? 'is-selected' : ''}`}
@@ -265,6 +289,12 @@ export function FrictionRadarAppPage() {
                   ))}
                 </tbody>
               </table>
+              <PaginationBar
+                page={page}
+                pageSize={PAGE_SIZE}
+                totalItems={filtered.length}
+                onPageChange={setPage}
+              />
             </div>
 
             {selected && (

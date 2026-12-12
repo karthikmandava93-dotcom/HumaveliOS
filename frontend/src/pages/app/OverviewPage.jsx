@@ -1,26 +1,29 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertCircle, ArrowRight, Radar, RefreshCw } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { KpiSkeletonGrid, TableSkeleton } from '../../components/workspace/Skeleton';
 
 export function OverviewPage() {
   const { user } = useAuth();
   const role = user?.role || 'employee';
 
   const [loading, setLoading] = useState(true);
+  const [frictionLoading, setFrictionLoading] = useState(false);
   const [error, setError] = useState('');
   const [data, setData] = useState(null);
 
-  const load = async () => {
+  const load = useCallback(async (forceRefresh = false) => {
+    const cacheTtlMs = forceRefresh ? 0 : 15000;
     setLoading(true);
     setError('');
     try {
       if (role === 'employee') {
         const [profileRes, goalsRes, onboardingRes] = await Promise.allSettled([
-          apiRequest('/employees/me'),
-          apiRequest('/goals/summary'),
-          apiRequest('/onboarding'),
+          apiRequest('/employees/me', { cacheTtlMs }),
+          apiRequest('/goals/summary', { cacheTtlMs }),
+          apiRequest('/onboarding', { cacheTtlMs }),
         ]);
         setData({
           profile: profileRes.status === 'fulfilled' ? profileRes.value : null,
@@ -28,33 +31,63 @@ export function OverviewPage() {
           goals: goalsRes.status === 'fulfilled' ? goalsRes.value : null,
           onboarding: onboardingRes.status === 'fulfilled' ? onboardingRes.value[0] || null : null,
         });
+        setLoading(false);
       } else if (role === 'manager') {
-        const workspace = await apiRequest('/manager/workspace');
+        const workspace = await apiRequest('/manager/workspace', { cacheTtlMs });
         setData({ managerWorkspace: workspace });
+        setLoading(false);
       } else {
-        const reqs = [
-          apiRequest('/analytics/summary'),
-          apiRequest('/onboarding/summary'),
-          apiRequest('/goals/summary'),
-          apiRequest('/recruitment/summary'),
-          apiRequest('/people-friction'),
-        ];
-        const [analytics, onboarding, goals, recruitment, friction] = await Promise.all(reqs);
-        setData({ analytics, onboarding, goals, recruitment, friction: friction || null });
+        setFrictionLoading(true);
+        const frictionPromise = apiRequest('/people-friction?limit=5&include_owners=false', { cacheTtlMs })
+          .catch(() => null);
+
+        const [analytics, onboarding, goals] = await Promise.all([
+          apiRequest('/analytics/summary', { cacheTtlMs }),
+          apiRequest('/onboarding/summary', { cacheTtlMs }),
+          apiRequest('/goals/summary', { cacheTtlMs }),
+        ]);
+
+        setData({
+          analytics,
+          onboarding,
+          goals,
+          recruitment: analytics?.recruitment || null,
+          friction: null,
+        });
+        setLoading(false);
+
+        const friction = await frictionPromise;
+        setData((prev) => (prev ? { ...prev, friction } : prev));
+        setFrictionLoading(false);
       }
     } catch (err) {
       setError(err.message || 'Could not load workspace overview.');
-    } finally {
       setLoading(false);
+      setFrictionLoading(false);
     }
-  };
-
-  useEffect(() => {
-    load();
   }, [role]);
 
+  useEffect(() => {
+    load(false);
+  }, [load]);
+
   if (loading) {
-    return <div className="surface-card" style={{ padding: '2rem' }}>Loading workspace metrics...</div>;
+    return (
+      <>
+        <div className="app-page-header">
+          <div>
+            <h1 className="app-page-title">
+              {role === 'employee' ? 'My Employee Portal' : role === 'manager' ? 'Manager Workspace' : 'Workforce Overview'}
+            </h1>
+            <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
+              Loading priority operational metrics...
+            </p>
+          </div>
+        </div>
+        <KpiSkeletonGrid count={role === 'employee' ? 2 : 5} />
+        <TableSkeleton rows={4} />
+      </>
+    );
   }
 
   if (error) {
@@ -77,7 +110,7 @@ export function OverviewPage() {
               Your personal profile, onboarding progress and assigned performance goals.
             </p>
           </div>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={load}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => load(true)}>
             <RefreshCw size={14} />
             <span>Refresh</span>
           </button>
@@ -161,7 +194,7 @@ export function OverviewPage() {
               Direct reports, team goals, onboarding progress and friction signals for your team.
             </p>
           </div>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={load}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => load(true)}>
             <RefreshCw size={14} />
             <span>Refresh</span>
           </button>
@@ -317,7 +350,7 @@ export function OverviewPage() {
             Live operational metrics from your HumaveliOS database.
           </p>
         </div>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={load}>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => load(true)}>
           <RefreshCw size={14} />
           <span>Refresh</span>
         </button>
@@ -369,6 +402,7 @@ export function OverviewPage() {
         )}
       </div>
 
+      {frictionLoading && !friction && <TableSkeleton rows={3} />}
       {friction && friction.findings.length > 0 && (
         <div className="surface-card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>

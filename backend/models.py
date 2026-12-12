@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from database import Base
@@ -8,6 +8,11 @@ from database import Base
 
 class Employee(Base):
     __tablename__ = "employees"
+    __table_args__ = (
+        Index("ix_employees_status_dept", "status", "department"),
+        Index("ix_employees_active_id", "is_active", "id"),
+        Index("ix_employees_manager", "manager"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     employee_id: Mapped[str] = mapped_column(String(50), unique=True, index=True)
@@ -42,6 +47,9 @@ class EmployeeLifecycle(Base):
 
 class Candidate(Base):
     __tablename__ = "candidates"
+    __table_args__ = (
+        Index("ix_candidates_stage_updated", "stage", "updated_at"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     candidate_id: Mapped[str] = mapped_column(String(50), unique=True, index=True)
@@ -86,6 +94,9 @@ class UserEmployeeLink(Base):
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"
+    __table_args__ = (
+        Index("ix_audit_logs_module_action_created", "module", "action", "created_at"),
+    )
 
     id: Mapped[int] = mapped_column(
         Integer,
@@ -139,6 +150,10 @@ class AuditLog(Base):
 
 class PerformanceGoal(Base):
     __tablename__ = "performance_goals"
+    __table_args__ = (
+        Index("ix_goals_emp_status_cycle", "employee_id", "status", "cycle"),
+        Index("ix_goals_created_id", "created_at", "id"),
+    )
 
     id: Mapped[int] = mapped_column(
         Integer,
@@ -214,6 +229,9 @@ class PerformanceGoal(Base):
 
 class OnboardingPlan(Base):
     __tablename__ = "onboarding_plans"
+    __table_args__ = (
+        Index("ix_onboarding_plans_status_created", "status", "created_at"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     employee_id: Mapped[int] = mapped_column(Integer, ForeignKey("employees.id"), unique=True, index=True)
@@ -234,6 +252,9 @@ class OnboardingPlan(Base):
 
 class OnboardingTask(Base):
     __tablename__ = "onboarding_tasks"
+    __table_args__ = (
+        Index("ix_onboarding_tasks_plan_completed_due", "plan_id", "is_completed", "due_day"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     plan_id: Mapped[int] = mapped_column(Integer, ForeignKey("onboarding_plans.id", ondelete="CASCADE"), index=True)

@@ -1,6 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, Plus, Shield, Trash2 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
+import { useDebounce } from '../../lib/useDebounce';
+import { TableSkeleton } from '../../components/workspace/Skeleton';
+import { PaginationBar } from '../../components/workspace/PaginationBar';
+
+const LOG_PAGE_SIZE = 50;
 
 export function AdminPage() {
   const [users, setUsers] = useState([]);
@@ -11,33 +16,55 @@ export function AdminPage() {
   const [notice, setNotice] = useState('');
 
   const [logSearch, setLogSearch] = useState('');
+  const debouncedLogSearch = useDebounce(logSearch, 250);
+  const [logPage, setLogPage] = useState(0);
+  const [hasMoreLogs, setHasMoreLogs] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState({ email: '', password: '', role: 'employee', employee_id: '' });
   const [saving, setSaving] = useState(false);
 
-  const loadData = async () => {
+  const loadData = useCallback(async (forceRefresh = false, targetPage = logPage) => {
     setLoading(true);
     setError('');
     try {
-      const q = logSearch.trim() ? `?search=${encodeURIComponent(logSearch.trim())}&limit=100` : '?limit=100';
-      const [uList, lList, eList] = await Promise.all([
-        apiRequest('/users'),
-        apiRequest(`/audit-logs${q}`),
-        apiRequest('/employees/search'),
+      const cacheTtlMs = forceRefresh ? 0 : 15000;
+      const params = new URLSearchParams();
+      if (debouncedLogSearch.trim()) params.set('search', debouncedLogSearch.trim());
+      params.set('skip', String(targetPage * LOG_PAGE_SIZE));
+      params.set('limit', String(LOG_PAGE_SIZE + 1));
+      const [uList, lList] = await Promise.all([
+        apiRequest('/users', { cacheTtlMs }),
+        apiRequest(`/audit-logs?${params.toString()}`, { cacheTtlMs }),
       ]);
       setUsers(uList);
-      setLogs(lList);
-      setEmployees(eList);
+      setHasMoreLogs(lList.length > LOG_PAGE_SIZE);
+      setLogs(lList.slice(0, LOG_PAGE_SIZE));
     } catch (err) {
       setError(err.message || 'Administrator access required.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [debouncedLogSearch, logPage]);
 
   useEffect(() => {
-    loadData();
-  }, []);
+    setLogPage(0);
+  }, [debouncedLogSearch]);
+
+  useEffect(() => {
+    loadData(false, logPage);
+  }, [loadData, logPage]);
+
+  const openCreateModal = async () => {
+    setModalOpen(true);
+    if (employees.length === 0) {
+      try {
+        const eList = await apiRequest('/employees/search?limit=200', { cacheTtlMs: 30000 });
+        setEmployees(eList);
+      } catch {
+        // Non-blocking optional link list
+      }
+    }
+  };
 
   const handleCreateUser = async (e) => {
     e.preventDefault();
@@ -57,7 +84,7 @@ export function AdminPage() {
       setModalOpen(false);
       setForm({ email: '', password: '', role: 'employee', employee_id: '' });
       setNotice('User account created.');
-      await loadData();
+      await loadData(true, logPage);
     } catch (err) {
       setError(err.message || 'Could not create user.');
     } finally {
@@ -74,7 +101,7 @@ export function AdminPage() {
         body: { is_active: !u.is_active },
       });
       setNotice(`Updated status for ${u.email}.`);
-      await loadData();
+      await loadData(true, logPage);
     } catch (err) {
       setError(err.message || 'Could not update user.');
     }
@@ -87,7 +114,7 @@ export function AdminPage() {
     try {
       await apiRequest(`/users/${u.id}`, { method: 'DELETE' });
       setNotice(`Deleted user ${u.email}.`);
-      await loadData();
+      await loadData(true, logPage);
     } catch (err) {
       setError(err.message || 'Could not delete user.');
     }
@@ -102,7 +129,7 @@ export function AdminPage() {
             Manage user roles, employee links and inspect server-recorded security audit events.
           </p>
         </div>
-        <button type="button" className="btn btn-primary btn-sm" onClick={() => setModalOpen(true)}>
+        <button type="button" className="btn btn-primary btn-sm" onClick={openCreateModal}>
           <Plus size={14} />
           <span>Create User</span>
         </button>
@@ -122,7 +149,7 @@ export function AdminPage() {
       )}
 
       {loading ? (
-        <div className="surface-card" style={{ padding: '2rem' }}>Loading users &amp; audit logs...</div>
+        <TableSkeleton rows={6} />
       ) : (
         <>
           <section style={{ display: 'grid', gap: '0.85rem' }}>
@@ -166,6 +193,12 @@ export function AdminPage() {
                   ))}
                 </tbody>
               </table>
+              <PaginationBar
+                page={logPage}
+                pageSize={LOG_PAGE_SIZE}
+                hasMore={hasMoreLogs}
+                onPageChange={setLogPage}
+              />
             </div>
           </section>
 
@@ -176,7 +209,7 @@ export function AdminPage() {
                 style={{ display: 'flex', gap: '0.5rem' }}
                 onSubmit={(e) => {
                   e.preventDefault();
-                  loadData();
+                  loadData(true, logPage);
                 }}
               >
                 <input
@@ -214,6 +247,12 @@ export function AdminPage() {
                   ))}
                 </tbody>
               </table>
+              <PaginationBar
+                page={logPage}
+                pageSize={LOG_PAGE_SIZE}
+                hasMore={hasMoreLogs}
+                onPageChange={setLogPage}
+              />
             </div>
           </section>
         </>

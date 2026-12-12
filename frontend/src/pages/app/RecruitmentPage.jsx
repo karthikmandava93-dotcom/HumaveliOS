@@ -1,6 +1,11 @@
-import { useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useState } from 'react';
 import { AlertCircle, Briefcase, CheckCircle2, Plus, Trash2, Upload } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
+import { useDebounce } from '../../lib/useDebounce';
+import { TableSkeleton } from '../../components/workspace/Skeleton';
+import { PaginationBar } from '../../components/workspace/PaginationBar';
+
+const PAGE_SIZE = 50;
 
 const STAGES = ['Applied', 'Screening', 'Interview', 'Offer', 'Hired', 'Rejected', 'Withdrawn'];
 
@@ -36,11 +41,48 @@ function parseCsvLine(line) {
   return result;
 }
 
+const CandidateRow = memo(function CandidateRow({ c, onStageChange, onDelete }) {
+  return (
+    <tr>
+      <td>
+        <div style={{ fontWeight: 600 }}>{c.full_name}</div>
+        <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{c.candidate_id} · {c.email}</div>
+      </td>
+      <td>
+        <div>{c.role}</div>
+        <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{c.department}</div>
+      </td>
+      <td>{c.source}</td>
+      <td>
+        <select
+          className="form-select"
+          style={{ padding: '0.35rem 0.5rem', fontSize: '0.82rem', width: 'auto' }}
+          value={c.stage}
+          onChange={(e) => onStageChange(c, e.target.value)}
+        >
+          {STAGES.map((s) => (
+            <option key={s} value={s}>{s}</option>
+          ))}
+        </select>
+      </td>
+      <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.8rem' }}>{String(c.applied_date).slice(0, 10)}</td>
+      <td>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => onDelete(c)} title="Delete">
+          <Trash2 size={14} color="var(--status-danger)" />
+        </button>
+      </td>
+    </tr>
+  );
+});
+
 export function RecruitmentPage() {
   const [candidates, setCandidates] = useState([]);
   const [summary, setSummary] = useState(null);
   const [stageFilter, setStageFilter] = useState('All');
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounce(search, 250);
+  const [page, setPage] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -49,30 +91,37 @@ export function RecruitmentPage() {
   const [form, setForm] = useState(EMPTY_CANDIDATE);
   const [saving, setSaving] = useState(false);
 
-  const loadData = async () => {
+  const loadData = useCallback(async (forceRefresh = false, targetPage = page) => {
     setLoading(true);
     setError('');
     try {
+      const cacheTtlMs = forceRefresh ? 0 : 15000;
       const params = new URLSearchParams();
       if (stageFilter !== 'All') params.set('stage', stageFilter);
-      if (search.trim()) params.set('search', search.trim());
-      const q = params.toString() ? `?${params.toString()}` : '';
+      if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim());
+      params.set('skip', String(targetPage * PAGE_SIZE));
+      params.set('limit', String(PAGE_SIZE + 1));
       const [list, sum] = await Promise.all([
-        apiRequest(`/candidates${q}`),
-        apiRequest('/recruitment/summary'),
+        apiRequest(`/candidates?${params.toString()}`, { cacheTtlMs }),
+        apiRequest('/recruitment/summary', { cacheTtlMs }),
       ]);
-      setCandidates(list);
+      setHasMore(list.length > PAGE_SIZE);
+      setCandidates(list.slice(0, PAGE_SIZE));
       setSummary(sum);
     } catch (err) {
       setError(err.message || 'Could not load recruitment pipeline.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [stageFilter, debouncedSearch, page]);
 
   useEffect(() => {
-    loadData();
-  }, [stageFilter]);
+    setPage(0);
+  }, [stageFilter, debouncedSearch]);
+
+  useEffect(() => {
+    loadData(false, page);
+  }, [loadData, page]);
 
   const handleCreate = async (e) => {
     e.preventDefault();
@@ -91,7 +140,7 @@ export function RecruitmentPage() {
       setModalOpen(false);
       setForm(EMPTY_CANDIDATE);
       setNotice('Candidate added to pipeline.');
-      await loadData();
+      await loadData(true, page);
     } catch (err) {
       setError(err.message || 'Could not add candidate.');
     } finally {
@@ -102,6 +151,8 @@ export function RecruitmentPage() {
   const handleStageChange = async (cand, nextStage) => {
     setError('');
     setNotice('');
+    const previousCandidates = candidates;
+    setCandidates((prev) => prev.map((item) => (item.id === cand.id ? { ...item, stage: nextStage } : item)));
     try {
       await apiRequest(`/candidates/${cand.id}`, {
         method: 'PUT',
@@ -129,8 +180,10 @@ export function RecruitmentPage() {
         },
       });
       setNotice(`Moved ${cand.full_name} to ${nextStage}.`);
-      await loadData();
+      const sum = await apiRequest('/recruitment/summary', { cacheTtlMs: 0 });
+      setSummary(sum);
     } catch (err) {
+      setCandidates(previousCandidates);
       setError(err.message || 'Could not update candidate stage.');
     }
   };
@@ -140,7 +193,7 @@ export function RecruitmentPage() {
     try {
       await apiRequest(`/candidates/${cand.id}`, { method: 'DELETE' });
       setNotice(`Removed ${cand.full_name}.`);
-      await loadData();
+      await loadData(true, page);
     } catch (err) {
       setError(err.message || 'Could not delete candidate.');
     }
@@ -183,7 +236,7 @@ export function RecruitmentPage() {
       setNotice(
         `Imported ${res.imported} candidate(s); ${res.failed} failed.${res.errors?.length ? ` First error: ${res.errors[0]}` : ''}`
       );
-      await loadData();
+      await loadData(true, page);
     } catch (err) {
       setError(err.message || 'CSV import failed.');
     }
@@ -249,7 +302,7 @@ export function RecruitmentPage() {
         className="app-toolbar"
         onSubmit={(e) => {
           e.preventDefault();
-          loadData();
+          loadData(true, page);
         }}
       >
         <input
@@ -270,7 +323,7 @@ export function RecruitmentPage() {
       </form>
 
       {loading ? (
-        <div className="surface-card" style={{ padding: '2rem' }}>Loading candidates...</div>
+        <TableSkeleton rows={5} />
       ) : candidates.length === 0 ? (
         <div className="app-empty-state">
           <Briefcase size={28} color="var(--brand-primary)" />
@@ -292,38 +345,21 @@ export function RecruitmentPage() {
             </thead>
             <tbody>
               {candidates.map((c) => (
-                <tr key={c.id}>
-                  <td>
-                    <div style={{ fontWeight: 600 }}>{c.full_name}</div>
-                    <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{c.candidate_id} · {c.email}</div>
-                  </td>
-                  <td>
-                    <div>{c.role}</div>
-                    <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{c.department}</div>
-                  </td>
-                  <td>{c.source}</td>
-                  <td>
-                    <select
-                      className="form-select"
-                      style={{ padding: '0.35rem 0.5rem', fontSize: '0.82rem', width: 'auto' }}
-                      value={c.stage}
-                      onChange={(e) => handleStageChange(c, e.target.value)}
-                    >
-                      {STAGES.map((s) => (
-                        <option key={s} value={s}>{s}</option>
-                      ))}
-                    </select>
-                  </td>
-                  <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.8rem' }}>{String(c.applied_date).slice(0, 10)}</td>
-                  <td>
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleDelete(c)} title="Delete">
-                      <Trash2 size={14} color="var(--status-danger)" />
-                    </button>
-                  </td>
-                </tr>
+                <CandidateRow
+                  key={c.id}
+                  c={c}
+                  onStageChange={handleStageChange}
+                  onDelete={handleDelete}
+                />
               ))}
             </tbody>
           </table>
+          <PaginationBar
+            page={page}
+            pageSize={PAGE_SIZE}
+            hasMore={hasMore}
+            onPageChange={setPage}
+          />
         </div>
       )}
 
