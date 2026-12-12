@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, NavLink, Navigate, Outlet, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Navigate, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import {
   BarChart3,
   Briefcase,
@@ -20,12 +20,14 @@ import {
 import { HumaveliLogo } from '../../components/brand/HumaveliLogo';
 import { useAuth } from '../../lib/auth';
 import { usePageMeta } from '../../lib/seo';
+import { canAccessWorkspace } from '../../lib/workspaceAccess';
 import { useTheme } from '../../lib/theme';
 
 export function AppShell() {
   const { user, loading, isAuthenticated, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickQuery, setQuickQuery] = useState('');
@@ -46,37 +48,39 @@ export function AppShell() {
         label: role === 'employee' ? 'My Portal' : role === 'manager' ? 'Manager Workspace' : 'Overview',
         icon: LayoutDashboard,
         end: true,
-        roles: ['admin', 'hr', 'manager', 'employee'],
+
       },
       {
         to: '/app/friction-radar',
         label: role === 'manager' ? 'Team Friction' : 'Friction Radar',
         icon: Radar,
-        roles: ['admin', 'hr', 'manager'],
+
       },
       {
         to: '/app/employees',
         label: role === 'manager' ? 'My Team' : 'Employees 360',
         icon: Users,
-        roles: ['admin', 'hr', 'manager'],
+
       },
       {
         to: '/app/onboarding',
         label: role === 'employee' ? 'My Onboarding' : role === 'manager' ? 'Team Onboarding' : 'Onboarding',
         icon: CheckSquare,
-        roles: ['admin', 'hr', 'manager', 'employee'],
+
       },
-      { to: '/app/recruitment', label: 'Recruitment', icon: Briefcase, roles: ['admin', 'hr'] },
+      { to: '/app/impact', label: 'Business Impact', icon: BarChart3 },
+      { to: '/app/action-centre', label: 'Action Centre', icon: FileClock },
+      { to: '/app/recruitment', label: 'Recruitment', icon: Briefcase },
       {
         to: '/app/goals',
         label: role === 'employee' ? 'My Goals' : role === 'manager' ? 'Team Goals' : 'Performance & Goals',
         icon: Target,
-        roles: ['admin', 'hr', 'manager', 'employee'],
+
       },
-      { to: '/app/analytics', label: 'Analytics & Lifecycle', icon: BarChart3, roles: ['admin', 'hr'] },
-      { to: '/app/admin', label: 'Users & Audit Logs', icon: Shield, roles: ['admin'] },
+      { to: '/app/analytics', label: 'Analytics & Lifecycle', icon: BarChart3 },
+      { to: '/app/admin', label: 'Users & Audit Logs', icon: Shield },
     ];
-    return items.filter((i) => i.roles.includes(role));
+    return items.filter((i) => canAccessWorkspace(role, i.to));
   }, [role]);
 
   useEffect(() => {
@@ -118,6 +122,7 @@ export function AppShell() {
 
   return (
     <div className="app-shell">
+      {mobileMenuOpen && <button type="button" className="workspace-mobile-backdrop" aria-label="Close navigation" onClick={() => setMobileMenuOpen(false)} />}
       <aside className={`app-sidebar ${mobileMenuOpen ? 'is-mobile-open' : ''}`} aria-label="Workspace navigation">
         <div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingInline: '0.4rem' }}>
@@ -155,12 +160,15 @@ export function AppShell() {
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', paddingTop: '1rem', borderTop: '1px solid var(--border-subtle)' }}>
-          <div style={{ paddingInline: '0.5rem' }}>
+          <div className="workspace-account">
+            <div className="workspace-account-avatar" aria-hidden="true">{(user.email || role).slice(0, 2).toUpperCase()}</div>
+            <div className="workspace-account-details">
             <div style={{ fontSize: '0.84rem', fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {user.email}
             </div>
             <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', textTransform: 'capitalize' }}>
               Role: {role}
+            </div>
             </div>
           </div>
           <Link to="/" className="btn btn-ghost btn-sm" style={{ justifyContent: 'flex-start' }}>
@@ -187,6 +195,7 @@ export function AppShell() {
               className="mobile-menu-btn app-mobile-nav-btn"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open workspace navigation"
+              aria-expanded={mobileMenuOpen}
             >
               <Menu size={18} />
             </button>
@@ -197,7 +206,7 @@ export function AppShell() {
               style={{ color: 'var(--text-muted)', fontWeight: 500 }}
             >
               <Search size={14} />
-              <span>Quick jump (Ctrl+K)</span>
+              <span>Quick navigation</span><kbd className="workspace-search-shortcut">Ctrl K</kbd>
             </button>
           </div>
 
@@ -217,13 +226,20 @@ export function AppShell() {
         </header>
 
         <main className="app-content">
-          <Outlet />
+          {canAccessWorkspace(user?.role, pathname) ? <Outlet /> : (
+            <section className="app-empty-state" role="alert">
+              <Shield size={28} aria-hidden="true" />
+              <h1 className="app-page-title">Access restricted</h1>
+              <p>This workspace module is not available for your current role.</p>
+              <Link to="/app" className="btn btn-primary">Return to overview</Link>
+            </section>
+          )}
         </main>
       </div>
 
       {quickOpen && (
         <div className="modal-backdrop" onClick={() => setQuickOpen(false)}>
-          <div className="modal-panel" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Quick navigation">
+          <div className="modal-panel" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Quick navigation">
             <div className="form-field">
               <label htmlFor="quick-jump-input" className="form-label">Jump to module</label>
               <input
@@ -237,6 +253,7 @@ export function AppShell() {
               />
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: '1rem' }}>
+              {filteredQuick.length === 0 && <p role="status">No matching modules.</p>}
               {filteredQuick.map((item) => {
                 const Icon = item.icon;
                 return (

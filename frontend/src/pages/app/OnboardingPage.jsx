@@ -122,6 +122,7 @@ export function OnboardingPage() {
     <>
       <div className="app-page-header">
         <div>
+          <div className="module-header-kicker">Employee experience</div>
           <h1 className="app-page-title">30-60-90 Day Onboarding</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
             AI-assisted onboarding roadmaps reviewed, edited and tracked with human oversight.
@@ -149,7 +150,7 @@ export function OnboardingPage() {
       )}
 
       {loading ? (
-        <div className="surface-card" style={{ padding: '2rem' }}>Loading onboarding plans...</div>
+        <div className="surface-card module-loading" style={{ padding: '1.25rem' }} role="status"><span className="module-loading-label">Loading onboarding plans...</span><div className="workspace-skeleton" aria-hidden="true" /><div className="workspace-skeleton" aria-hidden="true" /></div>
       ) : plans.length === 0 ? (
         <div className="app-empty-state">
           <CheckSquare size={28} color="var(--brand-primary)" />

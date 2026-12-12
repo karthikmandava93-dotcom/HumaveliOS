@@ -8,17 +8,20 @@ import os
 import secrets
 import time
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, Field
 from sqlalchemy.orm import Session
 
+from security import (AUTH_COOKIE_NAME, SECURITY_HEADERS, auth_rate_limiter, get_client_ip, create_user_session, verify_session_token, extract_request_token, revoke_session_by_token, validate_password_policy, revoke_all_user_sessions, serialize_audit_json, parse_audit_json)
+from rbac_engine import PORTAL_ROLE_MAP, PORTAL_HOME_MAP, verify_totp_code, ensure_rbac_seeds
 from database import Base, SessionLocal, engine, get_db
 from models import (
     DemoRequest,
     PasswordResetToken,
     PeopleFrictionAction,
+    FrictionTaskDependency,
     AuditLog,
     Candidate,
     Employee,
@@ -64,12 +67,16 @@ PBKDF2_ITERATIONS = 310_000
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    email: Optional[EmailStr] = None
+    identifier: Optional[str] = None
     password: str
+    portal: str = 'workspace'
+    mfa_code: Optional[str] = None
 
 
 class LoginResponse(BaseModel):
     access_token: str
+    portal_home: Optional[str] = None
     token_type: str = "bearer"
     expires_in: int
     user: dict
@@ -107,6 +114,10 @@ class UserEmployeeLinkRequest(BaseModel):
 
 
 class AuditLogResponse(BaseModel):
+    actor_role: Optional[str] = None
+    result: str = "allowed"
+    after: Optional[dict] = None
+    before: Optional[dict] = None
     id: int
     actor_user_id: Optional[int] = None
     actor_email: str
@@ -209,21 +220,12 @@ async def authentication_middleware(request, call_next):
     if request.method == "OPTIONS" or path in AUTH_PUBLIC_PATHS or path.startswith("/docs/") or path.startswith("/redoc/"):
         return await call_next(request)
 
-    authorization = request.headers.get("Authorization", "")
-    if not authorization.lower().startswith("bearer "):
-        return JSONResponse(status_code=401, content={"detail": "Authentication required"})
-
-    token = authorization.split(" ", 1)[1].strip()
-    try:
-        payload = decode_token(token)
-        user_id = int(payload.get("sub"))
-    except Exception:
-        return JSONResponse(status_code=401, content={"detail": "Invalid or expired authentication token"})
-
+    token = extract_request_token(request)
     with SessionLocal() as db:
-        user = db.query(User).filter(User.id == user_id).first()
-        if not user or not user.is_active:
-            return JSONResponse(status_code=401, content={"detail": "User account is inactive"})
+        verified = verify_session_token(db, token) if token else None
+        if not verified:
+            return JSONResponse(status_code=401, content={"detail": "Authentication required"})
+        user, session = verified
 
         role = user.role
         request.state.user = {"sub": str(user.id), "email": user.email, "role": role}
@@ -236,7 +238,10 @@ async def authentication_middleware(request, call_next):
     elif path.startswith("/users"):
         allowed = role == "admin"
 
-    elif path.startswith("/candidates") or path.startswith("/recruitment"):
+    elif path.startswith("/candidates"):
+        allowed = role == "hr"
+
+    elif path.startswith("/recruitment"):
         allowed = role in {"admin", "hr"}
 
     elif path.startswith("/goals"):
@@ -248,6 +253,9 @@ async def authentication_middleware(request, call_next):
             allowed = role in {"admin", "hr", "manager", "employee"}
         else:
             allowed = role in {"admin", "hr", "manager"}
+
+    elif path == "/onboarding/summary":
+        allowed = role in {"admin", "hr", "manager"}
 
     elif path.startswith("/onboarding"):
         if request.method == "GET":
@@ -264,7 +272,7 @@ async def authentication_middleware(request, call_next):
         allowed = role in {"admin", "hr", "manager"}
 
     elif path.startswith("/analytics"):
-        allowed = role in {"admin", "hr"}
+        allowed = role in {"admin", "hr", "manager"}
 
     elif path == "/employees/me":
         allowed = True
@@ -277,11 +285,13 @@ async def authentication_middleware(request, call_next):
 
     elif path.startswith("/employees"):
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
-            allowed = role in {"admin", "hr"}
+            allowed = role == "hr"
         else:
-            allowed = role in {"admin", "hr", "manager"}
+            allowed = role in {"hr", "manager"}
 
     if not allowed:
+        with SessionLocal() as db:
+            log_audit(db, request, "AUTHZ_DENIED", "Authorization", target_type="Route", target_id=path, result="denied")
         return JSONResponse(status_code=403, content={"detail": "Your role does not have access to this resource"})
 
     return await call_next(request)
@@ -291,6 +301,14 @@ async def authentication_middleware(request, call_next):
 # CORS
 # ============================================================
 # Allows local development, custom domain, and Vercel deployments.
+
+@app.middleware("http")
+async def security_headers_middleware(request, call_next):
+    response = await call_next(request)
+    for key, value in SECURITY_HEADERS.items():
+        response.headers[key] = value
+    return response
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -316,6 +334,13 @@ app.add_middleware(
 
 Base.metadata.create_all(bind=engine)
 ensure_admin_user()
+with SessionLocal() as db:
+    ensure_rbac_seeds(db)
+
+from friction_router import router as friction_router
+app.include_router(friction_router)
+from portal_router import router as portal_router
+app.include_router(portal_router)
 
 
 # ============================================================
@@ -652,11 +677,24 @@ def clean_dimension(value: Optional[str]) -> Optional[str]:
 # ============================================================
 
 @app.post("/auth/login", response_model=LoginResponse)
-def login(login_data: LoginRequest, request: Request, db: Session = Depends(get_db)):
-    email = str(login_data.email).strip().lower()
-    user = db.query(User).filter(User.email == email).first()
+def login(login_data: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    email = str(login_data.identifier or login_data.email or "").strip().lower()
+    ip = get_client_ip(request)
+    auth_rate_limiter.check_ip_rate(ip, "login")
+    auth_rate_limiter.check_login_lockout(ip, email)
+    user = db.query(User).filter(User.email == email, User.deleted_at.is_(None)).first()
+    if not user:
+        employee = db.query(Employee).filter(Employee.employee_id == email.upper(), Employee.deleted_at.is_(None)).first()
+        if employee:
+            link = db.query(UserEmployeeLink).filter(UserEmployeeLink.employee_id == employee.id).first()
+            if link:
+                user = db.query(User).filter(User.id == link.user_id, User.deleted_at.is_(None)).first()
+    mfa_secret = os.getenv("PEOPLEOS_MFA_TOTP_SECRET")
+    portal_allowed = user and user.role in PORTAL_ROLE_MAP.get(login_data.portal, set())
+    mfa_allowed = not mfa_secret or not user or user.role != "admin" or verify_totp_code(mfa_secret, login_data.mfa_code or "")
 
-    if not user or not user.is_active or not verify_password(login_data.password, user.password_hash, user.password_salt):
+    if not user or not user.is_active or not portal_allowed or not mfa_allowed or not verify_password(login_data.password, user.password_hash, user.password_salt):
+        auth_rate_limiter.record_login_failure(ip, email)
         log_audit(
             db,
             request,
@@ -667,9 +705,11 @@ def login(login_data: LoginRequest, request: Request, db: Session = Depends(get_
             actor_user_id=None,
             actor_email=email,
         )
-        raise HTTPException(status_code=401, detail="Invalid email or password")
+        raise HTTPException(status_code=401, detail="Invalid credentials")
 
-    token = encode_token(user)
+    auth_rate_limiter.clear_login_failures(ip, email)
+    token, session, ttl = create_user_session(db, user, request)
+    response.set_cookie(AUTH_COOKIE_NAME, token, httponly=True, secure=request.url.scheme == 'https', samesite='lax', max_age=ttl)
     log_audit(
         db,
         request,
@@ -683,8 +723,9 @@ def login(login_data: LoginRequest, request: Request, db: Session = Depends(get_
     )
     return LoginResponse(
         access_token=token,
-        expires_in=AUTH_TOKEN_TTL_SECONDS,
-        user={"id": user.id, "email": user.email, "role": user.role},
+        expires_in=ttl,
+        portal_home=PORTAL_HOME_MAP.get(user.role, '/app'),
+        user={"id": user.id, "email": user.email, "role": user.role, "portal_home": PORTAL_HOME_MAP.get(user.role, "/app")},
     )
 
 
@@ -694,7 +735,9 @@ def auth_me(request: Request):
 
 
 @app.post("/auth/logout")
-def logout(request: Request, db: Session = Depends(get_db)):
+def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+    revoke_session_by_token(db, extract_request_token(request) or '')
+    response.delete_cookie(AUTH_COOKIE_NAME)
     log_audit(
         db,
         request,
@@ -803,8 +846,7 @@ def forgot_password(payload: ForgotPasswordRequest, request: Request, db: Sessio
 
 @app.post("/auth/reset-password")
 def reset_password(payload: ResetPasswordRequest, request: Request, db: Session = Depends(get_db)):
-    if len(payload.new_password or "") < 8:
-        raise HTTPException(status_code=400, detail="New password must be at least 8 characters long")
+    validate_password_policy(payload.new_password)
     tok_hash = _hash_reset_token((payload.token or "").strip())
     now_dt = datetime.utcnow()
     token_row = (
@@ -837,32 +879,14 @@ def reset_password(payload: ResetPasswordRequest, request: Request, db: Session 
         actor_email=user.email,
     )
     db.commit()
+    revoke_all_user_sessions(db, user.id)
     return {"message": "Password has been reset successfully. You can now sign in with your new password."}
 
 
 @app.post("/auth/forgot-username")
 def forgot_username(payload: ForgotUsernameRequest, db: Session = Depends(get_db)):
-    ident = (payload.identifier or "").strip()
-    if not ident:
-        raise HTTPException(status_code=400, detail="Please provide your employee ID or registered email")
-    matched_email = None
-    emp = (
-        db.query(Employee)
-        .filter((Employee.employee_id.ilike(ident)) | (Employee.email.ilike(ident)))
-        .first()
-    )
-    if emp and emp.email:
-        u = db.query(User).filter(User.email.ilike(emp.email), User.is_active == True).first()
-        if u:
-            matched_email = u.email
-    if not matched_email:
-        u = db.query(User).filter(User.email.ilike(ident), User.is_active == True).first()
-        if u:
-            matched_email = u.email
-    return {
-        "message": "If a matching active account exists, its sign-in username (email) is shown below.",
-        "username": matched_email,
-    }
+    return {"message": "If a matching active account exists, contact your HR administrator for sign-in assistance."}
+
 
 @app.get("/audit-logs", response_model=list[AuditLogResponse])
 def get_audit_logs(
@@ -893,13 +917,15 @@ def get_audit_logs(
             | (AuditLog.details.ilike(pattern))
         )
 
-    return (
+    rows = (
         query
         .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
         .offset(skip)
         .limit(limit)
         .all()
     )
+    return [dict(id=row.id, actor_user_id=row.actor_user_id, actor_email=row.actor_email, actor_role=row.actor_role, action=row.action, module=row.module, target_type=row.target_type, target_id=row.target_id, details=row.details, created_at=row.created_at, result=row.result, after=parse_audit_json(row.after_data), before=parse_audit_json(row.before_data)) for row in rows]
+
 
 
 # ============================================================
@@ -952,6 +978,9 @@ def log_audit(
     details: str | None = None,
     actor_user_id: int | None = None,
     actor_email: str | None = None,
+    result: str = "allowed",
+    before: dict | None = None,
+    after: dict | None = None,
 ) -> None:
     """Record a non-sensitive activity entry without blocking the main action."""
     state_user = getattr(getattr(request, "state", None), "user", {}) if request else {}
@@ -969,6 +998,10 @@ def log_audit(
             AuditLog(
                 actor_user_id=actor_user_id,
                 actor_email=actor_email,
+                actor_role=state_user.get("role"),
+                result=result,
+                before_data=serialize_audit_json(before),
+                after_data=serialize_audit_json(after),
                 action=action,
                 module=module,
                 target_type=target_type,
@@ -1064,7 +1097,7 @@ def ensure_manager_employee_access(
 @app.get("/users", response_model=list[UserResponse])
 def list_users(request: Request, db: Session = Depends(get_db)):
     ensure_admin_request(request)
-    users = db.query(User).order_by(User.created_at.asc()).all()
+    users = db.query(User).filter(User.deleted_at.is_(None)).order_by(User.created_at.asc()).all()
     return [build_user_response(user, db) for user in users]
 
 
@@ -1094,7 +1127,9 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
 
     deleted_email = user.email
     deleted_role = user.role
-    db.delete(user)
+    user.deleted_at = datetime.utcnow()
+    user.is_active = False
+    revoke_all_user_sessions(db, user.id)
     db.commit()
     log_audit(
         db,
@@ -1108,6 +1143,19 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
     return {"message": "User deleted successfully", "email": deleted_email}
 
 
+@app.post("/users/{user_id}/restore", response_model=UserResponse)
+def restore_user(user_id: int, request: Request, db: Session = Depends(get_db)):
+    ensure_admin_request(request)
+    user = db.query(User).filter(User.id == user_id, User.deleted_at.is_not(None)).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Archived user not found")
+    user.deleted_at = None
+    user.is_active = True
+    revoke_all_user_sessions(db, user.id)
+    log_audit(db, request, "USER_RESTORED", "Users & Roles", target_type="User", target_id=user.id)
+    return build_user_response(user, db)
+
+
 @app.post("/users", response_model=UserResponse, status_code=201)
 def create_user(user_data: UserCreateRequest, request: Request, db: Session = Depends(get_db)):
     ensure_admin_request(request)
@@ -1116,8 +1164,7 @@ def create_user(user_data: UserCreateRequest, request: Request, db: Session = De
     password = user_data.password
     if role not in USER_ROLES:
         raise HTTPException(status_code=400, detail=f"Invalid role. Choose one of: {', '.join(sorted(USER_ROLES))}")
-    if len(password) < 8:
-        raise HTTPException(status_code=400, detail="Password must be at least 8 characters long")
+    validate_password_policy(password)
     if db.query(User).filter(User.email == email).first():
         raise HTTPException(status_code=409, detail="A user with this email already exists")
 
@@ -1186,8 +1233,7 @@ def update_user(user_id: int, user_data: UserUpdateRequest, request: Request, db
                 db.delete(existing_link)
 
     if user_data.password is not None:
-        if len(user_data.password) < 8:
-            raise HTTPException(status_code=400, detail="Password must be at least 8 characters long")
+        validate_password_policy(user_data.password)
         salt = secrets.token_bytes(16)
         user.password_salt = base64.urlsafe_b64encode(salt).decode("ascii")
         user.password_hash = hash_password(user_data.password, salt)
@@ -1202,6 +1248,8 @@ def update_user(user_id: int, user_data: UserUpdateRequest, request: Request, db
         if old_active != user_data.is_active:
             changes.append(f"status: {'active' if old_active else 'inactive'} -> {'active' if user_data.is_active else 'inactive'}")
 
+    if changes:
+        revoke_all_user_sessions(db, user.id)
     db.commit()
     db.refresh(user)
     log_audit(
@@ -2814,7 +2862,8 @@ def get_people_friction(
             return datetime.combine(val, datetime.min.time())
         return None
 
-    all_employees = db.query(Employee).all()
+    from friction_intelligence import enrich_finding
+    all_employees = db.query(Employee).filter(Employee.deleted_at.is_(None)).all()
     if manager_allowed_ids is not None:
         employees = {e.id: e for e in all_employees if e.id in manager_allowed_ids}
     else:
@@ -2832,7 +2881,7 @@ def get_people_friction(
         if not plan:
             continue
         emp = employees.get(plan.employee_id)
-        if emp and emp.is_active is False:
+        if not emp or emp.is_active is False:
             continue
 
         join_dt = to_dt(emp.date_of_joining) if emp else None
@@ -2878,14 +2927,15 @@ def get_people_friction(
             "relevant_dates": {"due_date": due_d.isoformat()},
             "elapsed_days": overdue_days,
             "rule": "incomplete_task_past_due_date",
+            "_workflow_owner": plan.mentor_name or (emp.manager if emp else None),
         })
 
     # 2. Recruitment bottlenecks (active candidates un-updated past threshold; exclude Hired/Rejected/Withdrawn)
-    if role in {"admin", "hr"}:
-        excluded_stages = {"Hired", "Rejected", "Withdrawn"}
-        for cand in db.query(Candidate).all():
+    if role == "hr":
+        excluded_stages = {"hired", "rejected", "withdrawn"}
+        for cand in db.query(Candidate).filter(Candidate.deleted_at.is_(None)).all():
             stage = (cand.stage or "").strip()
-            if stage in excluded_stages:
+            if not stage or stage.lower() in excluded_stages:
                 continue
             last_dt = to_dt(cand.updated_at) or to_dt(cand.created_at) or to_dt(cand.applied_date)
             if last_dt is None or last_dt > now:
@@ -2914,15 +2964,16 @@ def get_people_friction(
                 },
                 "elapsed_days": stale_days,
                 "rule": f"active_candidate_stale_days>={recruitment_stale_days}",
+                "_workflow_owner": cand.recruiter,
             })
 
     # 3. Performance follow-ups (incomplete goals not updated past threshold; exclude Completed/On Hold)
-    excluded_goal_statuses = {"Completed", "On Hold"}
-    for goal in db.query(PerformanceGoal).all():
+    excluded_goal_statuses = {"completed", "on hold"}
+    for goal in db.query(PerformanceGoal).filter(PerformanceGoal.deleted_at.is_(None)).all():
         if manager_allowed_ids is not None and goal.employee_id not in manager_allowed_ids:
             continue
         g_status = (goal.status or "").strip()
-        if g_status in excluded_goal_statuses or goal.progress >= 100:
+        if g_status.lower() in excluded_goal_statuses or goal.progress is None or goal.progress >= 100:
             continue
         last_dt = to_dt(goal.updated_at) or to_dt(goal.created_at)
         if last_dt is None or last_dt > now:
@@ -2934,7 +2985,9 @@ def get_people_friction(
             continue
 
         emp = employees.get(goal.employee_id)
-        emp_name = emp.full_name if emp else f"Employee #{goal.employee_id}"
+        if not emp or not emp.is_active:
+            continue
+        emp_name = emp.full_name
         dept = clean_dimension(emp.department) if emp else None
         severity = "Critical" if (stale_days >= goal_stale_days * 2 or (is_overdue and (today - due_d).days >= 14)) else ("High" if (stale_days >= goal_stale_days + 15 or is_overdue) else "Needs Review")
 
@@ -2960,6 +3013,8 @@ def get_people_friction(
             },
             "elapsed_days": stale_days,
             "rule": f"incomplete_goal_stale_days>={goal_stale_days}_or_overdue",
+            "_workflow_owner": emp.manager,
+            "_overdue_days": (today - due_d).days if is_overdue else 0,
         })
 
     finding_ids = [f["id"] for f in findings]
@@ -2972,6 +3027,25 @@ def get_people_friction(
         )
         action_map = {row.finding_id: row for row in stored_actions}
 
+    history_map = {}
+    if finding_ids:
+        for event in db.query(AuditLog).filter(AuditLog.target_type == "PeopleFrictionAction", AuditLog.target_id.in_(finding_ids), AuditLog.action == "FRICTION_ACTION_UPDATED").order_by(AuditLog.created_at.asc(), AuditLog.id.asc()).all():
+            before = parse_audit_json(event.before_data) or {}
+            after = parse_audit_json(event.after_data) or {}
+            history_map.setdefault(event.target_id, []).append({"at": event.created_at.isoformat() + "Z", "before_status": before.get("status"), "status": after.get("status"), "owner_changed": before.get("owner") != after.get("owner")})
+    task_ids = [f["source_record_id"] for f in findings if f["category"] == "onboarding_delay"]
+    dependency_counts = {}
+    if task_ids:
+        links = db.query(FrictionTaskDependency).filter(FrictionTaskDependency.prerequisite_id.in_(task_ids)).all()
+        linked_ids = {task_id for link in links for task_id in (link.prerequisite_id, link.dependent_id)}
+        linked_tasks = {task.id: task for task in db.query(OnboardingTask).filter(OnboardingTask.id.in_(linked_ids)).all()} if linked_ids else {}
+        for link in links:
+            dependent = linked_tasks.get(link.dependent_id)
+            prerequisite = linked_tasks.get(link.prerequisite_id)
+            if dependent and prerequisite and dependent.plan_id == prerequisite.plan_id:
+                dependency_counts.setdefault(link.prerequisite_id, 0)
+                if not dependent.is_completed:
+                    dependency_counts[link.prerequisite_id] += 1
     for f in findings:
         act = action_map.get(f["id"])
         act_status = act.status if act else "open"
@@ -2985,6 +3059,9 @@ def get_people_friction(
             "updated_at": (act.updated_at.isoformat() + "Z") if (act and act.updated_at) else None,
             "is_overdue": _is_action_overdue(act_status, act_due, today),
         }
+
+        threshold = {"onboarding_delay": 7, "recruitment_bottleneck": recruitment_stale_days, "performance_followup": goal_stale_days}[f["category"]]
+        enrich_finding(f, threshold=threshold, workflow_owner=f.pop("_workflow_owner", None), overdue_days=f.pop("_overdue_days", 0), history=history_map.get(f["id"], []), dependency_count=dependency_counts.get(f["source_record_id"]) if f["category"] == "onboarding_delay" else None)
 
     available_owners: list[dict] = []
     seen_owners: set[str] = set()
@@ -3018,14 +3095,15 @@ def get_people_friction(
 
     available_owners.sort(key=lambda o: o["name"].lower())
 
-    severity_rank = {"Critical": 0, "High": 1, "Needs Review": 2}
-    findings.sort(key=lambda item: (severity_rank.get(item["severity"], 9), -item["elapsed_days"], item["id"]))
+    findings.sort(key=lambda item: (item["action"]["status"] == "resolved", -(item["priority"]["score"] or 0), -item["elapsed_days"], item["id"]))
 
+    active_findings = [f for f in findings if f["action"]["status"] != "resolved"]
     summary = {
         "total_findings": len(findings),
-        "critical_findings": sum(1 for f in findings if f["severity"] == "Critical"),
-        "high_priority": sum(1 for f in findings if f["severity"] == "High"),
-        "needs_review": sum(1 for f in findings if f["severity"] == "Needs Review"),
+        "active_findings": len(active_findings),
+        "critical_findings": sum(1 for f in active_findings if f["priority"]["level"] == "Critical"),
+        "high_priority": sum(1 for f in active_findings if f["priority"]["level"] == "High"),
+        "needs_review": sum(1 for f in active_findings if f["priority"]["level"] in {"Medium", "Low", "Unknown"}),
         "overdue_actions": sum(1 for f in findings if f["action"]["is_overdue"]),
         "by_category": {
             "onboarding_delay": sum(1 for f in findings if f["category"] == "onboarding_delay"),
@@ -3049,6 +3127,94 @@ def get_people_friction(
         "available_owners": available_owners,
         "findings": findings,
     }
+
+
+@app.get("/people-friction/workspace")
+def get_friction_workspace(request: Request, db: Session = Depends(get_db)):
+    """Unified read model; keep distinct source identities and existing write contracts."""
+    from friction_router import list_friction_signals
+    radar = get_people_friction(request=request, recruitment_stale_days=14, goal_stale_days=30, db=db)
+    role = getattr(request.state, "user", {}).get("role")
+    manual = list_friction_signals(request=request, db=db) if role == "hr" else []
+    status_map = {"Open": "open", "Investigating": "in_progress", "Actioned": "in_progress", "Resolved": "resolved"}
+    return {
+        "generated_at": radar["generated_at"],
+        "detected": [{"key": "detected:" + row["id"], "source": "detected", "id": row["id"], "title": row["title"], "department": row.get("department"), "status": row["action"]["status"], "priority": row.get("priority")} for row in radar["findings"]],
+        "manual": [{"key": "manual:" + str(row["id"]), "source": "manual", "id": row["id"], "title": row["title"], "department": row["department"], "status": status_map.get(row["status"], "unknown"), "native_status": row["status"], "severity": row["severity"], "resolution_note": row["resolution_note"]} for row in manual],
+        "policy": "Sources remain distinct; manual transitions use v2 and detected actions use the existing action API. No inferred cross-source deduplication."
+    }
+
+
+@app.get("/people-friction/action-centre")
+def get_action_centre(request: Request, recruitment_stale_days: int = Query(default=14, ge=1, le=180), goal_stale_days: int = Query(default=30, ge=1, le=365), db: Session = Depends(get_db)):
+    from hr_automation import build_action_centre
+    # Reuse the same authenticated detector and manager scoping; never read an unscoped action list.
+    radar = get_people_friction(request=request, recruitment_stale_days=recruitment_stale_days, goal_stale_days=goal_stale_days, db=db)
+    result = build_action_centre(radar["findings"])
+    result["generated_at"] = radar["generated_at"]
+    result["thresholds"] = radar["thresholds"]
+    return result
+
+
+@app.get("/people-friction/impact")
+def get_business_impact(request: Request, days: int = Query(default=30, ge=7, le=90), db: Session = Depends(get_db)):
+    from business_impact import build_impact
+    radar = get_people_friction(request=request, recruitment_stale_days=14, goal_stale_days=30, db=db)
+    return build_impact(radar["findings"], days=days)
+
+
+class TaskDependencyInput(BaseModel):
+    prerequisite_id: int = Field(gt=0)
+    dependent_id: int = Field(gt=0)
+
+
+@app.get("/people-friction/dependencies/{prerequisite_id}")
+def list_task_dependencies(prerequisite_id: int, request: Request, db: Session = Depends(get_db)):
+    if getattr(request.state, "user", {}).get("role") != "hr":
+        raise HTTPException(status_code=403, detail="HR access required")
+    task = db.get(OnboardingTask, prerequisite_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    candidates = db.query(OnboardingTask).filter(OnboardingTask.plan_id == task.plan_id, OnboardingTask.id != task.id).order_by(OnboardingTask.id).all()
+    linked = {row.dependent_id for row in db.query(FrictionTaskDependency).filter_by(prerequisite_id=task.id).all()}
+    return {"prerequisite_id": task.id, "tasks": [{"id": row.id, "title": row.title, "completed": row.is_completed, "linked": row.id in linked} for row in candidates]}
+
+
+@app.put("/people-friction/dependencies")
+def confirm_task_dependency(payload: TaskDependencyInput, request: Request, db: Session = Depends(get_db)):
+    if getattr(request.state, "user", {}).get("role") != "hr":
+        raise HTTPException(status_code=403, detail="HR access required")
+    a, b = payload.prerequisite_id, payload.dependent_id
+    first, second = db.get(OnboardingTask, a), db.get(OnboardingTask, b)
+    if not first or not second:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if a == b or first.plan_id != second.plan_id:
+        raise HTTPException(status_code=422, detail="Dependencies must link distinct tasks in the same plan")
+    edges = db.query(FrictionTaskDependency).all()
+    graph = {}
+    for edge in edges:
+        graph.setdefault(edge.prerequisite_id, set()).add(edge.dependent_id)
+    pending, seen = [b], set()
+    while pending:
+        node = pending.pop()
+        if node == a:
+            raise HTTPException(status_code=409, detail="Circular dependency")
+        if node not in seen:
+            seen.add(node)
+            pending.extend(graph.get(node, ()))
+    if b not in graph.get(a, set()):
+        db.add(FrictionTaskDependency(prerequisite_id=a, dependent_id=b))
+        db.commit()
+    return {"prerequisite_id": a, "dependent_id": b, "confirmed": True}
+
+
+@app.delete("/people-friction/dependencies/{prerequisite_id}/{dependent_id}")
+def remove_task_dependency(prerequisite_id: int, dependent_id: int, request: Request, db: Session = Depends(get_db)):
+    if getattr(request.state, "user", {}).get("role") != "hr":
+        raise HTTPException(status_code=403, detail="HR access required")
+    db.query(FrictionTaskDependency).filter_by(prerequisite_id=prerequisite_id, dependent_id=dependent_id).delete()
+    db.commit()
+    return {"removed": True}
 
 
 VALID_FRICTION_STATUSES = {"open", "in_progress", "resolved"}
@@ -3113,6 +3279,8 @@ def list_people_friction_actions(
         raise HTTPException(status_code=403, detail="Administrator, HR, or Manager access required")
 
     rows = db.query(PeopleFrictionAction).order_by(PeopleFrictionAction.updated_at.desc()).all()
+    if role != "hr":
+        rows = [r for r in rows if not r.finding_id.startswith("candidate_stage:")]
     if role == "manager":
         direct_ids = get_manager_scope(request, db)["direct_report_ids"]
         rows = [r for r in rows if _manager_owns_friction_finding(r.finding_id, direct_ids, db)]
@@ -3135,6 +3303,15 @@ def upsert_people_friction_action(
     if not clean_finding_id or len(clean_finding_id) > 120:
         raise HTTPException(status_code=400, detail="Invalid finding_id")
 
+    kind, separator, raw_id = clean_finding_id.partition(":")
+    if not separator or kind not in {"candidate_stage", "onboarding_task", "performance_goal"} or not raw_id.isascii() or not raw_id.isdecimal() or len(raw_id) > 10:
+        raise HTTPException(status_code=400, detail="Invalid finding_id")
+    record_id = int(raw_id)
+    if not 0 < record_id <= 2147483647 or str(record_id) != raw_id:
+        raise HTTPException(status_code=400, detail="Invalid finding_id")
+    if kind == "candidate_stage" and role != "hr":
+        raise HTTPException(status_code=403, detail="HR recruitment access required")
+
     if role == "manager":
         direct_ids = get_manager_scope(request, db)["direct_report_ids"]
         if not _manager_owns_friction_finding(clean_finding_id, direct_ids, db):
@@ -3142,6 +3319,13 @@ def upsert_people_friction_action(
                 status_code=403,
                 detail="Managers can only update friction actions for their direct reports",
             )
+
+    source_model = {"candidate_stage": Candidate, "onboarding_task": OnboardingTask, "performance_goal": PerformanceGoal}[kind]
+    source_query = db.query(source_model).filter(source_model.id == record_id)
+    if hasattr(source_model, "deleted_at"):
+        source_query = source_query.filter(source_model.deleted_at.is_(None))
+    if source_query.first() is None:
+        raise HTTPException(status_code=404, detail="Source record not found")
 
     normalized_status = (payload.status or "open").strip().lower()
     if normalized_status not in VALID_FRICTION_STATUSES:
@@ -3159,6 +3343,8 @@ def upsert_people_friction_action(
 
     clean_owner = payload.owner.strip() if payload.owner and payload.owner.strip() else None
     clean_notes = payload.notes.strip() if payload.notes and payload.notes.strip() else None
+    if clean_owner and len(clean_owner) > 150:
+        raise HTTPException(status_code=422, detail="Owner is too long")
     actor = user.get("email") or user.get("username") or user.get("sub") or role
 
     row = (
@@ -3167,6 +3353,7 @@ def upsert_people_friction_action(
         .first()
     )
     now_dt = datetime.utcnow()
+    before = {"status": row.status, "owner": row.owner} if row else {"status": "open", "owner": None}
 
     if row is None:
         row = PeopleFrictionAction(
@@ -3188,6 +3375,7 @@ def upsert_people_friction_action(
         row.updated_by = actor
         row.updated_at = now_dt
 
+    db.add(AuditLog(actor_email=str(actor), actor_role=role, action="FRICTION_ACTION_UPDATED", module="Friction Radar", target_type="PeopleFrictionAction", target_id=clean_finding_id, before_data=serialize_audit_json(before), after_data=serialize_audit_json({"status": normalized_status, "owner": clean_owner}), result="allowed"))
     db.commit()
     db.refresh(row)
     return _serialize_friction_action(row)
@@ -3706,8 +3894,7 @@ def create_employee(
         target_type="Employee",
         target_id=employee.id,
         details=f"Created employee {employee.full_name} ({employee.employee_id})",
-        actor_user_id=None,
-        actor_email="system",
+        after={"employee_id": employee.employee_id},
     )
 
     return employee
@@ -4657,10 +4844,14 @@ def recruitment_summary(db: Session = Depends(get_db)):
 
 @app.get("/analytics/summary")
 def get_analytics_summary(
+    request: Request,
     db: Session = Depends(get_db),
 ):
     """Return workforce KPIs and actionable analytics derived from employee data."""
-    employees = db.query(Employee).order_by(Employee.id).all()
+    query = db.query(Employee).filter(Employee.deleted_at.is_(None))
+    if request.state.user["role"] == "manager":
+        query = query.filter(Employee.id.in_(get_manager_scope(request, db)["direct_report_ids"]))
+    employees = query.order_by(Employee.id).all()
 
     total_employees = len(employees)
     active_employees = sum(1 for employee in employees if employee.is_active)

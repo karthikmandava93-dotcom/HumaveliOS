@@ -303,6 +303,7 @@ export function GoalsPage() {
     <>
       <div className="app-page-header">
         <div>
+          <div className="module-header-kicker">Performance</div>
           <h1 className="app-page-title">
             {isEmployee ? 'My Goals' : role === 'manager' ? 'Team Goals' : 'Performance & Goals'}
           </h1>
@@ -637,7 +638,7 @@ export function GoalsPage() {
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 150px), 1fr))',
                 gap: '0.75rem',
                 fontSize: '0.84rem',
               }}

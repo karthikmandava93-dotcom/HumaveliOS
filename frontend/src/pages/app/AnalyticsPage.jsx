@@ -41,7 +41,7 @@ export function AnalyticsPage() {
   }, []);
 
   if (loading) {
-    return <div className="surface-card" style={{ padding: '2rem' }}>Computing workforce analytics...</div>;
+    return <div className="surface-card module-loading" style={{ padding: '1.25rem' }} role="status"><span className="module-loading-label">Computing workforce analytics...</span><div className="workspace-skeleton" aria-hidden="true" /><div className="workspace-skeleton" aria-hidden="true" /></div>;
   }
 
   if (error) {
@@ -67,6 +67,7 @@ export function AnalyticsPage() {
     <>
       <div className="app-page-header">
         <div>
+          <div className="module-header-kicker">Workforce intelligence</div>
           <h1 className="app-page-title">People Analytics &amp; Lifecycle</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
             Real counts, tenure distribution, hiring funnel and data completeness checks.
@@ -96,7 +97,7 @@ export function AnalyticsPage() {
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.25rem' }}>
+      <div className="workspace-fluid-grid">
         <BreakdownBars title="Department Breakdown" data={analytics.department_breakdown} />
         <BreakdownBars title="Tenure Distribution" data={analytics.tenure_distribution} />
         <BreakdownBars title="Lifecycle Status Breakdown" data={analytics.lifecycle?.status_breakdown} />

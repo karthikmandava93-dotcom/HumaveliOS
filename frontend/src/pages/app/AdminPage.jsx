@@ -97,6 +97,7 @@ export function AdminPage() {
     <>
       <div className="app-page-header">
         <div>
+          <div className="module-header-kicker">Administration</div>
           <h1 className="app-page-title">Users &amp; Audit Logs</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
             Manage user roles, employee links and inspect server-recorded security audit events.
@@ -122,7 +123,7 @@ export function AdminPage() {
       )}
 
       {loading ? (
-        <div className="surface-card" style={{ padding: '2rem' }}>Loading users &amp; audit logs...</div>
+        <div className="surface-card module-loading" style={{ padding: '1.25rem' }} role="status"><span className="module-loading-label">Loading users &amp; audit logs...</span><div className="workspace-skeleton" aria-hidden="true" /><div className="workspace-skeleton" aria-hidden="true" /></div>
       ) : (
         <>
           <section style={{ display: 'grid', gap: '0.85rem' }}>

@@ -74,7 +74,10 @@ def _write_phase3_audit(
 
 @router.get("/v2/friction-radar")
 def list_friction_signals(request: Request, db: Session = Depends(get_db)):
-    require_permission(request, db, "friction.read.reports")
+    principal = require_permission(request, db, "friction.read.reports")
+    # Manual signals have no employee ownership link; do not expose them to managers.
+    if principal.role != "hr":
+        return []
     rows = (
         db.query(FrictionSignal)
         .order_by(FrictionSignal.created_at.desc(), FrictionSignal.id.desc())

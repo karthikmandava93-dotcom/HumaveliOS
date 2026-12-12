@@ -193,6 +193,7 @@ export function RecruitmentPage() {
     <>
       <div className="app-page-header">
         <div>
+          <div className="module-header-kicker">Talent acquisition</div>
           <h1 className="app-page-title">Recruitment &amp; ATS</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
             Candidate stages, validated CSV imports and hiring funnel metrics.
@@ -270,7 +271,7 @@ export function RecruitmentPage() {
       </form>
 
       {loading ? (
-        <div className="surface-card" style={{ padding: '2rem' }}>Loading candidates...</div>
+        <div className="surface-card module-loading" style={{ padding: '1.25rem' }} role="status"><span className="module-loading-label">Loading candidates...</span><div className="workspace-skeleton" aria-hidden="true" /><div className="workspace-skeleton" aria-hidden="true" /></div>
       ) : candidates.length === 0 ? (
         <div className="app-empty-state">
           <Briefcase size={28} color="var(--brand-primary)" />

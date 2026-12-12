@@ -39,8 +39,13 @@ export function OverviewPage() {
           apiRequest('/recruitment/summary'),
           apiRequest('/people-friction'),
         ];
-        const [analytics, onboarding, goals, recruitment, friction] = await Promise.all(reqs);
-        setData({ analytics, onboarding, goals, recruitment, friction: friction || null });
+        const results = await Promise.allSettled(reqs);
+        const [analytics, onboarding, goals, recruitment, friction] = results.map(
+          (result) => result.status === 'fulfilled' ? result.value : null
+        );
+        const unavailable = ['Employees', 'Onboarding', 'Performance', 'Recruitment', 'Friction Radar']
+          .filter((_, index) => results[index].status === 'rejected');
+        setData({ analytics, onboarding, goals, recruitment, friction, unavailable });
       }
     } catch (err) {
       setError(err.message || 'Could not load workspace overview.');
@@ -54,14 +59,21 @@ export function OverviewPage() {
   }, [role]);
 
   if (loading) {
-    return <div className="surface-card" style={{ padding: '2rem' }}>Loading workspace metrics...</div>;
+    return (
+      <div className="workspace-loading" role="status" aria-live="polite">
+        <div><h1 className="app-page-title">Workspace overview</h1><p style={{ color: 'var(--text-secondary)', marginTop: 6 }}>Loading your workspace metrics…</p></div>
+        <div className="app-kpi-grid" aria-hidden="true">{[0, 1, 2, 3].map((i) => <div key={i} className="workspace-skeleton" />)}</div>
+        <div className="workspace-skeleton" aria-hidden="true" />
+      </div>
+    );
   }
 
   if (error) {
     return (
       <div className="app-alert app-alert--error" role="alert">
         <AlertCircle size={17} />
-        <span>{error}</span>
+        <span style={{ flex: 1 }}>{error}</span>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={load}><RefreshCw size={14} /> Retry</button>
       </div>
     );
   }
@@ -119,7 +131,7 @@ export function OverviewPage() {
             <div className="kpi-tile-label">My Goals</div>
             <div className="kpi-tile-value">{goals ? goals.total_goals : '—'}</div>
             <div className="kpi-tile-sub">
-              {goals ? `${goals.completed_goals} completed · ${goals.average_progress}% avg` : 'No linked goals'}
+              {goals ? `${goals.completed_goals} completed · ${goals.average_progress}% avg` : 'Goals unavailable'}
             </div>
           </div>
           <div className="app-kpi-card">
@@ -150,7 +162,7 @@ export function OverviewPage() {
     const teamOnb = mw?.team_onboarding_summary || {};
     const teamPlans = mw?.team_onboarding_plans || [];
     const teamFriction = mw?.team_friction;
-    const teamFindings = teamFriction?.findings || [];
+    const teamFindings = (teamFriction?.findings || []).filter(f => f.action?.status !== 'resolved');
 
     return (
       <>
@@ -291,8 +303,8 @@ export function OverviewPage() {
                 <div key={f.id} style={{ padding: '0.75rem', borderRadius: 'var(--radius-sm)', background: 'var(--bg-page)', border: '1px solid var(--border-subtle)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', alignItems: 'center' }}>
                     <strong style={{ fontSize: '0.86rem' }}>{f.title}</strong>
-                    <span className={`status-pill ${f.severity === 'Critical' ? 'status-pill--critical' : f.severity === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
-                      {f.severity}
+                    <span className={`status-pill ${(f.priority?.level || f.severity) === 'Critical' ? 'status-pill--critical' : (f.priority?.level || f.severity) === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
+                      {f.priority?.level || f.severity}{f.priority?.score != null ? ` · ${f.priority.score}` : ''}
                     </span>
                   </div>
                   <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
@@ -307,7 +319,8 @@ export function OverviewPage() {
     );
   }
 
-  const { analytics, onboarding, goals, recruitment, friction } = data || {};
+  const { analytics, onboarding, goals, recruitment, friction, unavailable } = data || {};
+  const activeFindings = (friction?.findings || []).filter(f => f.action?.status !== 'resolved');
   return (
     <>
       <div className="app-page-header">
@@ -323,44 +336,50 @@ export function OverviewPage() {
         </button>
       </div>
 
+      {unavailable?.length > 0 && (
+        <div className="app-alert app-alert--info" role="status">
+          <AlertCircle size={17} />
+          <span>Unavailable: {unavailable.join(', ')}. Use Refresh to retry.</span>
+        </div>
+      )}
       <div className="app-kpi-grid">
         <div className="app-kpi-card">
           <div className="kpi-tile-label">Total Employees</div>
-          <div className="kpi-tile-value">{analytics?.total_employees ?? 0}</div>
+          <div className="kpi-tile-value">{analytics?.total_employees ?? '—'}</div>
           <div className="kpi-tile-sub">
-            {analytics?.active_employees ?? 0} active ({analytics?.active_rate ?? 0}%)
+            {analytics?.active_employees ?? '—'} active ({analytics?.active_rate ?? '—'}%)
           </div>
         </div>
 
         <div className="app-kpi-card">
           <div className="kpi-tile-label">Onboarding Plans</div>
-          <div className="kpi-tile-value">{onboarding?.total_plans ?? 0}</div>
+          <div className="kpi-tile-value">{onboarding?.total_plans ?? '—'}</div>
           <div className="kpi-tile-sub">
-            Avg progress {onboarding?.average_progress ?? 0}% · {onboarding?.needs_attention_count ?? 0} attention
+            Avg progress {onboarding?.average_progress ?? '—'}% · {onboarding?.needs_attention_count ?? '—'} attention
           </div>
         </div>
 
         <div className="app-kpi-card">
           <div className="kpi-tile-label">Open Hiring Pipeline</div>
-          <div className="kpi-tile-value">{recruitment?.open_pipeline ?? 0}</div>
+          <div className="kpi-tile-value">{recruitment?.open_pipeline ?? '—'}</div>
           <div className="kpi-tile-sub">
-            {recruitment?.total_candidates ?? 0} total · {recruitment?.hired_candidates ?? 0} hired
+            {recruitment?.total_candidates ?? '—'} total · {recruitment?.hired_candidates ?? '—'} hired
           </div>
         </div>
 
         <div className="app-kpi-card">
           <div className="kpi-tile-label">Performance Goals</div>
-          <div className="kpi-tile-value">{goals?.total_goals ?? 0}</div>
+          <div className="kpi-tile-value">{goals?.total_goals ?? '—'}</div>
           <div className="kpi-tile-sub">
-            {goals?.completed_goals ?? 0} completed · {goals?.average_progress ?? 0}% avg
+            {goals?.completed_goals ?? '—'} completed · {goals?.average_progress ?? '—'}% avg
           </div>
         </div>
 
         {friction && (
           <div className="app-kpi-card">
-            <div className="kpi-tile-label">Friction Radar Findings</div>
-            <div className="kpi-tile-value" style={{ color: friction.summary.total_findings > 0 ? 'var(--status-danger)' : 'var(--status-success)' }}>
-              {friction.summary.total_findings}
+            <div className="kpi-tile-label">Active Friction Findings</div>
+            <div className="kpi-tile-value" style={{ color: activeFindings.length > 0 ? 'var(--status-danger)' : 'var(--status-success)' }}>
+              {activeFindings.length}
             </div>
             <div className="kpi-tile-sub">
               {friction.summary.critical_findings} critical · {friction.summary.high_priority} high
@@ -369,7 +388,7 @@ export function OverviewPage() {
         )}
       </div>
 
-      {friction && friction.findings.length > 0 && (
+      {friction && activeFindings.length > 0 && (
         <div className="surface-card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -393,15 +412,15 @@ export function OverviewPage() {
                 </tr>
               </thead>
               <tbody>
-                {friction.findings.slice(0, 5).map((f) => (
+                {activeFindings.slice(0, 5).map((f) => (
                   <tr key={f.id}>
                     <td>
                       <strong>{f.title}</strong>
                       <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>{f.evidence}</div>
                     </td>
                     <td>
-                      <span className={`status-pill ${f.severity === 'Critical' ? 'status-pill--critical' : f.severity === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
-                        {f.severity}
+                      <span className={`status-pill ${(f.priority?.level || f.severity) === 'Critical' ? 'status-pill--critical' : (f.priority?.level || f.severity) === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
+                        {f.priority?.level || f.severity}{f.priority?.score != null ? ` · ${f.priority.score}` : ''}
                       </span>
                     </td>
                     <td>
