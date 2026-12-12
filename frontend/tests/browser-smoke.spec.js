@@ -60,3 +60,27 @@ for (const width of [375, 1440]) {
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
   });
 }
+
+test('Friction Radar handles legacy API severity and active counts', async ({page}) => {
+  await loginFixture(page,'hr');
+  await page.route('**/api/people-friction?**', route => route.fulfill({json:{
+    generated_at:'2026-12-12T00:00:00Z',
+    summary:{total_findings:2,critical_findings:2,high_priority:0,overdue_actions:0},
+    available_owners:[],
+    findings:[
+      {id:'goal:legacy',title:'Legacy open finding',subject_name:'Synthetic employee',category:'performance_followup',severity:'Critical',elapsed_days:20,evidence:'Recorded overdue goal',recommended_action:'Review',action:{status:'open'}},
+      {id:'goal:resolved',title:'Legacy resolved finding',subject_name:'Synthetic employee',category:'performance_followup',severity:'Critical',elapsed_days:30,evidence:'Recorded resolved goal',recommended_action:'Review',action:{status:'resolved'}}
+    ]
+  }}));
+  await page.route('**/api/people-friction/workspace', route=>route.fulfill({status:404,json:{detail:'Not Found'}}));
+  await page.goto(base+'/app/friction-radar');
+  await expect(page.locator('.radar-kpis .kpi-tile-value')).toHaveText(['1','1','0','0']);
+  await expect(page.getByText('Priority scoring unavailable',{exact:true})).toBeVisible();
+  await expect(page.getByText('Manual signal reporting is unavailable on the connected API version.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Create manual signal'})).toHaveCount(0);
+  await page.getByLabel('Filter by priority').selectOption('Critical');
+  await expect(page.getByText('2 of 2 findings')).toBeVisible();
+  await page.getByLabel('Filter by status').selectOption('open');
+  await expect(page.getByText('1 of 2 findings')).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Legacy open finding'})).toBeVisible();
+});

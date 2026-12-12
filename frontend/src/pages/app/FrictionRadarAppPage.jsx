@@ -10,6 +10,15 @@ const STATUS_CHOICES = [
   { value: 'resolved', label: 'Resolved' },
 ];
 
+// Older production APIs expose rule-based severity, not weighted priority.
+function signalLevel(finding) {
+  return finding.priority?.level || finding.severity || 'Unknown';
+}
+function priorityClass(finding) {
+  const level = signalLevel(finding);
+  return level === 'Critical' ? 'status-pill--critical' : level === 'High' ? 'status-pill--high' : 'status-pill--info';
+}
+const LEVEL_RANK = { Critical: 4, High: 3, Medium: 2, 'Needs Review': 2, Low: 1, Unknown: 0 };
 function DependencyControls({ taskId, onChanged, disabled }) {
   const [tasks, setTasks] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -48,7 +57,7 @@ function DependencyControls({ taskId, onChanged, disabled }) {
 
 const MANUAL_NEXT = {Open:['Investigating','Actioned','Dismissed'],Investigating:['Actioned','Resolved','Dismissed'],Actioned:['Investigating','Resolved'],Resolved:[],Dismissed:[]};
 function ManualSignalPanel() {
-  const [rows,setRows]=useState([]);
+  const [rows,setRows]=useState(null);
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const [draft,setDraft]=useState(null);
@@ -57,7 +66,7 @@ function ManualSignalPanel() {
     const result=await apiRequest('/people-friction/workspace');
     setRows(result.manual || []);
   }
-  useEffect(()=>{load().catch(err=>setError(err.message));},[]);
+  useEffect(()=>{load().catch(err=>setError(err.status === 404 ? 'Manual signal reporting is unavailable on the connected API version.' : err.message));},[]);
   async function create(e) {
     e.preventDefault();setBusy(true);setError('');
     try {
@@ -76,13 +85,15 @@ function ManualSignalPanel() {
     <div className="module-header-kicker">HR-only · manually reported signals</div>
     <h2>Manual friction signals</h2><p>Manual reports and automatically detected findings have separate source identities and native lifecycles.</p>
     {error&&<p role="alert">{error}</p>}
-    <form className="automation-form" onSubmit={create}>
+    {rows !== null && <form className="automation-form" onSubmit={create}>
       {['title','department','summary'].map(key=><label key={key}>{key}<input className="form-input" required maxLength={key==='summary'?2000:150} value={form[key]} onChange={e=>setForm({...form,[key]:e.target.value})}/></label>)}
       <label>Reported severity<select className="form-select" value={form.severity} onChange={e=>setForm({...form,severity:e.target.value})}>{['Low','Medium','High','Critical'].map(level=><option key={level}>{level}</option>)}</select></label>
       <button className="btn btn-primary" disabled={busy} type="submit">Create manual signal</button>
-    </form>
-    <div className="automation-queue">{rows.map(row=><article className="surface-card automation-item" key={row.key}><div><h3>{row.title}</h3><p>{row.department} · {row.severity} · {row.native_status}</p>{row.resolution_note&&<p>{row.resolution_note}</p>}</div>{MANUAL_NEXT[row.native_status]?.length>0&&<button type="button" disabled={busy} className="btn btn-secondary" onClick={()=>setDraft({id:row.id,from:row.native_status,status:MANUAL_NEXT[row.native_status][0],note:''})}>Review transition</button>}</article>)}</div>
-    {!rows.length&&<p>No manually reported signals.</p>}
+    </form>}
+    <div className="automation-queue">{rows?.map(row=><article className="surface-card automation-item" key={row.key}><div><h3>{row.title}</h3><p>{row.department} · {row.severity} · {row.native_status}</p>{row.resolution_note&&<p>{row.resolution_note}</p>}</div>{MANUAL_NEXT[row.native_status]?.length>0&&<button type="button" disabled={busy} className="btn btn-secondary" onClick={()=>setDraft({id:row.id,from:row.native_status,status:MANUAL_NEXT[row.native_status][0],note:''})}>Review transition</button>}</article>)}</div>
+    {rows?.length === 0 && <p>No manually reported signals.</p>}
+    {rows === null && !error && <p role="status">Loading manual signals…</p>}
+    {rows === null && error && <button type="button" className="btn btn-secondary btn-sm" onClick={()=>{setError('');load().catch(err=>setError(err.status === 404 ? 'Manual signal reporting is unavailable on the connected API version.' : err.message));}}>Retry manual signals</button>}
     {draft&&<form className="automation-form" onSubmit={transition}><label>Next status<select className="form-select" value={draft.status} onChange={e=>setDraft({...draft,status:e.target.value})}>{MANUAL_NEXT[draft.from].map(status=><option key={status}>{status}</option>)}</select></label><label>Resolution note<textarea className="form-textarea" required={['Resolved','Dismissed'].includes(draft.status)} value={draft.note} onChange={e=>setDraft({...draft,note:e.target.value})}/></label><button type="submit" disabled={busy} className="btn btn-primary">Confirm transition</button><button type="button" disabled={busy} className="btn btn-secondary" onClick={()=>setDraft(null)}>Cancel</button></form>}
   </section>;
 }
@@ -120,6 +131,7 @@ export function FrictionRadarAppPage() {
       const res = await apiRequest(
         `/people-friction?recruitment_stale_days=${recruitmentDays}&goal_stale_days=${goalDays}`
       );
+      if (!Array.isArray(res?.findings) || !res.summary) throw new Error('Unexpected scan response. Please retry or check the connected API.');
       setPayload(res);
       if (res.findings.length > 0 && !res.findings.some((f) => f.id === selectedId)) {
         setSelectedId(res.findings[0].id);
@@ -141,15 +153,20 @@ export function FrictionRadarAppPage() {
     const rows = payload.findings.filter((f) => {
       const catOk = categoryFilter === 'all' || f.category === categoryFilter;
       const stOk = statusFilter === 'all' || f.action.status === statusFilter;
-      const priorityOk = priorityFilter === 'all' || f.priority?.level === priorityFilter;
+      const priorityOk = priorityFilter === 'all' || signalLevel(f) === priorityFilter;
       const searchOk = [f.title, f.department, f.action.owner, f.subject_name, f.evidence].some(value => String(value || '').toLowerCase().includes(query.trim().toLowerCase()));
       return catOk && stOk && priorityOk && searchOk;
     });
-    if (sortOrder === 'priority') rows.sort((a,b) => (b.priority?.score ?? -1) - (a.priority?.score ?? -1));
+    if (sortOrder === 'priority') rows.sort((a,b) => (LEVEL_RANK[signalLevel(b)] ?? 0) - (LEVEL_RANK[signalLevel(a)] ?? 0) || (b.priority?.score ?? -1) - (a.priority?.score ?? -1));
     if (sortOrder === 'elapsed') rows.sort((a,b) => (b.elapsed_days ?? -1) - (a.elapsed_days ?? -1));
     return rows;
   }, [payload, categoryFilter, statusFilter, priorityFilter, query, sortOrder]);
 
+  const active = payload?.findings.filter(f => f.action.status !== 'resolved') || [];
+  const hasLegacy = payload?.findings.some(f => !f.priority) || false;
+  const activeCount = payload?.summary.active_findings ?? active.length;
+  const criticalCount = hasLegacy ? active.filter(f => signalLevel(f) === 'Critical').length : payload?.summary.critical_findings;
+  const highCount = hasLegacy ? active.filter(f => signalLevel(f) === 'High').length : payload?.summary.high_priority;
   const hasFilters = !!query.trim() || categoryFilter !== 'all' || statusFilter !== 'all' || priorityFilter !== 'all' || sortOrder !== 'scan';
   const resetFilters = () => { setQuery(''); setCategoryFilter('all'); setStatusFilter('all'); setPriorityFilter('all'); setSortOrder('scan'); };
 
@@ -257,33 +274,34 @@ export function FrictionRadarAppPage() {
         <div className="app-kpi-grid radar-kpis">
           <div className="app-kpi-card">
             <div className="radar-kpi-head"><div className="kpi-tile-label">Active Signals</div><Radar size={18} strokeWidth={1.5} aria-hidden="true" /></div>
-            <div className="kpi-tile-value">{payload.summary.active_findings}</div>
+            <div className="kpi-tile-value">{activeCount}</div>
           </div>
           <div className="app-kpi-card">
             <div className="radar-kpi-head"><div className="kpi-tile-label">Active Critical</div><AlertTriangle size={18} strokeWidth={1.5} aria-hidden="true" /></div>
             <div className="kpi-tile-value" style={{ color: 'var(--status-danger)' }}>
-              {payload.summary.critical_findings}
+              {criticalCount ?? '—'}
             </div>
           </div>
           <div className="app-kpi-card">
             <div className="radar-kpi-head"><div className="kpi-tile-label">Active High Priority</div><Users size={18} strokeWidth={1.5} aria-hidden="true" /></div>
             <div className="kpi-tile-value" style={{ color: 'var(--status-warning)' }}>
-              {payload.summary.high_priority}
+              {highCount ?? '—'}
             </div>
           </div>
           <div className="app-kpi-card">
             <div className="radar-kpi-head"><div className="kpi-tile-label">Overdue Actions</div><Clock size={18} strokeWidth={1.5} aria-hidden="true" /></div>
-            <div className="kpi-tile-value">{payload.summary.overdue_actions}</div>
+            <div className="kpi-tile-value">{payload.summary.overdue_actions ?? '—'}</div>
           </div>
         </div>
       )}
 
       {payload?.generated_at && <p className="radar-scan-meta">Last scan: {new Date(payload.generated_at).toLocaleString()} · Operational priority, not employee ratings</p>}
+      {hasLegacy && <p className="radar-scan-meta" role="status">Some findings use rule-based severity from the connected API. Weighted priority scores are unavailable for those findings.</p>}
       <section className="radar-filter-panel surface-card" aria-label="Signal filters">
         <div className="radar-filter-heading"><div><h2>Investigation queue</h2><p>Search, filter and prioritize the current scan.</p></div>{payload && <span role="status">{filtered.length} of {payload.findings.length} findings</span>}</div>
       <div className="app-toolbar radar-filters">
         <div className="radar-search-wrap"><Search size={16} aria-hidden="true" /><input className="form-input radar-search" aria-label="Search signals" placeholder="Search signals, people or evidence" value={query} onChange={e => setQuery(e.target.value)} /></div>
-        <select className="form-select" aria-label="Filter by priority" style={{width: "auto"}} value={priorityFilter} onChange={e => setPriorityFilter(e.target.value)}>{["all", "Critical", "High", "Medium", "Low", "Unknown"].map(level => <option key={level} value={level}>{level === "all" ? "All priorities" : level}</option>)}</select>
+        <select className="form-select" aria-label="Filter by priority" style={{width: "auto"}} value={priorityFilter} onChange={e => setPriorityFilter(e.target.value)}>{["all", "Critical", "High", "Medium", "Low", "Needs Review", "Unknown"].map(level => <option key={level} value={level}>{level === "all" ? "All priorities" : level}</option>)}</select>
         <select
           className="form-select"
           style={{ width: 'auto', minWidth: 190 }}
@@ -311,7 +329,7 @@ export function FrictionRadarAppPage() {
             </option>
           ))}
         </select>
-        <select className="form-select" aria-label="Sort findings" value={sortOrder} onChange={e => setSortOrder(e.target.value)}><option value="scan">Scan order</option><option value="priority">Highest score first</option><option value="elapsed">Longest elapsed first</option></select>
+        <select className="form-select" aria-label="Sort findings" value={sortOrder} onChange={e => setSortOrder(e.target.value)}><option value="scan">Scan order</option><option value="priority">Highest priority first</option><option value="elapsed">Longest elapsed first</option></select>
         <button type="button" className="btn btn-secondary btn-sm" disabled={!hasFilters} onClick={resetFilters}>Clear filters</button>
       </div>
       </section>
@@ -357,8 +375,8 @@ export function FrictionRadarAppPage() {
                         </div>
                       </td>
                       <td>
-                        <span className={`status-pill ${item.priority?.level === 'Critical' ? 'status-pill--critical' : item.priority?.level === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
-                          {item.priority?.level || 'Unknown'} · {item.priority?.score ?? '—'}
+                        <span className={`status-pill ${priorityClass(item)}`}>
+                          {signalLevel(item)}{item.priority?.score != null ? ` · ${item.priority.score}` : ''}{!item.priority && <span> · severity</span>}
                         </span>
                       </td>
                       <td>
@@ -376,8 +394,8 @@ export function FrictionRadarAppPage() {
             {selected && (
               <form className="radar-detail-pane" aria-label="Finding investigation" onSubmit={handleSaveAction}>
                 <div>
-                  <span className={`status-pill ${selected.priority?.level === 'Critical' ? 'status-pill--critical' : selected.priority?.level === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
-                    {selected.priority?.level || 'Unknown'}
+                  <span className={`status-pill ${priorityClass(selected)}`}>
+                    {signalLevel(selected)}{!selected.priority && ' · severity'}
                   </span>
                   <h2 className="radar-investigation-title">{selected.title}</h2><p className="radar-investigation-meta">{selected.subject_name} · {selected.department || 'Department not recorded'}</p>
                 </div>
@@ -387,6 +405,7 @@ export function FrictionRadarAppPage() {
                   <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>{selected.evidence}</p>
                 </div>
 
+                {!selected.priority && <section className="radar-detail-box"><div className="radar-detail-label">Priority scoring unavailable</div><p>This finding has rule-based severity only. Weighted factors and evidence coverage require a compatible backend.</p></section>}
                 {selected.priority && <section className="radar-detail-box intelligence-score">
                   <div className="radar-detail-label">Explainable operational priority</div>
                   <div className="intelligence-score-number">{selected.priority.score ?? '—'}<small> / 100</small></div>
@@ -404,7 +423,7 @@ export function FrictionRadarAppPage() {
                   {selected.intervention && <><ol className="intelligence-playbook">{selected.intervention.steps.map(step => <li key={step}>{step}</li>)}</ol><p><strong>Suggested owner:</strong> {selected.intervention.suggested_owner || selected.intervention.suggested_role}</p><p>Suggested review within {selected.intervention.target_business_days} business day(s). Human approval required.</p></>}
                 </div>
 
-                {canViewRecruitment && selected.category === 'onboarding_delay' && <DependencyControls key={selected.source_record_id} taskId={selected.source_record_id} onChanged={loadFindings} disabled={saving || loading || scanFailed} />}
+                {canViewRecruitment && selected.category === 'onboarding_delay' && selected.source_record_id != null && selected.priority && <DependencyControls key={selected.source_record_id} taskId={selected.source_record_id} onChanged={loadFindings} disabled={saving || loading || scanFailed} />}
 
                 <section className="radar-detail-box">
                   <div className="radar-detail-label">Action activity</div>
