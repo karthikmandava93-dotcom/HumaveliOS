@@ -14,8 +14,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
 from sqlalchemy.orm import Session
 
-from security import (AUTH_COOKIE_NAME, SECURITY_HEADERS, auth_rate_limiter, get_client_ip, create_user_session, verify_session_token, extract_request_token, revoke_session_by_token)
-from rbac_engine import PORTAL_ROLE_MAP, verify_totp_code
+from security import (AUTH_COOKIE_NAME, SECURITY_HEADERS, auth_rate_limiter, get_client_ip, create_user_session, verify_session_token, extract_request_token, revoke_session_by_token, validate_password_policy)
+from rbac_engine import PORTAL_ROLE_MAP, PORTAL_HOME_MAP, verify_totp_code
 from database import Base, SessionLocal, engine, get_db
 from models import (
     DemoRequest,
@@ -75,6 +75,7 @@ class LoginRequest(BaseModel):
 
 class LoginResponse(BaseModel):
     access_token: str
+    portal_home: Optional[str] = None
     token_type: str = "bearer"
     expires_in: int
     user: dict
@@ -703,6 +704,7 @@ def login(login_data: LoginRequest, request: Request, response: Response, db: Se
     return LoginResponse(
         access_token=token,
         expires_in=ttl,
+        portal_home=PORTAL_HOME_MAP.get(user.role, '/app'),
         user={"id": user.id, "email": user.email, "role": user.role},
     )
 
@@ -1118,8 +1120,7 @@ def create_user(user_data: UserCreateRequest, request: Request, db: Session = De
     password = user_data.password
     if role not in USER_ROLES:
         raise HTTPException(status_code=400, detail=f"Invalid role. Choose one of: {', '.join(sorted(USER_ROLES))}")
-    if len(password) < 8:
-        raise HTTPException(status_code=400, detail="Password must be at least 8 characters long")
+    validate_password_policy(password)
     if db.query(User).filter(User.email == email).first():
         raise HTTPException(status_code=409, detail="A user with this email already exists")
 
