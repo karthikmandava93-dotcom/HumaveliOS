@@ -9,6 +9,42 @@ const STATUS_CHOICES = [
   { value: 'resolved', label: 'Resolved' },
 ];
 
+function DependencyControls({ taskId, onChanged, disabled }) {
+  const [tasks, setTasks] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    setTasks(null); setError('');
+    apiRequest('/people-friction/dependencies/' + taskId, {signal:controller.signal})
+      .then(result => { if (!controller.signal.aborted) setTasks(result.tasks); })
+      .catch(err => { if (!controller.signal.aborted) setError(err.message); });
+    return () => controller.abort();
+  }, [taskId]);
+  async function toggle(task) {
+    setBusy(true); setError('');
+    try {
+      if (task.linked) await apiRequest('/people-friction/dependencies/' + taskId + '/' + task.id, {method:'DELETE'});
+      else await apiRequest('/people-friction/dependencies', {method:'PUT',body:{prerequisite_id:taskId,dependent_id:task.id}});
+      const result = await apiRequest('/people-friction/dependencies/' + taskId);
+      setTasks(result.tasks);
+      await onChanged();
+    } catch(err) {setError(err.message || 'Unable to update dependency');}
+    finally {setBusy(false);}
+  }
+  return <section className="radar-detail-box">
+    <div className="radar-detail-label">Confirmed task dependencies</div>
+    <p>Link only tasks that genuinely require this task to finish first. Changes affect operational priority.</p>
+    {error && <p role="alert">{error}</p>}
+    {tasks === null && !error && <p role="status">Loading same-plan tasks…</p>}
+    {tasks?.length === 0 && <p>No other tasks in this plan.</p>}
+    {tasks?.map(task => <div key={task.id} className="intelligence-factor">
+      <div><strong>{task.title}</strong><span>{task.completed ? 'Completed' : 'Incomplete'}</span></div>
+      <button type="button" className="btn btn-secondary btn-sm" disabled={disabled || busy} onClick={()=>toggle(task)}>{task.linked?'Remove confirmed link':'Confirm dependency'}</button>
+    </div>)}
+  </section>;
+}
+
 export function FrictionRadarAppPage() {
   const { user } = useAuth();
   const isManager = user?.role === 'manager';
@@ -304,6 +340,8 @@ export function FrictionRadarAppPage() {
                   <p style={{ fontSize: '0.84rem' }}>{selected.recommended_action}</p>
                   {selected.intervention && <><ol className="intelligence-playbook">{selected.intervention.steps.map(step => <li key={step}>{step}</li>)}</ol><p><strong>Suggested owner:</strong> {selected.intervention.suggested_owner || selected.intervention.suggested_role}</p><p>Suggested review within {selected.intervention.target_business_days} business day(s). Human approval required.</p></>}
                 </div>
+
+                {canViewRecruitment && selected.category === 'onboarding_delay' && <DependencyControls key={selected.source_record_id} taskId={selected.source_record_id} onChanged={loadFindings} disabled={saving || loading} />}
 
                 <section className="radar-detail-box">
                   <div className="radar-detail-label">Action activity</div>
