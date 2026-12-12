@@ -5,13 +5,16 @@ import hashlib
 import hmac
 import json
 import os
+from pathlib import Path
 import secrets
 import time
+import uuid
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
+from sqlalchemy import or_, text
 from sqlalchemy.orm import Session
 
 from database import Base, SessionLocal, engine, get_db
@@ -28,6 +31,7 @@ from models import (
     PerformanceGoal,
     User,
     UserEmployeeLink,
+    UserProfile,
 )
 
 
@@ -46,8 +50,12 @@ app = FastAPI(
 # AUTHENTICATION
 # ============================================================
 
+PEOPLEOS_ENV = os.getenv("PEOPLEOS_ENV", "development").strip().lower()
 AUTH_TOKEN_TTL_SECONDS = int(os.getenv("PEOPLEOS_SESSION_TTL_SECONDS", "28800"))
-AUTH_SECRET = os.getenv("PEOPLEOS_JWT_SECRET") or secrets.token_urlsafe(32)
+_configured_jwt_secret = os.getenv("PEOPLEOS_JWT_SECRET", "").strip()
+if PEOPLEOS_ENV == "production" and not _configured_jwt_secret:
+    raise RuntimeError("PEOPLEOS_JWT_SECRET must be set when PEOPLEOS_ENV=production")
+AUTH_SECRET = _configured_jwt_secret or secrets.token_urlsafe(32)
 AUTH_PUBLIC_PATHS = {
     "/auth/forgot-password",
     "/auth/reset-password",
@@ -55,12 +63,19 @@ AUTH_PUBLIC_PATHS = {
     "/demo-requests",
     "/",
     "/health",
+    "/health/ready",
     "/auth/login",
     "/docs",
     "/openapi.json",
     "/redoc",
 }
 PBKDF2_ITERATIONS = 310_000
+MAX_AVATAR_BYTES = 5 * 1024 * 1024
+ALLOWED_AVATAR_MIMES = {"image/jpeg", "image/jpg", "image/png", "image/webp"}
+UPLOAD_DIR = Path(
+    os.getenv("UPLOAD_DIR", str(Path(__file__).resolve().parent / "uploads" / "avatars"))
+)
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 
 class LoginRequest(BaseModel):
@@ -98,8 +113,45 @@ class UserResponse(BaseModel):
     is_active: bool
     employee_id: Optional[int] = None
     employee_name: Optional[str] = None
+    full_name: Optional[str] = None
+    designation: Optional[str] = None
+    photo_url: Optional[str] = None
     created_at: datetime
     updated_at: datetime
+
+
+class UserProfileUpdate(BaseModel):
+    full_name: Optional[str] = None
+    designation: Optional[str] = None
+    department: Optional[str] = None
+    phone: Optional[str] = None
+    location: Optional[str] = None
+    bio: Optional[str] = None
+    skills: Optional[str] = None
+
+
+class UserProfileResponse(BaseModel):
+    user_id: int
+    email: EmailStr
+    role: str
+    is_active: bool
+    full_name: str
+    designation: Optional[str] = None
+    department: Optional[str] = None
+    employee_pk: Optional[int] = None
+    employee_id: Optional[str] = None
+    manager: Optional[str] = None
+    date_of_joining: Optional[date] = None
+    employment_type: Optional[str] = None
+    status: Optional[str] = None
+    phone: Optional[str] = None
+    location: Optional[str] = None
+    bio: Optional[str] = None
+    skills: Optional[str] = None
+    photo_url: Optional[str] = None
+    photo_updated_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+    editable_fields: list[str] = []
 
 
 class UserEmployeeLinkRequest(BaseModel):
@@ -107,9 +159,12 @@ class UserEmployeeLinkRequest(BaseModel):
 
 
 class AuditLogResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     actor_user_id: Optional[int] = None
     actor_email: str
+    actor_photo_url: Optional[str] = None
     action: str
     module: str
     target_type: Optional[str] = None
@@ -206,7 +261,7 @@ def ensure_admin_user() -> None:
 @app.middleware("http")
 async def authentication_middleware(request, call_next):
     path = request.url.path
-    if request.method == "OPTIONS" or path in AUTH_PUBLIC_PATHS or path.startswith("/docs/") or path.startswith("/redoc/"):
+    if request.method == "OPTIONS" or path in AUTH_PUBLIC_PATHS or path.startswith("/docs/") or path.startswith("/redoc/") or (path.startswith("/profile/photos/") and request.method == "GET"):
         return await call_next(request)
 
     authorization = request.headers.get("Authorization", "")
@@ -269,6 +324,15 @@ async def authentication_middleware(request, call_next):
     elif path == "/employees/me":
         allowed = True
 
+    elif path.startswith("/profile/me"):
+        allowed = True
+
+    elif path.startswith("/profile/"):
+        if request.method in {"PUT", "PATCH", "POST", "DELETE"}:
+            allowed = role in {"admin", "hr"}
+        else:
+            allowed = role in {"admin", "hr", "manager", "employee"}
+
     elif "/lifecycle" in path or path.startswith("/lifecycle"):
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             allowed = role in {"admin", "hr"}
@@ -292,16 +356,23 @@ async def authentication_middleware(request, call_next):
 # ============================================================
 # Allows local development, custom domain, and Vercel deployments.
 
+_default_origins = [
+    "https://www.humavelios.cv",
+    "https://humavelios.cv",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+_extra_origins = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv("ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "https://www.humavelios.cv",
-        "https://humavelios.cv",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
+    allow_origins=list(dict.fromkeys(_default_origins + _extra_origins)),
     allow_origin_regex=r"https://.*\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["*"],
@@ -313,9 +384,11 @@ app.add_middleware(
 # DATABASE TABLE INITIALIZATION
 # ============================================================
 # Creates missing tables without deleting existing data.
+# Set RUN_DB_INIT_ON_STARTUP=false in multi-worker production and run init_db.py before boot.
 
-Base.metadata.create_all(bind=engine)
-ensure_admin_user()
+if os.getenv("RUN_DB_INIT_ON_STARTUP", "true").strip().lower() in ("1", "true", "yes"):
+    Base.metadata.create_all(bind=engine)
+    ensure_admin_user()
 
 
 # ============================================================
@@ -355,6 +428,10 @@ class EmployeeResponse(BaseModel):
     performance_score: Optional[float] = None
     skills: Optional[str] = None
     is_active: bool
+    photo_url: Optional[str] = None
+    bio: Optional[str] = None
+    phone: Optional[str] = None
+    user_id: Optional[int] = None
     created_at: datetime
     updated_at: datetime
 
@@ -496,6 +573,7 @@ class PerformanceGoalResponse(BaseModel):
     employee_id: int
     employee_name: Optional[str] = None
     employee_code: Optional[str] = None
+    employee_photo_url: Optional[str] = None
     title: str
     description: Optional[str] = None
     category: str
@@ -574,6 +652,7 @@ class OnboardingPlanResponse(BaseModel):
     tasks: list[OnboardingTaskResponse] = []
     employee_name: Optional[str] = None
     employee_email: Optional[str] = None
+    employee_photo_url: Optional[str] = None
 
 
 class OnboardingGenerateRequest(BaseModel):
@@ -670,6 +749,7 @@ def login(login_data: LoginRequest, request: Request, db: Session = Depends(get_
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
     token = encode_token(user)
+    profile_summary = build_profile_payload(user, db)
     log_audit(
         db,
         request,
@@ -684,13 +764,34 @@ def login(login_data: LoginRequest, request: Request, db: Session = Depends(get_
     return LoginResponse(
         access_token=token,
         expires_in=AUTH_TOKEN_TTL_SECONDS,
-        user={"id": user.id, "email": user.email, "role": user.role},
+        user={
+            "id": user.id,
+            "email": user.email,
+            "role": user.role,
+            "full_name": profile_summary["full_name"],
+            "designation": profile_summary["designation"],
+            "photo_url": profile_summary["photo_url"],
+        },
     )
 
 
 @app.get("/auth/me")
-def auth_me(request: Request):
-    return request.state.user
+def auth_me(request: Request, db: Session = Depends(get_db)):
+    user_id = int(request.state.user["sub"])
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        return request.state.user
+    profile_summary = build_profile_payload(user, db)
+    return {
+        **request.state.user,
+        "id": user.id,
+        "full_name": profile_summary["full_name"],
+        "designation": profile_summary["designation"],
+        "department": profile_summary["department"],
+        "photo_url": profile_summary["photo_url"],
+        "employee_pk": profile_summary["employee_pk"],
+        "employee_id": profile_summary["employee_id"],
+    }
 
 
 @app.post("/auth/logout")
@@ -893,13 +994,46 @@ def get_audit_logs(
             | (AuditLog.details.ilike(pattern))
         )
 
-    return (
+    logs = (
         query
         .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
         .offset(skip)
         .limit(limit)
         .all()
     )
+    actor_ids = {l.actor_user_id for l in logs if l.actor_user_id}
+    actor_emails = {l.actor_email.strip().lower() for l in logs if l.actor_email}
+    photo_by_uid: dict[int, Optional[str]] = {}
+    photo_by_email: dict[str, Optional[str]] = {}
+    user_conditions = []
+    if actor_ids:
+        user_conditions.append(User.id.in_(actor_ids))
+    if actor_emails:
+        user_conditions.append(User.email.in_(actor_emails))
+    if user_conditions:
+        users = db.query(User).filter(or_(*user_conditions)).all()
+        uids = [u.id for u in users]
+        prof_map = (
+            {p.user_id: p for p in db.query(UserProfile).filter(UserProfile.user_id.in_(uids)).all()}
+            if uids
+            else {}
+        )
+        for u in users:
+            prof = prof_map.get(u.id)
+            url = build_photo_url(prof.photo_key, prof.photo_updated_at) if prof else None
+            photo_by_uid[u.id] = url
+            photo_by_email[u.email.strip().lower()] = url
+
+    enriched: list[AuditLogResponse] = []
+    for l in logs:
+        item = AuditLogResponse.model_validate(l)
+        item.actor_photo_url = (
+            photo_by_uid.get(l.actor_user_id)
+            if l.actor_user_id and l.actor_user_id in photo_by_uid
+            else photo_by_email.get((l.actor_email or "").strip().lower())
+        )
+        enriched.append(item)
+    return enriched
 
 
 # ============================================================
@@ -912,18 +1046,239 @@ def ensure_admin_request(request: Request) -> None:
         raise HTTPException(status_code=403, detail="Administrator access required")
 
 
-def build_user_response(user: User, db: Session) -> dict:
+def sign_photo_key(photo_key: str) -> str:
+    return hmac.new(
+        AUTH_SECRET.encode("utf-8"),
+        f"photo:{photo_key}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()[:32]
+
+
+def verify_photo_signature(photo_key: str, sig: str) -> bool:
+    if not photo_key or not sig:
+        return False
+    expected = sign_photo_key(photo_key)
+    return hmac.compare_digest(expected, sig)
+
+
+def build_photo_url(photo_key: Optional[str], updated_at: Optional[datetime] = None) -> Optional[str]:
+    if not photo_key:
+        return None
+    sig = sign_photo_key(photo_key)
+    version = int(updated_at.timestamp()) if updated_at else 1
+    return f"/profile/photos/{photo_key}?sig={sig}&v={version}"
+
+
+def detect_image_extension(data: bytes, content_type: Optional[str]) -> str:
+    if len(data) > MAX_AVATAR_BYTES:
+        raise HTTPException(
+            status_code=400,
+            detail="Profile photo exceeds the 5 MB maximum upload size",
+        )
+    if len(data) < 12:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty or invalid")
+
+    mime = (content_type or "").split(";")[0].strip().lower()
+    if mime and mime not in ALLOWED_AVATAR_MIMES:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported image format. Please upload a JPG, PNG, or WEBP image.",
+        )
+
+    if data[:3] == b"\xff\xd8\xff":
+        return ".jpg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return ".png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+
+    raise HTTPException(
+        status_code=400,
+        detail="Invalid image file content. Supported formats: JPG, PNG, WEBP.",
+    )
+
+
+def delete_photo_file(photo_key: Optional[str]) -> None:
+    if not photo_key:
+        return
+    safe_name = Path(photo_key).name
+    if safe_name != photo_key:
+        return
+    target = UPLOAD_DIR / safe_name
+    try:
+        if target.is_file():
+            target.unlink()
+    except OSError:
+        pass
+
+
+def get_employee_for_user(user: User, db: Session) -> Optional[Employee]:
     link = db.query(UserEmployeeLink).filter(UserEmployeeLink.user_id == user.id).first()
-    employee = None
     if link:
-        employee = db.query(Employee).filter(Employee.id == link.employee_id).first()
+        emp = db.query(Employee).filter(Employee.id == link.employee_id).first()
+        if emp:
+            return emp
+    if user.email:
+        return db.query(Employee).filter(Employee.email == user.email.strip().lower()).first()
+    return None
+
+
+def get_editable_fields_for_role(role: str) -> list[str]:
+    if role in {"admin", "hr"}:
+        return ["full_name", "designation", "department", "phone", "location", "bio", "skills", "photo"]
+    if role == "manager":
+        return ["full_name", "phone", "location", "bio", "skills", "photo"]
+    return ["phone", "location", "bio", "skills", "photo"]
+
+
+def default_role_designation(role: str) -> str:
+    return {
+        "admin": "System Administrator",
+        "hr": "HR Operations Lead",
+        "manager": "People Manager",
+        "employee": "Team Member",
+    }.get(role, "Team Member")
+
+
+def default_role_department(role: str) -> Optional[str]:
+    return {
+        "admin": "Administration",
+        "hr": "People Operations",
+    }.get(role)
+
+
+def fallback_name_from_email(email: str) -> str:
+    local = (email or "").split("@", 1)[0]
+    words = [w for w in local.replace(".", " ").replace("_", " ").replace("-", " ").split() if w]
+    return " ".join(w.capitalize() for w in words) or email
+
+
+def build_profile_payload(user: User, db: Session) -> dict:
+    profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+    emp = get_employee_for_user(user, db)
+
+    full_name = (
+        (emp.full_name if emp and emp.full_name else None)
+        or (profile.full_name if profile and profile.full_name else None)
+        or fallback_name_from_email(user.email)
+    )
+    designation = (
+        (emp.designation if emp and emp.designation else None)
+        or (profile.designation if profile and profile.designation else None)
+        or default_role_designation(user.role)
+    )
+    department = (
+        (emp.department if emp and emp.department else None)
+        or (profile.department if profile and profile.department else None)
+        or default_role_department(user.role)
+    )
+    location = (profile.location if profile and profile.location is not None else None) or (emp.location if emp else None)
+    skills = (profile.skills if profile and profile.skills is not None else None) or (emp.skills if emp else None)
+    photo_url = build_photo_url(profile.photo_key if profile else None, profile.photo_updated_at if profile else None)
+
+    return {
+        "user_id": user.id,
+        "email": user.email,
+        "role": user.role,
+        "is_active": user.is_active,
+        "full_name": full_name,
+        "designation": designation,
+        "department": department,
+        "employee_pk": emp.id if emp else None,
+        "employee_id": emp.employee_id if emp else None,
+        "manager": emp.manager if emp else None,
+        "date_of_joining": (
+            emp.date_of_joining.date() if emp and isinstance(emp.date_of_joining, datetime) else (emp.date_of_joining if emp else None)
+        ),
+        "employment_type": emp.employment_type if emp else None,
+        "status": emp.status if emp else ("Active" if user.is_active else "Inactive"),
+        "phone": profile.phone if profile else None,
+        "location": location,
+        "bio": profile.bio if profile else None,
+        "skills": skills,
+        "photo_url": photo_url,
+        "photo_updated_at": profile.photo_updated_at if profile else None,
+        "updated_at": (profile.updated_at if profile else None) or user.updated_at,
+        "editable_fields": get_editable_fields_for_role(user.role),
+    }
+
+
+def _employee_profile_lookup(employees: list[Employee], db: Session) -> dict[int, tuple[Optional[User], Optional[UserProfile]]]:
+    if not employees:
+        return {}
+    emp_ids = [e.id for e in employees]
+    emails = [e.email.strip().lower() for e in employees if e.email]
+    links = db.query(UserEmployeeLink).filter(UserEmployeeLink.employee_id.in_(emp_ids)).all()
+    emp_to_user_id: dict[int, int] = {lk.employee_id: lk.user_id for lk in links}
+
+    users_by_id: dict[int, User] = {}
+    users_by_email: dict[str, User] = {}
+    user_query_ids = list(emp_to_user_id.values())
+    user_conditions = []
+    if user_query_ids:
+        user_conditions.append(User.id.in_(user_query_ids))
+    if emails:
+        user_conditions.append(User.email.in_(emails))
+    if user_conditions:
+        users = db.query(User).filter(or_(*user_conditions)).all()
+        for u in users:
+            users_by_id[u.id] = u
+            users_by_email[u.email.strip().lower()] = u
+
+    resolved_users: dict[int, User] = {}
+    for emp in employees:
+        uid = emp_to_user_id.get(emp.id)
+        u = users_by_id.get(uid) if uid else users_by_email.get((emp.email or "").strip().lower())
+        if u:
+            resolved_users[emp.id] = u
+
+    all_uids = [u.id for u in resolved_users.values()]
+    profiles_by_uid: dict[int, UserProfile] = {}
+    if all_uids:
+        for prof in db.query(UserProfile).filter(UserProfile.user_id.in_(all_uids)).all():
+            profiles_by_uid[prof.user_id] = prof
+
+    result: dict[int, tuple[Optional[User], Optional[UserProfile]]] = {}
+    for emp in employees:
+        u = resolved_users.get(emp.id)
+        prof = profiles_by_uid.get(u.id) if u else None
+        result[emp.id] = (u, prof)
+    return result
+
+
+def serialize_employees(employees: list[Employee], db: Session) -> list[EmployeeResponse]:
+    if not employees:
+        return []
+    lookup = _employee_profile_lookup(employees, db)
+    results: list[EmployeeResponse] = []
+    for emp in employees:
+        u, prof = lookup.get(emp.id, (None, None))
+        item = EmployeeResponse.model_validate(emp)
+        item.user_id = u.id if u else None
+        if prof:
+            item.photo_url = build_photo_url(prof.photo_key, prof.photo_updated_at)
+            item.bio = prof.bio
+            item.phone = prof.phone
+        results.append(item)
+    return results
+
+
+def serialize_employee(employee: Employee, db: Session) -> EmployeeResponse:
+    return serialize_employees([employee], db)[0]
+
+
+def build_user_response(user: User, db: Session) -> dict:
+    summary = build_profile_payload(user, db)
     return {
         "id": user.id,
         "email": user.email,
         "role": user.role,
         "is_active": user.is_active,
-        "employee_id": employee.id if employee else None,
-        "employee_name": employee.full_name if employee else None,
+        "employee_id": summary["employee_pk"],
+        "employee_name": summary["full_name"] if summary["employee_pk"] else None,
+        "full_name": summary["full_name"],
+        "designation": summary["designation"],
+        "photo_url": summary["photo_url"],
         "created_at": user.created_at,
         "updated_at": user.updated_at,
     }
@@ -1273,13 +1628,368 @@ def get_my_employee_profile(request: Request, db: Session = Depends(get_db)):
     if link:
         employee = db.query(Employee).filter(Employee.id == link.employee_id).first()
         if employee:
-            return employee
+            return serialize_employee(employee, db)
 
     email = str(request.state.user.get("email", "")).strip().lower()
     employee = db.query(Employee).filter(Employee.email == email).first()
     if not employee:
         raise HTTPException(status_code=404, detail="No employee profile is linked to this account")
-    return employee
+    return serialize_employee(employee, db)
+
+
+# ============================================================
+# GLOBAL USER PROFILE & PHOTO MANAGEMENT API
+# ============================================================
+
+@app.get("/profile/photos/{photo_key}")
+def get_profile_photo(
+    photo_key: str,
+    request: Request,
+    sig: Optional[str] = Query(default=None),
+):
+    safe_name = Path(photo_key).name
+    if safe_name != photo_key or not safe_name:
+        raise HTTPException(status_code=400, detail="Invalid photo key")
+
+    authorized = False
+    if sig and verify_photo_signature(safe_name, sig):
+        authorized = True
+    else:
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.lower().startswith("bearer "):
+            token = auth_header.split(" ", 1)[1].strip()
+            try:
+                decode_token(token)
+                authorized = True
+            except Exception:
+                authorized = False
+
+    if not authorized:
+        raise HTTPException(status_code=401, detail="Authentication required to access profile photo")
+
+    target = UPLOAD_DIR / safe_name
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Profile photo not found")
+
+    ext = target.suffix.lower()
+    media_type = (
+        "image/png" if ext == ".png"
+        else "image/webp" if ext == ".webp"
+        else "image/jpeg"
+    )
+    return FileResponse(
+        path=str(target),
+        media_type=media_type,
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
+
+
+@app.get("/profile/me", response_model=UserProfileResponse)
+def get_my_profile(request: Request, db: Session = Depends(get_db)):
+    user_id = int(request.state.user["sub"])
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return build_profile_payload(user, db)
+
+
+@app.put("/profile/me", response_model=UserProfileResponse)
+def update_my_profile(
+    payload: UserProfileUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    user_id = int(request.state.user["sub"])
+    role = request.state.user.get("role", "employee")
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    updates = payload.model_dump(exclude_unset=True)
+    allowed_fields = set(get_editable_fields_for_role(role)) - {"photo"}
+    disallowed = set(updates.keys()) - allowed_fields
+    if disallowed:
+        raise HTTPException(
+            status_code=403,
+            detail=f"You do not have permission to edit restricted profile field(s): {', '.join(sorted(disallowed))}",
+        )
+
+    profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+    if not profile:
+        profile = UserProfile(user_id=user.id)
+        db.add(profile)
+        db.flush()
+
+    emp = get_employee_for_user(user, db)
+
+    if "full_name" in updates:
+        clean_name = (updates["full_name"] or "").strip()
+        if not clean_name:
+            raise HTTPException(status_code=400, detail="Full name cannot be empty")
+        profile.full_name = clean_name
+        if emp and role in {"admin", "hr"}:
+            emp.full_name = clean_name
+
+    if "designation" in updates:
+        clean_desig = (updates["designation"] or "").strip()
+        profile.designation = clean_desig or None
+        if emp and role in {"admin", "hr"} and clean_desig:
+            emp.designation = clean_desig
+
+    if "department" in updates:
+        clean_dept = (updates["department"] or "").strip()
+        profile.department = clean_dept or None
+        if emp and role in {"admin", "hr"} and clean_dept:
+            emp.department = clean_dept
+
+    if "phone" in updates:
+        profile.phone = (updates["phone"] or "").strip() or None
+
+    if "location" in updates:
+        clean_loc = (updates["location"] or "").strip() or None
+        profile.location = clean_loc
+        if emp:
+            emp.location = clean_loc
+
+    if "bio" in updates:
+        profile.bio = (updates["bio"] or "").strip() or None
+
+    if "skills" in updates:
+        clean_skills = (updates["skills"] or "").strip() or None
+        profile.skills = clean_skills
+        if emp:
+            emp.skills = clean_skills
+
+    db.commit()
+    db.refresh(profile)
+    log_audit(
+        db,
+        request,
+        "PROFILE_UPDATED",
+        "User Profile",
+        target_type="UserProfile",
+        target_id=user.id,
+        details=f"Updated profile fields: {', '.join(sorted(updates.keys())) or 'none'}",
+    )
+    return build_profile_payload(user, db)
+
+
+@app.post("/profile/me/photo", response_model=UserProfileResponse)
+async def upload_my_profile_photo(
+    request: Request,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    user_id = int(request.state.user["sub"])
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    raw_bytes = await file.read(MAX_AVATAR_BYTES + 1)
+    ext = detect_image_extension(raw_bytes, file.content_type)
+
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    new_key = f"user_{user.id}_{uuid.uuid4().hex}{ext}"
+    dest = UPLOAD_DIR / new_key
+    dest.write_bytes(raw_bytes)
+
+    profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+    old_key = profile.photo_key if profile else None
+    if not profile:
+        profile = UserProfile(user_id=user.id)
+        db.add(profile)
+
+    now = datetime.utcnow()
+    profile.photo_key = new_key
+    profile.photo_updated_at = now
+    db.commit()
+    db.refresh(profile)
+
+    if old_key and old_key != new_key:
+        delete_photo_file(old_key)
+
+    log_audit(
+        db,
+        request,
+        "PROFILE_PHOTO_UPDATED",
+        "User Profile",
+        target_type="UserProfile",
+        target_id=user.id,
+        details=f"Uploaded profile photograph ({ext})",
+    )
+    return build_profile_payload(user, db)
+
+
+@app.delete("/profile/me/photo", response_model=UserProfileResponse)
+def delete_my_profile_photo(request: Request, db: Session = Depends(get_db)):
+    user_id = int(request.state.user["sub"])
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+    if profile and profile.photo_key:
+        old_key = profile.photo_key
+        profile.photo_key = None
+        profile.photo_updated_at = datetime.utcnow()
+        db.commit()
+        delete_photo_file(old_key)
+        log_audit(
+            db,
+            request,
+            "PROFILE_PHOTO_REMOVED",
+            "User Profile",
+            target_type="UserProfile",
+            target_id=user.id,
+            details="Removed profile photograph",
+        )
+
+    return build_profile_payload(user, db)
+
+
+@app.get("/profile/users/{target_user_id}", response_model=UserProfileResponse)
+def get_user_profile_by_id(
+    target_user_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    role = request.state.user.get("role")
+    current_uid = int(request.state.user["sub"])
+    target_user = db.query(User).filter(User.id == target_user_id).first()
+    if not target_user:
+        raise HTTPException(status_code=404, detail="User profile not found")
+
+    if role == "employee" and target_user.id != current_uid:
+        raise HTTPException(status_code=403, detail="Employees can only view their own profile")
+    if role == "manager" and target_user.id != current_uid:
+        target_emp = get_employee_for_user(target_user, db)
+        if not target_emp:
+            raise HTTPException(status_code=403, detail="Managers can only view direct reports")
+        ensure_manager_employee_access(request, target_emp.id, db, allow_self=True)
+
+    payload = build_profile_payload(target_user, db)
+    if target_user.id != current_uid:
+        payload["editable_fields"] = []
+    return payload
+
+
+@app.get("/profile/employees/{employee_pk}", response_model=UserProfileResponse)
+def get_employee_profile_view(
+    employee_pk: int,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    role = request.state.user.get("role")
+    emp = db.query(Employee).filter(Employee.id == employee_pk).first()
+    if not emp:
+        raise HTTPException(status_code=404, detail="Employee not found")
+
+    if role == "employee":
+        linked_id = get_linked_employee_id(request, db)
+        if linked_id != emp.id:
+            raise HTTPException(status_code=403, detail="Employees can only view their own profile")
+    elif role == "manager":
+        ensure_manager_employee_access(request, emp.id, db, allow_self=True)
+
+    lookup = _employee_profile_lookup([emp], db)
+    u, prof = lookup.get(emp.id, (None, None))
+    if u:
+        payload = build_profile_payload(u, db)
+        if role not in {"admin", "hr"} and int(request.state.user["sub"]) != u.id:
+            payload["editable_fields"] = []
+        return payload
+
+    return {
+        "user_id": 0,
+        "email": emp.email,
+        "role": "employee",
+        "is_active": emp.is_active,
+        "full_name": emp.full_name,
+        "designation": emp.designation,
+        "department": emp.department,
+        "employee_pk": emp.id,
+        "employee_id": emp.employee_id,
+        "manager": emp.manager,
+        "date_of_joining": (
+            emp.date_of_joining.date() if isinstance(emp.date_of_joining, datetime) else emp.date_of_joining
+        ),
+        "employment_type": emp.employment_type,
+        "status": emp.status,
+        "phone": prof.phone if prof else None,
+        "location": emp.location,
+        "bio": prof.bio if prof else None,
+        "skills": emp.skills,
+        "photo_url": build_photo_url(prof.photo_key, prof.photo_updated_at) if prof else None,
+        "photo_updated_at": prof.photo_updated_at if prof else None,
+        "updated_at": emp.updated_at,
+        "editable_fields": ["full_name", "designation", "department", "phone", "location", "bio", "skills"] if role in {"admin", "hr"} else [],
+    }
+
+
+@app.put("/profile/employees/{employee_pk}", response_model=UserProfileResponse)
+def update_employee_profile_by_hr(
+    employee_pk: int,
+    payload: UserProfileUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    role = request.state.user.get("role")
+    if role not in {"admin", "hr"}:
+        raise HTTPException(status_code=403, detail="Only HR and administrators can update employee profiles")
+
+    emp = db.query(Employee).filter(Employee.id == employee_pk).first()
+    if not emp:
+        raise HTTPException(status_code=404, detail="Employee not found")
+
+    updates = payload.model_dump(exclude_unset=True)
+    if "full_name" in updates:
+        clean_name = (updates["full_name"] or "").strip()
+        if not clean_name:
+            raise HTTPException(status_code=400, detail="Full name cannot be empty")
+        emp.full_name = clean_name
+    if "designation" in updates and (updates["designation"] or "").strip():
+        emp.designation = updates["designation"].strip()
+    if "department" in updates and (updates["department"] or "").strip():
+        emp.department = updates["department"].strip()
+    if "location" in updates:
+        emp.location = (updates["location"] or "").strip() or None
+    if "skills" in updates:
+        emp.skills = (updates["skills"] or "").strip() or None
+
+    lookup = _employee_profile_lookup([emp], db)
+    u, prof = lookup.get(emp.id, (None, None))
+    if u:
+        if not prof:
+            prof = UserProfile(user_id=u.id)
+            db.add(prof)
+            db.flush()
+        if "full_name" in updates:
+            prof.full_name = emp.full_name
+        if "designation" in updates:
+            prof.designation = emp.designation
+        if "department" in updates:
+            prof.department = emp.department
+        if "phone" in updates:
+            prof.phone = (updates["phone"] or "").strip() or None
+        if "location" in updates:
+            prof.location = emp.location
+        if "bio" in updates:
+            prof.bio = (updates["bio"] or "").strip() or None
+        if "skills" in updates:
+            prof.skills = emp.skills
+
+    db.commit()
+    db.refresh(emp)
+    log_audit(
+        db,
+        request,
+        "EMPLOYEE_PROFILE_UPDATED",
+        "Employees",
+        target_type="Employee",
+        target_id=emp.id,
+        details=f"Updated profile for {emp.full_name} ({emp.employee_id})",
+    )
+    return get_employee_profile_view(employee_pk, request, db)
 
 
 # ============================================================
@@ -1323,6 +2033,7 @@ def serialize_goals(goals: list[PerformanceGoal], db: Session) -> list[Performan
     emp_ids = {g.employee_id for g in goals}
     emp_rows = db.query(Employee).filter(Employee.id.in_(emp_ids)).all()
     emp_map = {emp.id: emp for emp in emp_rows}
+    prof_lookup = _employee_profile_lookup(emp_rows, db)
     results: list[PerformanceGoalResponse] = []
     for goal in goals:
         emp = emp_map.get(goal.employee_id)
@@ -1330,6 +2041,9 @@ def serialize_goals(goals: list[PerformanceGoal], db: Session) -> list[Performan
         if emp:
             item.employee_name = emp.full_name
             item.employee_code = emp.employee_id
+            _, prof = prof_lookup.get(emp.id, (None, None))
+            if prof:
+                item.employee_photo_url = build_photo_url(prof.photo_key, prof.photo_updated_at)
         results.append(item)
     return results
 
@@ -2335,6 +3049,10 @@ def get_onboarding_plans(
 
     plans = query.all()
     results = []
+    plan_emps = [db.query(Employee).filter(Employee.id == p.employee_id).first() for p in plans]
+    valid_emps = [e for e in plan_emps if e is not None]
+    prof_lookup = _employee_profile_lookup(valid_emps, db)
+    emp_by_id = {e.id: e for e in valid_emps}
 
     for plan in plans:
         tasks = (
@@ -2343,7 +3061,8 @@ def get_onboarding_plans(
             .order_by(OnboardingTask.due_day.asc(), OnboardingTask.id.asc())
             .all()
         )
-        emp = db.query(Employee).filter(Employee.id == plan.employee_id).first()
+        emp = emp_by_id.get(plan.employee_id)
+        _, prof = prof_lookup.get(plan.employee_id, (None, None))
 
         plan_dict = {
             "id": plan.id,
@@ -2364,6 +3083,7 @@ def get_onboarding_plans(
             "tasks": tasks,
             "employee_name": emp.full_name if emp else f"Employee #{plan.employee_id}",
             "employee_email": emp.email if emp else "",
+            "employee_photo_url": build_photo_url(prof.photo_key, prof.photo_updated_at) if prof else None,
         }
         results.append(plan_dict)
 
@@ -3219,6 +3939,26 @@ def health():
     }
 
 
+@app.get("/health/ready")
+def health_ready(db: Session = Depends(get_db)):
+    try:
+        db.execute(text("SELECT 1"))
+        return {
+            "status": "ready",
+            "service": "HumaveliOS",
+            "database": "connected",
+        }
+    except Exception:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "unavailable",
+                "service": "HumaveliOS",
+                "database": "error",
+            },
+        )
+
+
 # ============================================================
 # PUBLIC DEMO REQUESTS
 # ============================================================
@@ -3346,12 +4086,12 @@ def get_manager_workspace(
         pass
 
     team_list = [
-        EmployeeResponse.model_validate(emp).model_dump()
-        for emp in sorted(direct_reports, key=lambda e: e.full_name.lower())
+        item.model_dump()
+        for item in serialize_employees(sorted(direct_reports, key=lambda e: e.full_name.lower()), db)
     ]
 
     return {
-        "manager_profile": EmployeeResponse.model_validate(own_emp).model_dump() if own_emp else None,
+        "manager_profile": serialize_employee(own_emp, db).model_dump() if own_emp else None,
         "team_count": len(direct_ids),
         "team_members": team_list,
         "team_goals_summary": goals_summary,
@@ -3400,7 +4140,7 @@ def get_employees(
         .all()
     )
 
-    return employees
+    return serialize_employees(employees, db)
 
 
 # ============================================================
@@ -3494,10 +4234,11 @@ def search_employees(
             Employee.is_active == is_active
         )
 
-    return (
+    return serialize_employees(
         query
         .order_by(Employee.id)
-        .all()
+        .all(),
+        db,
     )
 
 
@@ -3553,7 +4294,7 @@ def get_employee(
             detail="Employee not found",
         )
 
-    return employee
+    return serialize_employee(employee, db)
 
 
 # ============================================================
@@ -3710,7 +4451,7 @@ def create_employee(
         actor_email="system",
     )
 
-    return employee
+    return serialize_employee(employee, db)
 
 
 # ============================================================
@@ -3868,7 +4609,7 @@ def update_employee(
         details=f"Updated employee {employee.full_name} ({employee.employee_id})",
     )
 
-    return employee
+    return serialize_employee(employee, db)
 
 
 # ============================================================

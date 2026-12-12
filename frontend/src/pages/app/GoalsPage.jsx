@@ -1,17 +1,30 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AlertCircle,
   Calendar,
-  CheckCircle2,
   Clock,
   Eye,
+  Filter,
   Plus,
   RefreshCw,
   SlidersHorizontal,
   Target,
   Trash2,
-  X,
+  Users,
 } from 'lucide-react';
+import {
+  AlertBanner,
+  Drawer,
+  EmptyPanel,
+  FilterChip,
+  LoadingPanel,
+  Modal,
+  PageHeader,
+  PersonCell,
+  ResetFiltersButton,
+  SearchInput,
+  StatusBadge,
+  ViewTabs,
+} from '../../components/workspace/WorkspaceUI';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 
@@ -25,19 +38,19 @@ const GOAL_STATUSES = [
 
 const GOAL_PRIORITIES = ['Low', 'Medium', 'High'];
 
-function getStatusPillClass(status) {
+function getStatusTone(status) {
   switch (status) {
     case 'Completed':
-      return 'status-pill--success';
+      return 'success';
     case 'In Progress':
-      return 'status-pill--info';
+      return 'info';
     case 'Under Review':
-      return 'status-pill--warning';
+      return 'warning';
     case 'On Hold':
-      return 'status-pill--danger';
+      return 'danger';
     case 'Not Started':
     default:
-      return 'status-pill--neutral';
+      return 'neutral';
   }
 }
 
@@ -79,6 +92,9 @@ export function GoalsPage() {
   const [employees, setEmployees] = useState([]);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [viewMode, setViewMode] = useState('table');
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -158,6 +174,34 @@ export function GoalsPage() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  const resolveEmployeeLabel = useCallback(
+    (goal) => {
+      if (goal.employee_name) {
+        return goal.employee_code ? `${goal.employee_name} (${goal.employee_code})` : goal.employee_name;
+      }
+      const emp = employeeMap.get(goal.employee_id);
+      if (emp) {
+        return emp.employee_id ? `${emp.full_name} (${emp.employee_id})` : emp.full_name;
+      }
+      return `Employee #${goal.employee_id}`;
+    },
+    [employeeMap]
+  );
+
+  const filteredGoals = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return goals;
+    return goals.filter((g) => {
+      const empLabel = resolveEmployeeLabel(g).toLowerCase();
+      return (
+        (g.title || '').toLowerCase().includes(q) ||
+        (g.category || '').toLowerCase().includes(q) ||
+        (g.description || '').toLowerCase().includes(q) ||
+        (!isEmployee && empLabel.includes(q))
+      );
+    });
+  }, [goals, searchQuery, resolveEmployeeLabel, isEmployee]);
 
   const loadGoalHistory = useCallback(
     async (goalId) => {
@@ -288,56 +332,36 @@ export function GoalsPage() {
     }
   };
 
-  const resolveEmployeeLabel = (goal) => {
-    if (goal.employee_name) {
-      return goal.employee_code ? `${goal.employee_name} (${goal.employee_code})` : goal.employee_name;
-    }
-    const emp = employeeMap.get(goal.employee_id);
-    if (emp) {
-      return emp.employee_id ? `${emp.full_name} (${emp.employee_id})` : emp.full_name;
-    }
-    return `Employee #${goal.employee_id}`;
-  };
+  const hasFilters = statusFilter !== 'All' || (canCreate && selectedEmployeeId !== 'All') || searchQuery.trim() !== '';
 
   return (
     <>
-      <div className="app-page-header">
-        <div>
-          <h1 className="app-page-title">
-            {isEmployee ? 'My Goals' : role === 'manager' ? 'Team Goals' : 'Performance & Goals'}
-          </h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
-            {isEmployee
-              ? 'View your assigned performance goals, timelines and current status.'
-              : 'Manage employee performance goals, review progress and update goal statuses.'}
-          </p>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={loadData} disabled={loading}>
-            <RefreshCw size={14} />
-            <span>Refresh</span>
-          </button>
-          {canCreate && employees.length > 0 && (
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => setModalOpen(true)}>
-              <Plus size={14} />
-              <span>New Goal</span>
+      <PageHeader
+        title={isEmployee ? 'My Goals' : role === 'manager' ? 'Team Goals' : 'Performance & Goals'}
+        count={filteredGoals.length}
+        subtitle={
+          isEmployee
+            ? 'View your assigned performance goals, timelines and current status.'
+            : 'Manage employee performance goals, review progress and update goal statuses.'
+        }
+        actions={
+          <>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={loadData} disabled={loading}>
+              <RefreshCw size={13} />
+              <span>Refresh</span>
             </button>
-          )}
-        </div>
-      </div>
+            {canCreate && employees.length > 0 && (
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setModalOpen(true)}>
+                <Plus size={14} />
+                <span>New Goal</span>
+              </button>
+            )}
+          </>
+        }
+      />
 
-      {error && (
-        <div className="app-alert app-alert--error" role="alert">
-          <AlertCircle size={16} />
-          <span>{error}</span>
-        </div>
-      )}
-      {notice && (
-        <div className="app-alert app-alert--success" role="status">
-          <CheckCircle2 size={16} />
-          <span>{notice}</span>
-        </div>
-      )}
+      <AlertBanner tone="error" message={error} />
+      <AlertBanner tone="success" message={notice} />
 
       {summary && (
         <div className="app-kpi-grid">
@@ -368,117 +392,205 @@ export function GoalsPage() {
         </div>
       )}
 
-      <div className="app-toolbar">
-        {canCreate && (
-          <select
-            className="form-select"
-            style={{ width: 'auto', minWidth: 220 }}
-            aria-label="Filter by employee"
-            value={selectedEmployeeId}
-            onChange={(e) => setSelectedEmployeeId(e.target.value)}
-          >
-            <option value="All">All employees</option>
-            {employees.map((emp) => (
-              <option key={emp.id} value={String(emp.id)}>
-                {emp.full_name} ({emp.employee_id})
-              </option>
-            ))}
-          </select>
-        )}
+      <div className="ws-controls-bar">
+        <div className="ws-filter-bar">
+          <ViewTabs
+            value={viewMode}
+            onChange={setViewMode}
+            options={[
+              { id: 'table', label: 'Table' },
+              { id: 'board', label: 'Board' },
+              { id: 'list', label: 'List' },
+            ]}
+          />
 
-        <select
-          className="form-select"
-          style={{ width: 'auto', minWidth: 170 }}
-          aria-label="Filter by goal status"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-        >
-          <option value="All">All statuses</option>
-          {GOAL_STATUSES.map((s) => (
-            <option key={s} value={s}>{s}</option>
-          ))}
-        </select>
+          {canCreate && (
+            <FilterChip icon={Users} label="Employee">
+              <select
+                aria-label="Filter by employee"
+                value={selectedEmployeeId}
+                onChange={(e) => setSelectedEmployeeId(e.target.value)}
+              >
+                <option value="All">All employees</option>
+                {employees.map((emp) => (
+                  <option key={emp.id} value={String(emp.id)}>
+                    {emp.full_name} ({emp.employee_id})
+                  </option>
+                ))}
+              </select>
+            </FilterChip>
+          )}
+
+          <FilterChip icon={Filter} label="Status">
+            <select
+              aria-label="Filter by goal status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+            >
+              <option value="All">All</option>
+              {GOAL_STATUSES.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+          </FilterChip>
+
+          {hasFilters && (
+            <ResetFiltersButton
+              onClick={() => {
+                setStatusFilter('All');
+                setSelectedEmployeeId('All');
+                setSearchQuery('');
+              }}
+            />
+          )}
+        </div>
+
+        <SearchInput
+          value={searchQuery}
+          onChange={setSearchQuery}
+          placeholder={isEmployee ? 'Search goal title or category...' : 'Search goal, employee, category...'}
+        />
       </div>
 
       {loading ? (
-        <div className="surface-card" style={{ padding: '2rem', color: 'var(--text-secondary)' }}>
-          Loading {isEmployee ? 'your goals' : 'performance goals'}...
-        </div>
-      ) : goals.length === 0 ? (
-        <div className="app-empty-state">
-          <Target size={28} color="var(--brand-primary)" />
-          <strong>{isEmployee ? 'No goals assigned yet' : 'No goals found'}</strong>
-          <p style={{ fontSize: '0.9rem', maxWidth: 420 }}>
-            {isEmployee
-              ? statusFilter !== 'All'
-                ? 'No assigned goals match the selected status filter.'
+        <LoadingPanel message={`Loading ${isEmployee ? 'your goals' : 'performance goals'}...`} />
+      ) : filteredGoals.length === 0 ? (
+        <EmptyPanel
+          icon={Target}
+          title={isEmployee ? 'No goals assigned yet' : 'No goals found'}
+          description={
+            isEmployee
+              ? statusFilter !== 'All' || searchQuery.trim()
+                ? 'No assigned goals match your active search or status filter.'
                 : 'Goals assigned to your employee account by HR or your manager will appear here.'
-              : 'Assign a new goal or clear your active employee/status filters.'}
-          </p>
+              : 'Assign a new goal or clear your active employee/status filters.'
+          }
+        />
+      ) : viewMode === 'board' ? (
+        <div className="ws-board-grid">
+          {GOAL_STATUSES.filter((s) => statusFilter === 'All' || statusFilter === s).map((status) => {
+            const items = filteredGoals.filter((g) => g.status === status);
+            return (
+              <div key={status} className="ws-board-col">
+                <div className="ws-board-col-header">
+                  <StatusBadge label={status} tone={getStatusTone(status)} />
+                  <span className="ws-header-count" style={{ fontSize: '0.78rem' }}>{items.length}</span>
+                </div>
+                {items.length === 0 ? (
+                  <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', padding: '0.4rem 0.25rem' }}>
+                    No goals
+                  </div>
+                ) : (
+                  items.map((g) => (
+                    <div key={g.id} className="ws-board-card">
+                      <div style={{ fontWeight: 600, fontSize: '0.85rem' }}>{g.title}</div>
+                      {!isEmployee && (
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                          {resolveEmployeeLabel(g)}
+                        </div>
+                      )}
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                        <span>{g.category}</span>
+                        <span style={{ fontFamily: 'var(--font-mono)' }}>{g.progress}%</span>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.2rem' }}>
+                        <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                          Due {formatDateValue(g.due_date, '—')}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          style={{ height: 26, fontSize: '0.74rem', padding: '0 0.5rem' }}
+                          onClick={() => openGoalDetails(g)}
+                        >
+                          {isHrOrAdmin ? 'Manage' : 'Details'}
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : viewMode === 'list' ? (
+        <div className="ws-list-stack">
+          {filteredGoals.map((g) => (
+            <div key={g.id} className="ws-list-row">
+              <div>
+                <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>{g.title}</div>
+                <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                  {!isEmployee ? `${resolveEmployeeLabel(g)} · ` : ''}
+                  {g.category} · Cycle {g.cycle} · Target {formatDateValue(g.due_date, 'No due date')}
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                  {g.progress}%
+                </span>
+                <StatusBadge label={g.status} tone={getStatusTone(g.status)} />
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => openGoalDetails(g)}>
+                  {isHrOrAdmin ? <SlidersHorizontal size={13} /> : <Eye size={13} />}
+                  <span>{isHrOrAdmin ? 'Manage Status' : 'View Details'}</span>
+                </button>
+              </div>
+            </div>
+          ))}
         </div>
       ) : (
         <div className="data-table-wrap">
           <table className="data-table">
             <thead>
               <tr>
-                <th>Goal</th>
-                {!isEmployee && <th>Employee</th>}
+                <th><span className="ws-th-inner"><Target size={13} /> Goal</span></th>
+                {!isEmployee && <th><span className="ws-th-inner"><Users size={13} /> Employee</span></th>}
                 <th>Priority</th>
-                <th>Assigned &amp; Target Date</th>
+                <th><span className="ws-th-inner"><Calendar size={13} /> Assigned &amp; Target</span></th>
                 <th>Progress</th>
                 <th>Status</th>
-                <th>Actions</th>
+                <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {goals.map((g) => (
+              {filteredGoals.map((g) => (
                 <tr key={g.id}>
                   <td>
                     <div style={{ fontWeight: 600 }}>{g.title}</div>
-                    <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                    <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
                       {g.category} · Cycle {g.cycle}
                     </div>
-                    {g.description && (
-                      <div
-                        style={{
-                          fontSize: '0.78rem',
-                          color: 'var(--text-secondary)',
-                          marginTop: '0.2rem',
-                          maxWidth: 340,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {g.description}
-                      </div>
-                    )}
                   </td>
 
                   {!isEmployee && (
-                    <td style={{ fontSize: '0.84rem', fontWeight: 500 }}>
-                      {resolveEmployeeLabel(g)}
+                    <td>
+                      <PersonCell
+                        name={g.employee_name || resolveEmployeeLabel(g)}
+                        subtitle={g.employee_code || undefined}
+                        photoUrl={g.employee_photo_url}
+                      />
                     </td>
                   )}
 
                   <td>
-                    <span className={`status-pill ${g.priority === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
-                      {g.priority}
-                    </span>
+                    <StatusBadge
+                      label={g.priority}
+                      tone={g.priority === 'High' ? 'high' : g.priority === 'Low' ? 'neutral' : 'info'}
+                      dot={false}
+                    />
                   </td>
 
-                  <td style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                  <td style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
                     <div>Assigned: {formatDateValue(g.created_at)}</div>
                     <div>Target: {formatDateValue(g.due_date, 'No due date')}</div>
                   </td>
 
                   <td>
                     {isEmployee ? (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', minWidth: 120 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 110 }}>
                         <div
                           style={{
                             flex: 1,
-                            height: 7,
+                            height: 6,
                             borderRadius: 999,
                             background: 'var(--bg-surface-subtle)',
                             overflow: 'hidden',
@@ -493,12 +605,12 @@ export function GoalsPage() {
                             }}
                           />
                         </div>
-                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.8rem', minWidth: 36 }}>
+                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.78rem', minWidth: 34 }}>
                           {g.progress}%
                         </span>
                       </div>
                     ) : (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
                         <input
                           type="range"
                           min={0}
@@ -514,7 +626,7 @@ export function GoalsPage() {
                             )
                           }
                         />
-                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.8rem', minWidth: 36 }}>
+                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.78rem', minWidth: 34 }}>
                           {g.progress}%
                         </span>
                       </div>
@@ -525,7 +637,7 @@ export function GoalsPage() {
                     {role === 'manager' ? (
                       <select
                         className="form-select"
-                        style={{ padding: '0.35rem 0.5rem', fontSize: '0.82rem', width: 'auto' }}
+                        style={{ height: 30, padding: '0 0.45rem', fontSize: '0.8rem', width: 'auto' }}
                         aria-label={`Status for ${g.title}`}
                         value={g.status}
                         onChange={(e) =>
@@ -541,14 +653,12 @@ export function GoalsPage() {
                         ))}
                       </select>
                     ) : (
-                      <span className={`status-pill ${getStatusPillClass(g.status)}`}>
-                        {g.status}
-                      </span>
+                      <StatusBadge label={g.status} tone={getStatusTone(g.status)} />
                     )}
                   </td>
 
                   <td>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '0.25rem' }}>
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
@@ -560,12 +670,12 @@ export function GoalsPage() {
                       {canCreate && (
                         <button
                           type="button"
-                          className="btn btn-ghost btn-sm"
+                          className="ws-icon-btn ws-icon-btn--ghost ws-icon-btn--danger"
                           onClick={() => handleDelete(g)}
                           title="Delete goal"
                           aria-label={`Delete ${g.title}`}
                         >
-                          <Trash2 size={14} color="var(--status-danger)" />
+                          <Trash2 size={14} />
                         </button>
                       )}
                     </div>
@@ -577,56 +687,47 @@ export function GoalsPage() {
         </div>
       )}
 
-      {selectedGoal && (
-        <div className="modal-backdrop" onClick={closeGoalDetails}>
-          <div
-            className="modal-panel"
-            style={{ maxWidth: 560, display: 'grid', gap: '1rem' }}
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-label="Goal details"
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem' }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.4rem' }}>
-                  <span className={`status-pill ${getStatusPillClass(selectedGoal.status)}`}>
-                    {selectedGoal.status}
-                  </span>
-                  <span className={`status-pill ${selectedGoal.priority === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
-                    {selectedGoal.priority} Priority
-                  </span>
-                </div>
-                <h2 style={{ fontSize: '1.28rem', lineHeight: 1.3 }}>{selectedGoal.title}</h2>
-                {!isEmployee && (
-                  <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-                    Assigned to: {resolveEmployeeLabel(selectedGoal)}
-                  </p>
-                )}
-              </div>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={closeGoalDetails}
-                aria-label="Close goal details"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            {modalError && (
-              <div className="app-alert app-alert--error" role="alert">
-                <AlertCircle size={15} />
-                <span>{modalError}</span>
-              </div>
-            )}
+      {/* Goal Details & HR Status Slide-Over Drawer */}
+      <Drawer
+        open={Boolean(selectedGoal)}
+        onClose={closeGoalDetails}
+        title={selectedGoal?.title || 'Goal Details'}
+        subtitle={
+          selectedGoal && !isEmployee
+            ? `Assigned to: ${resolveEmployeeLabel(selectedGoal)}`
+            : selectedGoal
+              ? `${selectedGoal.category} · Cycle ${selectedGoal.cycle}`
+              : ''
+        }
+        badges={
+          selectedGoal && (
+            <>
+              <StatusBadge label={selectedGoal.status} tone={getStatusTone(selectedGoal.status)} />
+              <StatusBadge
+                label={`${selectedGoal.priority} Priority`}
+                tone={selectedGoal.priority === 'High' ? 'high' : 'info'}
+                dot={false}
+              />
+            </>
+          )
+        }
+        footer={
+          <button type="button" className="btn btn-secondary btn-sm" onClick={closeGoalDetails}>
+            Close
+          </button>
+        }
+      >
+        {selectedGoal && (
+          <>
+            <AlertBanner tone="error" message={modalError} />
 
             <div
               style={{
-                padding: '0.9rem 1rem',
-                borderRadius: 'var(--radius-sm)',
+                padding: '0.85rem 0.95rem',
+                borderRadius: 8,
                 background: 'var(--bg-page)',
                 border: '1px solid var(--border-subtle)',
-                fontSize: '0.9rem',
+                fontSize: '0.85rem',
                 color: 'var(--text-secondary)',
                 lineHeight: 1.55,
               }}
@@ -637,28 +738,28 @@ export function GoalsPage() {
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-                gap: '0.75rem',
-                fontSize: '0.84rem',
+                gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                gap: '0.85rem',
+                fontSize: '0.83rem',
               }}
             >
               <div>
-                <div className="kpi-tile-label">Category</div>
+                <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Category</div>
                 <div style={{ fontWeight: 600, marginTop: '0.15rem' }}>{selectedGoal.category}</div>
               </div>
               <div>
-                <div className="kpi-tile-label">Cycle</div>
+                <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Cycle</div>
                 <div style={{ fontWeight: 600, marginTop: '0.15rem' }}>{selectedGoal.cycle}</div>
               </div>
               <div>
-                <div className="kpi-tile-label">Assigned Date</div>
+                <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Assigned Date</div>
                 <div style={{ fontWeight: 600, marginTop: '0.15rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
                   <Calendar size={13} />
                   <span>{formatDateValue(selectedGoal.created_at)}</span>
                 </div>
               </div>
               <div>
-                <div className="kpi-tile-label">Target Date</div>
+                <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Target Date</div>
                 <div style={{ fontWeight: 600, marginTop: '0.15rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
                   <Clock size={13} />
                   <span>{formatDateValue(selectedGoal.due_date, 'No due date')}</span>
@@ -667,13 +768,13 @@ export function GoalsPage() {
             </div>
 
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', marginBottom: '0.35rem' }}>
-                <span className="kpi-tile-label">Progress</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', marginBottom: '0.35rem' }}>
+                <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Progress</span>
                 <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 600 }}>{selectedGoal.progress}%</span>
               </div>
               <div
                 style={{
-                  height: 8,
+                  height: 7,
                   borderRadius: 999,
                   background: 'var(--bg-surface-subtle)',
                   overflow: 'hidden',
@@ -693,17 +794,17 @@ export function GoalsPage() {
               <form
                 onSubmit={handleSaveStatus}
                 style={{
-                  paddingTop: '0.9rem',
+                  paddingTop: '0.85rem',
                   borderTop: '1px solid var(--border-subtle)',
                   display: 'grid',
-                  gap: '0.75rem',
+                  gap: '0.8rem',
                 }}
               >
                 <div className="form-field">
                   <label htmlFor="hr-goal-status-select" className="form-label">
                     Update Goal Status
                   </label>
-                  <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                     <select
                       id="hr-goal-status-select"
                       className="form-select"
@@ -726,13 +827,15 @@ export function GoalsPage() {
                 </div>
 
                 <div style={{ display: 'grid', gap: '0.4rem' }}>
-                  <div className="kpi-tile-label">Status Audit History</div>
+                  <div style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                    Status Audit History
+                  </div>
                   {historyLoading ? (
-                    <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>Loading audit history...</div>
+                    <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Loading audit history...</div>
                   ) : goalHistory.length === 0 ? (
-                    <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>No status changes recorded yet.</div>
+                    <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>No status changes recorded yet.</div>
                   ) : (
-                    <div style={{ display: 'grid', gap: '0.35rem', maxHeight: 150, overflowY: 'auto' }}>
+                    <div style={{ display: 'grid', gap: '0.35rem', maxHeight: 180, overflowY: 'auto' }}>
                       {goalHistory.map((item) => {
                         const parsed = parseHistoryDetails(item.details);
                         return (
@@ -740,7 +843,7 @@ export function GoalsPage() {
                             key={item.id}
                             style={{
                               padding: '0.5rem 0.65rem',
-                              borderRadius: 'var(--radius-xs)',
+                              borderRadius: 7,
                               background: 'var(--bg-page)',
                               border: '1px solid var(--border-subtle)',
                               fontSize: '0.78rem',
@@ -762,107 +865,97 @@ export function GoalsPage() {
                 </div>
               </form>
             )}
+          </>
+        )}
+      </Drawer>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button type="button" className="btn btn-secondary" onClick={closeGoalDetails}>
-                Close
-              </button>
+      <Modal
+        open={modalOpen && canCreate}
+        onClose={() => setModalOpen(false)}
+        title="Create Performance Goal"
+        subtitle="Assign a goal with cycle, target date and priority."
+      >
+        <form onSubmit={handleCreate} style={{ display: 'grid', gap: '0.85rem' }}>
+          <div className="form-field">
+            <label className="form-label">Employee *</label>
+            <select
+              className="form-select"
+              value={form.employee_id}
+              onChange={(e) => setForm({ ...form, employee_id: e.target.value })}
+            >
+              {employees.map((emp) => (
+                <option key={emp.id} value={emp.id}>
+                  {emp.full_name} ({emp.department})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="form-field">
+            <label className="form-label">Goal Title *</label>
+            <input
+              className="form-input"
+              required
+              value={form.title}
+              onChange={(e) => setForm({ ...form, title: e.target.value })}
+            />
+          </div>
+          <div className="form-field">
+            <label className="form-label">Description</label>
+            <textarea
+              className="form-textarea"
+              rows={3}
+              placeholder="Describe expected outcomes and success criteria..."
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+            />
+          </div>
+          <div className="form-grid-2">
+            <div className="form-field">
+              <label className="form-label">Category</label>
+              <input
+                className="form-input"
+                value={form.category}
+                onChange={(e) => setForm({ ...form, category: e.target.value })}
+              />
+            </div>
+            <div className="form-field">
+              <label className="form-label">Cycle</label>
+              <input
+                className="form-input"
+                value={form.cycle}
+                onChange={(e) => setForm({ ...form, cycle: e.target.value })}
+              />
             </div>
           </div>
-        </div>
-      )}
-
-      {modalOpen && canCreate && (
-        <div className="modal-backdrop" onClick={() => setModalOpen(false)}>
-          <div className="modal-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Create goal">
-            <h2 style={{ fontSize: '1.3rem', marginBottom: '1rem' }}>Create Performance Goal</h2>
-            <form onSubmit={handleCreate} style={{ display: 'grid', gap: '0.9rem' }}>
-              <div className="form-field">
-                <label className="form-label">Employee *</label>
-                <select
-                  className="form-select"
-                  value={form.employee_id}
-                  onChange={(e) => setForm({ ...form, employee_id: e.target.value })}
-                >
-                  {employees.map((emp) => (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.full_name} ({emp.department})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="form-field">
-                <label className="form-label">Goal Title *</label>
-                <input
-                  className="form-input"
-                  required
-                  value={form.title}
-                  onChange={(e) => setForm({ ...form, title: e.target.value })}
-                />
-              </div>
-              <div className="form-field">
-                <label className="form-label">Description</label>
-                <textarea
-                  className="form-textarea"
-                  rows={3}
-                  placeholder="Describe expected outcomes and success criteria..."
-                  value={form.description}
-                  onChange={(e) => setForm({ ...form, description: e.target.value })}
-                />
-              </div>
-              <div className="form-grid-2">
-                <div className="form-field">
-                  <label className="form-label">Category</label>
-                  <input
-                    className="form-input"
-                    value={form.category}
-                    onChange={(e) => setForm({ ...form, category: e.target.value })}
-                  />
-                </div>
-                <div className="form-field">
-                  <label className="form-label">Cycle</label>
-                  <input
-                    className="form-input"
-                    value={form.cycle}
-                    onChange={(e) => setForm({ ...form, cycle: e.target.value })}
-                  />
-                </div>
-              </div>
-              <div className="form-grid-2">
-                <div className="form-field">
-                  <label className="form-label">Due Date</label>
-                  <input
-                    type="date"
-                    className="form-input"
-                    value={form.due_date}
-                    onChange={(e) => setForm({ ...form, due_date: e.target.value })}
-                  />
-                </div>
-                <div className="form-field">
-                  <label className="form-label">Priority</label>
-                  <select
-                    className="form-select"
-                    value={form.priority}
-                    onChange={(e) => setForm({ ...form, priority: e.target.value })}
-                  >
-                    {GOAL_PRIORITIES.map((p) => (
-                      <option key={p} value={p}>{p}</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>
-                  Cancel
-                </button>
-                <button type="submit" className="btn btn-primary" disabled={saving}>
-                  {saving ? 'Creating...' : 'Create Goal'}
-                </button>
-              </div>
-            </form>
+          <div className="form-grid-2">
+            <div className="form-field">
+              <label className="form-label">Due Date</label>
+              <input
+                type="date"
+                className="form-input"
+                value={form.due_date}
+                onChange={(e) => setForm({ ...form, due_date: e.target.value })}
+              />
+            </div>
+            <div className="form-field">
+              <label className="form-label">Priority</label>
+              <select
+                className="form-select"
+                value={form.priority}
+                onChange={(e) => setForm({ ...form, priority: e.target.value })}
+              >
+                {GOAL_PRIORITIES.map((p) => (
+                  <option key={p} value={p}>{p}</option>
+                ))}
+              </select>
+            </div>
           </div>
-        </div>
-      )}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.25rem' }}>
+            <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Creating...' : 'Create Goal'}</button>
+          </div>
+        </form>
+      </Modal>
     </>
   );
 }

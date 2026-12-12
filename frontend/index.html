@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -8,7 +8,7 @@
       name="description"
       content="One intelligent workspace for managing employees, recruitment, onboarding and workforce performance — with the clarity to know what needs attention next."
     />
-    <meta name="theme-color" content="#F6F4F8" />
+    <meta name="theme-color" content="#07070B" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="HumaveliOS" />
     <meta property="og:title" content="HumaveliOS — People operations. Without the friction." />
@@ -26,13 +26,8 @@
     <script>
       (function () {
         try {
-          var saved = localStorage.getItem('humavelios-theme');
-          var theme =
-            saved === 'dark' || saved === 'light'
-              ? saved
-              : window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
-                ? 'dark'
-                : 'light';
+          var saved = localStorage.getItem('humavelios-theme-v2');
+          var theme = saved === 'light' || saved === 'dark' ? saved : 'dark';
           document.documentElement.setAttribute('data-theme', theme);
         } catch (e) {}
       })();

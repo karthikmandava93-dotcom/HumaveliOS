@@ -1,20 +1,18 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 
 const ThemeContext = createContext({
-  theme: 'light',
+  theme: 'dark',
   toggleTheme: () => {},
   setTheme: () => {},
 });
 
-const STORAGE_KEY = 'humavelios-theme';
+const STORAGE_KEY = 'humavelios-theme-v2';
 
 function getInitialTheme() {
-  if (typeof window === 'undefined') return 'light';
+  if (typeof window === 'undefined') return 'dark';
   const saved = window.localStorage.getItem(STORAGE_KEY);
   if (saved === 'light' || saved === 'dark') return saved;
-  return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
-    ? 'dark'
-    : 'light';
+  return 'dark';
 }
 
 export function ThemeProvider({ children }) {
@@ -30,14 +28,14 @@ export function ThemeProvider({ children }) {
     }
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', theme === 'dark' ? '#0B0C18' : '#F6F4F8');
+      metaTheme.setAttribute('content', theme === 'dark' ? '#07070B' : '#F6F4F8');
     }
   }, [theme]);
 
   const value = useMemo(
     () => ({
       theme,
-      setTheme: (next) => setThemeState(next === 'dark' ? 'dark' : 'light'),
+      setTheme: (next) => setThemeState(next === 'light' ? 'light' : 'dark'),
       toggleTheme: () => setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark')),
     }),
     [theme]

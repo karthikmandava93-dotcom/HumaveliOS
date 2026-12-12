@@ -1,5 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, CheckCircle2, Radar, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Filter, Radar, RefreshCw, ShieldAlert, UserCheck } from 'lucide-react';
+import {
+  AlertBanner,
+  EmptyPanel,
+  FilterChip,
+  LoadingPanel,
+  PageHeader,
+  ResetFiltersButton,
+  SearchInput,
+  StatusBadge,
+} from '../../components/workspace/WorkspaceUI';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 
@@ -21,6 +31,7 @@ export function FrictionRadarAppPage() {
   const [goalDays, setGoalDays] = useState(30);
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [selectedId, setSelectedId] = useState(null);
 
   const [draftStatus, setDraftStatus] = useState('open');
@@ -29,7 +40,7 @@ export function FrictionRadarAppPage() {
   const [draftNotes, setDraftNotes] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const loadFindings = async () => {
+  const loadFindings = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
@@ -37,32 +48,42 @@ export function FrictionRadarAppPage() {
         `/people-friction?recruitment_stale_days=${recruitmentDays}&goal_stale_days=${goalDays}`
       );
       setPayload(res);
-      if (res.findings.length > 0 && !res.findings.some((f) => f.id === selectedId)) {
-        setSelectedId(res.findings[0].id);
-      }
+      setSelectedId((prev) =>
+        res.findings.length > 0 && res.findings.some((f) => f.id === prev)
+          ? prev
+          : res.findings[0]?.id || null
+      );
     } catch (err) {
       setError(err.message || 'Could not load Friction Radar findings.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [goalDays, recruitmentDays]);
 
   useEffect(() => {
     loadFindings();
-  }, []);
+  }, [loadFindings]);
 
   const filtered = useMemo(() => {
     if (!payload?.findings) return [];
+    const q = searchQuery.trim().toLowerCase();
     return payload.findings.filter((f) => {
       const catOk = categoryFilter === 'all' || f.category === categoryFilter;
       const stOk = statusFilter === 'all' || f.action.status === statusFilter;
-      return catOk && stOk;
+      if (!catOk || !stOk) return false;
+      if (!q) return true;
+      return (
+        (f.title || '').toLowerCase().includes(q) ||
+        (f.subject_name || '').toLowerCase().includes(q) ||
+        (f.evidence || '').toLowerCase().includes(q) ||
+        (f.action?.owner || '').toLowerCase().includes(q)
+      );
     });
-  }, [payload, categoryFilter, statusFilter]);
+  }, [payload, categoryFilter, statusFilter, searchQuery]);
 
   const selected = useMemo(() => {
     if (!payload?.findings) return null;
-    return payload.findings.find((f) => f.id === selectedId) || filtered[0] || null;
+    return filtered.find((f) => f.id === selectedId) || filtered[0] || null;
   }, [payload, filtered, selectedId]);
 
   useEffect(() => {
@@ -71,7 +92,7 @@ export function FrictionRadarAppPage() {
     setDraftOwner(selected.action?.owner || '');
     setDraftDueDate(selected.action?.due_date || '');
     setDraftNotes(selected.action?.notes || '');
-  }, [selected?.id, selected?.action?.updated_at]);
+  }, [selected]);
 
   const handleSaveAction = async (e) => {
     e.preventDefault();
@@ -98,65 +119,54 @@ export function FrictionRadarAppPage() {
     }
   };
 
+  const hasFilters = categoryFilter !== 'all' || statusFilter !== 'all' || searchQuery.trim() !== '';
+
   return (
     <>
-      <div className="app-page-header">
-        <div>
-          <h1 className="app-page-title">{isManager ? 'Team Friction Signals' : 'Friction Radar'}</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
-            {isManager
-              ? 'Stalled onboarding tasks and overdue or stale goals for your direct reports.'
-              : 'Identify stalled onboarding, aging recruitment candidates and overdue goals with evidence.'}
-          </p>
-        </div>
-
-        <div className="app-toolbar">
-          {!isManager && (
-            <label style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <span>Hiring stale (d)</span>
+      <PageHeader
+        title={isManager ? 'Team Friction Signals' : 'Friction Radar'}
+        count={payload?.summary?.total_findings ?? undefined}
+        subtitle={
+          isManager
+            ? 'Stalled onboarding tasks and overdue or stale goals for your direct reports.'
+            : 'Surface stalled onboarding, aging candidates and overdue goals with accountable owners.'
+        }
+        actions={
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            {!isManager && (
+              <label className="ws-filter-chip">
+                <span>Hiring stale (d)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={180}
+                  style={{ width: 48, border: 'none', background: 'transparent', fontWeight: 600, fontSize: '0.8rem', outline: 'none' }}
+                  value={recruitmentDays}
+                  onChange={(e) => setRecruitmentDays(Number(e.target.value) || 14)}
+                />
+              </label>
+            )}
+            <label className="ws-filter-chip">
+              <span>Goal stale (d)</span>
               <input
                 type="number"
                 min={1}
-                max={180}
-                className="form-input"
-                style={{ width: 72, padding: '0.45rem 0.55rem' }}
-                value={recruitmentDays}
-                onChange={(e) => setRecruitmentDays(Number(e.target.value) || 14)}
+                max={365}
+                style={{ width: 48, border: 'none', background: 'transparent', fontWeight: 600, fontSize: '0.8rem', outline: 'none' }}
+                value={goalDays}
+                onChange={(e) => setGoalDays(Number(e.target.value) || 30)}
               />
             </label>
-          )}
-          <label style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <span>Goal stale (d)</span>
-            <input
-              type="number"
-              min={1}
-              max={365}
-              className="form-input"
-              style={{ width: 72, padding: '0.45rem 0.55rem' }}
-              value={goalDays}
-              onChange={(e) => setGoalDays(Number(e.target.value) || 30)}
-            />
-          </label>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={loadFindings}>
-            <RefreshCw size={14} />
-            <span>Run Scan</span>
-          </button>
-        </div>
-      </div>
+            <button type="button" className="btn btn-primary btn-sm" onClick={loadFindings}>
+              <RefreshCw size={13} />
+              <span>Run Scan</span>
+            </button>
+          </div>
+        }
+      />
 
-      {error && (
-        <div className="app-alert app-alert--error" role="alert">
-          <AlertCircle size={16} />
-          <span>{error}</span>
-        </div>
-      )}
-
-      {saveNotice && (
-        <div className="app-alert app-alert--success" role="status">
-          <CheckCircle2 size={16} />
-          <span>{saveNotice}</span>
-        </div>
-      )}
+      <AlertBanner tone="error" message={error} />
+      <AlertBanner tone="success" message={saveNotice} />
 
       {payload && (
         <div className="app-kpi-grid">
@@ -183,58 +193,73 @@ export function FrictionRadarAppPage() {
         </div>
       )}
 
-      <div className="app-toolbar">
-        <select
-          className="form-select"
-          style={{ width: 'auto', minWidth: 190 }}
-          aria-label="Filter by category"
-          value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value)}
-        >
-          <option value="all">All categories</option>
-          <option value="onboarding_delay">Onboarding delays</option>
-          {!isManager && <option value="recruitment_bottleneck">Recruitment bottlenecks</option>}
-          <option value="performance_followup">Performance follow-ups</option>
-        </select>
+      <div className="ws-controls-bar">
+        <div className="ws-filter-bar">
+          <FilterChip icon={Filter} label="Category">
+            <select
+              aria-label="Filter by category"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+            >
+              <option value="all">All</option>
+              <option value="onboarding_delay">Onboarding delays</option>
+              {!isManager && <option value="recruitment_bottleneck">Recruitment bottlenecks</option>}
+              <option value="performance_followup">Performance follow-ups</option>
+            </select>
+          </FilterChip>
 
-        <select
-          className="form-select"
-          style={{ width: 'auto', minWidth: 160 }}
-          aria-label="Filter by status"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-        >
-          <option value="all">All statuses</option>
-          {STATUS_CHOICES.map((s) => (
-            <option key={s.value} value={s.value}>
-              {s.label}
-            </option>
-          ))}
-        </select>
+          <FilterChip icon={ShieldAlert} label="Status">
+            <select
+              aria-label="Filter by status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+            >
+              <option value="all">All</option>
+              {STATUS_CHOICES.map((s) => (
+                <option key={s.value} value={s.value}>{s.label}</option>
+              ))}
+            </select>
+          </FilterChip>
+
+          {hasFilters && (
+            <ResetFiltersButton
+              onClick={() => {
+                setCategoryFilter('all');
+                setStatusFilter('all');
+                setSearchQuery('');
+              }}
+            />
+          )}
+        </div>
+
+        <SearchInput
+          value={searchQuery}
+          onChange={setSearchQuery}
+          placeholder="Search findings or owner..."
+        />
       </div>
 
       {loading ? (
-        <div className="surface-card" style={{ padding: '2rem' }}>Scanning records for operational friction...</div>
+        <LoadingPanel message="Scanning records for operational friction..." />
       ) : filtered.length === 0 ? (
-        <div className="app-empty-state">
-          <Radar size={28} color="var(--brand-primary)" />
-          <strong>No active friction findings</strong>
-          <p style={{ maxWidth: '28rem', fontSize: '0.9rem' }}>
-            Under your current thresholds ({recruitmentDays}d hiring, {goalDays}d goals), no overdue
-            onboarding tasks, stalled candidates or overdue goals were detected.
-          </p>
-        </div>
+        <EmptyPanel
+          icon={Radar}
+          title="No active friction findings"
+          description={`Under your current thresholds (${recruitmentDays}d hiring, ${goalDays}d goals) and filters, no overdue onboarding tasks, stalled candidates or overdue goals matched.`}
+        />
       ) : (
-        <div className="radar-workbench">
+        <div className="radar-workbench" style={{ borderRadius: 10 }}>
           <div className="radar-body radar-body--two-col">
-            <div className="radar-table-pane">
+            <div className="radar-table-pane" style={{ overflowX: 'auto' }}>
               <table className="data-table">
                 <thead>
                   <tr>
                     <th>Finding</th>
                     <th>Severity</th>
                     <th>Status</th>
-                    <th>Owner</th>
+                    <th>
+                      <span className="ws-th-inner"><UserCheck size={13} /> Owner</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -246,21 +271,25 @@ export function FrictionRadarAppPage() {
                     >
                       <td>
                         <div style={{ fontWeight: 600 }}>{item.title}</div>
-                        <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                           {item.subject_name} · {item.elapsed_days}d elapsed
                         </div>
                       </td>
                       <td>
-                        <span className={`status-pill ${item.severity === 'Critical' ? 'status-pill--critical' : item.severity === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
-                          {item.severity}
-                        </span>
+                        <StatusBadge
+                          label={item.severity}
+                          tone={item.severity === 'Critical' ? 'critical' : item.severity === 'High' ? 'high' : 'info'}
+                        />
                       </td>
                       <td>
-                        <span className={`status-pill status-pill--${item.action.status.replace('_', '-')}`}>
-                          {item.action.status.replace('_', ' ')}
-                        </span>
+                        <StatusBadge
+                          label={item.action.status.replace('_', ' ')}
+                          tone={item.action.status === 'resolved' ? 'resolved' : item.action.status === 'in_progress' ? 'in-progress' : 'open'}
+                        />
                       </td>
-                      <td style={{ fontSize: '0.82rem' }}>{item.action.owner || 'Unassigned'}</td>
+                      <td style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                        {item.action.owner || 'Unassigned'}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -270,20 +299,21 @@ export function FrictionRadarAppPage() {
             {selected && (
               <form className="radar-detail-pane" onSubmit={handleSaveAction}>
                 <div>
-                  <span className={`status-pill ${selected.severity === 'Critical' ? 'status-pill--critical' : selected.severity === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
-                    {selected.severity}
-                  </span>
-                  <h3 style={{ fontSize: '1.08rem', marginTop: '0.5rem' }}>{selected.title}</h3>
+                  <StatusBadge
+                    label={selected.severity}
+                    tone={selected.severity === 'Critical' ? 'critical' : selected.severity === 'High' ? 'high' : 'info'}
+                  />
+                  <h3 style={{ fontSize: '1rem', marginTop: '0.45rem', lineHeight: 1.3 }}>{selected.title}</h3>
                 </div>
 
                 <div className="radar-detail-box">
                   <div className="radar-detail-label">Evidence</div>
-                  <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>{selected.evidence}</p>
+                  <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>{selected.evidence}</p>
                 </div>
 
                 <div className="radar-detail-box">
                   <div className="radar-detail-label">Recommended Action</div>
-                  <p style={{ fontSize: '0.84rem' }}>{selected.recommended_action}</p>
+                  <p style={{ fontSize: '0.82rem' }}>{selected.recommended_action}</p>
                 </div>
 
                 <div className="form-field">

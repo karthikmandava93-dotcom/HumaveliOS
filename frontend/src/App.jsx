@@ -20,6 +20,10 @@ import { RecruitmentPage } from './pages/app/RecruitmentPage';
 import { GoalsPage } from './pages/app/GoalsPage';
 import { AnalyticsPage } from './pages/app/AnalyticsPage';
 import { AdminPage } from './pages/app/AdminPage';
+import { ProfilePage } from './pages/app/ProfilePage';
+import { SettingsPage } from './pages/app/SettingsPage';
+import { IntegrationsPage } from './pages/app/IntegrationsPage';
+import { ReportsPage } from './pages/app/ReportsPage';
 import { WhatsAppContactWidget } from './components/brand/WhatsAppContactWidget';
 
 function ScrollManager() {
@@ -90,6 +94,13 @@ export function App() {
               <Route path="goals" element={<GoalsPage />} />
               <Route path="analytics" element={<AnalyticsPage />} />
               <Route path="admin" element={<AdminPage />} />
+              <Route path="profile" element={<ProfilePage />} />
+              <Route path="profile/edit" element={<ProfilePage editMode />} />
+              <Route path="profile/users/:userId" element={<ProfilePage />} />
+              <Route path="profile/employees/:employeeId" element={<ProfilePage />} />
+              <Route path="settings" element={<SettingsPage />} />
+              <Route path="integrations" element={<IntegrationsPage />} />
+              <Route path="reports" element={<ReportsPage />} />
             </Route>
           </Routes>
           <WhatsAppContactWidget />

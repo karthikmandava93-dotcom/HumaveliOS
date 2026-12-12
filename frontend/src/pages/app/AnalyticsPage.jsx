@@ -1,5 +1,12 @@
-import { useEffect, useState } from 'react';
-import { AlertCircle, BarChart3 } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { BarChart3, RefreshCw } from 'lucide-react';
+import {
+  AlertBanner,
+  EmptyPanel,
+  LoadingPanel,
+  PageHeader,
+  StatusBadge,
+} from '../../components/workspace/WorkspaceUI';
 import { apiRequest } from '../../lib/api';
 
 function BreakdownBars({ title, data }) {
@@ -7,19 +14,26 @@ function BreakdownBars({ title, data }) {
   const max = Math.max(1, ...entries.map(([, v]) => Number(v) || 0));
 
   return (
-    <div className="surface-card" style={{ padding: '1.4rem', display: 'grid', gap: '0.85rem' }}>
-      <h2 style={{ fontSize: '1.1rem' }}>{title}</h2>
+    <div className="surface-card" style={{ padding: '1.1rem 1.2rem', display: 'grid', gap: '0.75rem' }}>
+      <h2 style={{ fontSize: '0.98rem', fontWeight: 600 }}>{title}</h2>
       {entries.length === 0 ? (
-        <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)' }}>No recorded data yet.</p>
+        <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>No recorded data yet.</p>
       ) : (
         entries.map(([label, val]) => (
-          <div key={label} style={{ fontSize: '0.85rem' }}>
+          <div key={label} style={{ fontSize: '0.82rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.25rem' }}>
-              <span>{label}</span>
-              <strong style={{ fontFamily: 'var(--font-mono)' }}>{val}</strong>
+              <span style={{ color: 'var(--text-secondary)' }}>{label}</span>
+              <strong style={{ fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>{val}</strong>
             </div>
-            <div style={{ height: 7, borderRadius: 99, background: 'var(--bg-page)', overflow: 'hidden' }}>
-              <div style={{ width: `${Math.round(((Number(val) || 0) / max) * 100)}%`, height: '100%', background: 'var(--brand-primary)', borderRadius: 99 }} />
+            <div style={{ height: 6, borderRadius: 99, background: 'var(--bg-surface-subtle)', overflow: 'hidden' }}>
+              <div
+                style={{
+                  width: `${Math.round(((Number(val) || 0) / max) * 100)}%`,
+                  height: '100%',
+                  background: 'var(--brand-primary)',
+                  borderRadius: 99,
+                }}
+              />
             </div>
           </div>
         ))
@@ -33,46 +47,50 @@ export function AnalyticsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  useEffect(() => {
+  const loadAnalytics = useCallback(() => {
+    setLoading(true);
+    setError('');
     apiRequest('/analytics/summary')
       .then(setAnalytics)
       .catch((err) => setError(err.message || 'Could not load analytics.'))
       .finally(() => setLoading(false));
   }, []);
 
+  useEffect(() => {
+    loadAnalytics();
+  }, [loadAnalytics]);
+
   if (loading) {
-    return <div className="surface-card" style={{ padding: '2rem' }}>Computing workforce analytics...</div>;
+    return <LoadingPanel message="Computing workforce analytics..." />;
   }
 
   if (error) {
-    return (
-      <div className="app-alert app-alert--error" role="alert">
-        <AlertCircle size={16} />
-        <span>{error}</span>
-      </div>
-    );
+    return <AlertBanner tone="error" message={error} />;
   }
 
   if (!analytics || analytics.total_employees === 0) {
     return (
-      <div className="app-empty-state">
-        <BarChart3 size={28} color="var(--brand-primary)" />
-        <strong>No workforce analytics yet</strong>
-        <p style={{ fontSize: '0.9rem' }}>Add employee records in Employees 360 to generate analytics.</p>
-      </div>
+      <EmptyPanel
+        icon={BarChart3}
+        title="No workforce analytics yet"
+        description="Add employee records in Employees 360 to generate analytics."
+      />
     );
   }
 
   return (
     <>
-      <div className="app-page-header">
-        <div>
-          <h1 className="app-page-title">People Analytics &amp; Lifecycle</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
-            Real counts, tenure distribution, hiring funnel and data completeness checks.
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        title="People Analytics & Lifecycle"
+        count={analytics.total_employees}
+        subtitle="Headcount composition, tenure distribution, hiring funnel reach and data completeness."
+        actions={
+          <button type="button" className="btn btn-secondary btn-sm" onClick={loadAnalytics}>
+            <RefreshCw size={13} />
+            <span>Refresh</span>
+          </button>
+        }
+      />
 
       <div className="app-kpi-grid">
         <div className="app-kpi-card">
@@ -83,8 +101,9 @@ export function AnalyticsPage() {
         <div className="app-kpi-card">
           <div className="kpi-tile-label">Average Tenure</div>
           <div className="kpi-tile-value">
-            {analytics.average_tenure_months !== null ? `${analytics.average_tenure_months} mo` : 'Not enough data'}
+            {analytics.average_tenure_months !== null ? `${analytics.average_tenure_months} mo` : '—'}
           </div>
+          <div className="kpi-tile-sub">Across active workforce</div>
         </div>
         <div className="app-kpi-card">
           <div className="kpi-tile-label">Recent Joiners (90d)</div>
@@ -96,24 +115,26 @@ export function AnalyticsPage() {
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.25rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '0.9rem' }}>
         <BreakdownBars title="Department Breakdown" data={analytics.department_breakdown} />
         <BreakdownBars title="Tenure Distribution" data={analytics.tenure_distribution} />
         <BreakdownBars title="Lifecycle Status Breakdown" data={analytics.lifecycle?.status_breakdown} />
         <BreakdownBars title="Hiring Funnel Reach" data={analytics.recruitment?.funnel_intelligence?.stage_reach} />
       </div>
 
-      <div className="surface-card" style={{ padding: '1.4rem', display: 'grid', gap: '0.65rem' }}>
-        <h2 style={{ fontSize: '1.1rem' }}>Data Quality &amp; Missing Fields</h2>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem' }}>
+      <div className="surface-card" style={{ padding: '1.1rem 1.2rem', display: 'grid', gap: '0.65rem' }}>
+        <h2 style={{ fontSize: '0.98rem', fontWeight: 600 }}>Data Quality &amp; Missing Fields</h2>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
           {Object.entries(analytics.data_quality || {}).map(([field, missing]) => (
-            <span key={field} className={`status-pill ${missing > 0 ? 'status-pill--warning' : 'status-pill--success'}`}>
-              {field}: {missing} missing
-            </span>
+            <StatusBadge
+              key={field}
+              label={`${field}: ${missing} missing`}
+              tone={missing > 0 ? 'warning' : 'success'}
+            />
           ))}
         </div>
         {analytics.lifecycle?.attrition_note && (
-          <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
+          <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
             {analytics.lifecycle.attrition_note}
           </p>
         )}
