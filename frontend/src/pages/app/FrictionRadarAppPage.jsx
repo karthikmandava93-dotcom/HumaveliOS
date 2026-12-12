@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, CheckCircle2, Radar, RefreshCw } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Radar, RefreshCw, Search, Users, Clock, AlertTriangle } from 'lucide-react';
+import '../../styles/friction-radar.css';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 
@@ -101,6 +102,8 @@ export function FrictionRadarAppPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
   const [query, setQuery] = useState('');
+  const [sortOrder, setSortOrder] = useState('scan');
+  const [scanFailed, setScanFailed] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
 
   const [draftStatus, setDraftStatus] = useState('open');
@@ -111,6 +114,7 @@ export function FrictionRadarAppPage() {
 
   const loadFindings = async () => {
     setLoading(true);
+    setScanFailed(false);
     setError('');
     try {
       const res = await apiRequest(
@@ -121,6 +125,7 @@ export function FrictionRadarAppPage() {
         setSelectedId(res.findings[0].id);
       }
     } catch (err) {
+      setScanFailed(true);
       setError(err.message || 'Could not load Friction Radar findings.');
     } finally {
       setLoading(false);
@@ -133,14 +138,20 @@ export function FrictionRadarAppPage() {
 
   const filtered = useMemo(() => {
     if (!payload?.findings) return [];
-    return payload.findings.filter((f) => {
+    const rows = payload.findings.filter((f) => {
       const catOk = categoryFilter === 'all' || f.category === categoryFilter;
       const stOk = statusFilter === 'all' || f.action.status === statusFilter;
       const priorityOk = priorityFilter === 'all' || f.priority?.level === priorityFilter;
-      const searchOk = [f.title, f.department, f.action.owner].some(value => String(value || '').toLowerCase().includes(query.trim().toLowerCase()));
+      const searchOk = [f.title, f.department, f.action.owner, f.subject_name, f.evidence].some(value => String(value || '').toLowerCase().includes(query.trim().toLowerCase()));
       return catOk && stOk && priorityOk && searchOk;
     });
-  }, [payload, categoryFilter, statusFilter, priorityFilter, query]);
+    if (sortOrder === 'priority') rows.sort((a,b) => (b.priority?.score ?? -1) - (a.priority?.score ?? -1));
+    if (sortOrder === 'elapsed') rows.sort((a,b) => (b.elapsed_days ?? -1) - (a.elapsed_days ?? -1));
+    return rows;
+  }, [payload, categoryFilter, statusFilter, priorityFilter, query, sortOrder]);
+
+  const hasFilters = !!query.trim() || categoryFilter !== 'all' || statusFilter !== 'all' || priorityFilter !== 'all' || sortOrder !== 'scan';
+  const resetFilters = () => { setQuery(''); setCategoryFilter('all'); setStatusFilter('all'); setPriorityFilter('all'); setSortOrder('scan'); };
 
   const selected = useMemo(() => {
     if (!payload?.findings) return null;
@@ -157,7 +168,7 @@ export function FrictionRadarAppPage() {
 
   const handleSaveAction = async (e) => {
     e.preventDefault();
-    if (!selected || saving || loading) return;
+    if (!selected || saving || loading || scanFailed) return;
     setSaving(true);
     setSaveNotice('');
     setError('');
@@ -181,8 +192,8 @@ export function FrictionRadarAppPage() {
   };
 
   return (
-    <>
-      <div className="app-page-header">
+    <section className="flagship-radar" aria-label="Friction Radar workspace">
+      <div className="app-page-header radar-page-heading">
         <div>
           <div className="module-header-kicker">Operational intelligence</div>
           <h1 className="app-page-title">{isManager ? 'Team Friction Signals' : 'Friction Radar'}</h1>
@@ -193,7 +204,7 @@ export function FrictionRadarAppPage() {
           </p>
         </div>
 
-        <div className="app-toolbar">
+        <div className="app-toolbar radar-scan-controls" aria-label="Scan configuration">
           {canViewRecruitment && (
             <label style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
               <span>Hiring stale (d)</span>
@@ -220,9 +231,9 @@ export function FrictionRadarAppPage() {
               onChange={(e) => setGoalDays(Number(e.target.value) || 30)}
             />
           </label>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={loadFindings} disabled={loading || saving || !Number.isInteger(recruitmentDays) || recruitmentDays < 1 || recruitmentDays > 180 || !Number.isInteger(goalDays) || goalDays < 1 || goalDays > 365}>
+          <button type="button" className="btn btn-primary btn-sm" onClick={loadFindings} disabled={loading || saving || !Number.isInteger(recruitmentDays) || recruitmentDays < 1 || recruitmentDays > 180 || !Number.isInteger(goalDays) || goalDays < 1 || goalDays > 365}>
             <RefreshCw size={14} />
-            <span>Run Scan</span>
+            <span>{loading ? 'Scanning…' : 'Run Scan'}</span>
           </button>
         </div>
       </div>
@@ -241,34 +252,37 @@ export function FrictionRadarAppPage() {
         </div>
       )}
 
+      {scanFailed && payload && <p className="radar-stale" role="status">Showing the last successful scan. Run a new scan before updating an action.</p>}
       {payload && (
-        <div className="app-kpi-grid">
+        <div className="app-kpi-grid radar-kpis">
           <div className="app-kpi-card">
-            <div className="kpi-tile-label">Active Signals</div>
+            <div className="radar-kpi-head"><div className="kpi-tile-label">Active Signals</div><Radar size={18} strokeWidth={1.5} aria-hidden="true" /></div>
             <div className="kpi-tile-value">{payload.summary.active_findings}</div>
           </div>
           <div className="app-kpi-card">
-            <div className="kpi-tile-label">Active Critical</div>
+            <div className="radar-kpi-head"><div className="kpi-tile-label">Active Critical</div><AlertTriangle size={18} strokeWidth={1.5} aria-hidden="true" /></div>
             <div className="kpi-tile-value" style={{ color: 'var(--status-danger)' }}>
               {payload.summary.critical_findings}
             </div>
           </div>
           <div className="app-kpi-card">
-            <div className="kpi-tile-label">Active High Priority</div>
+            <div className="radar-kpi-head"><div className="kpi-tile-label">Active High Priority</div><Users size={18} strokeWidth={1.5} aria-hidden="true" /></div>
             <div className="kpi-tile-value" style={{ color: 'var(--status-warning)' }}>
               {payload.summary.high_priority}
             </div>
           </div>
           <div className="app-kpi-card">
-            <div className="kpi-tile-label">Overdue Actions</div>
+            <div className="radar-kpi-head"><div className="kpi-tile-label">Overdue Actions</div><Clock size={18} strokeWidth={1.5} aria-hidden="true" /></div>
             <div className="kpi-tile-value">{payload.summary.overdue_actions}</div>
           </div>
         </div>
       )}
 
       {payload?.generated_at && <p className="radar-scan-meta">Last scan: {new Date(payload.generated_at).toLocaleString()} · Operational priority, not employee ratings</p>}
-      <div className="app-toolbar">
-        <input className="form-input radar-search" aria-label="Search signals" placeholder="Search signals, departments or owners" value={query} onChange={e => setQuery(e.target.value)} />
+      <section className="radar-filter-panel surface-card" aria-label="Signal filters">
+        <div className="radar-filter-heading"><div><h2>Investigation queue</h2><p>Search, filter and prioritize the current scan.</p></div>{payload && <span role="status">{filtered.length} of {payload.findings.length} findings</span>}</div>
+      <div className="app-toolbar radar-filters">
+        <div className="radar-search-wrap"><Search size={16} aria-hidden="true" /><input className="form-input radar-search" aria-label="Search signals" placeholder="Search signals, people or evidence" value={query} onChange={e => setQuery(e.target.value)} /></div>
         <select className="form-select" aria-label="Filter by priority" style={{width: "auto"}} value={priorityFilter} onChange={e => setPriorityFilter(e.target.value)}>{["all", "Critical", "High", "Medium", "Low", "Unknown"].map(level => <option key={level} value={level}>{level === "all" ? "All priorities" : level}</option>)}</select>
         <select
           className="form-select"
@@ -297,23 +311,30 @@ export function FrictionRadarAppPage() {
             </option>
           ))}
         </select>
+        <select className="form-select" aria-label="Sort findings" value={sortOrder} onChange={e => setSortOrder(e.target.value)}><option value="scan">Scan order</option><option value="priority">Highest score first</option><option value="elapsed">Longest elapsed first</option></select>
+        <button type="button" className="btn btn-secondary btn-sm" disabled={!hasFilters} onClick={resetFilters}>Clear filters</button>
       </div>
+      </section>
 
       {loading ? (
         <div className="surface-card module-loading" style={{ padding: '1.25rem' }} role="status"><span className="module-loading-label">Scanning records for operational friction...</span><div className="workspace-skeleton" aria-hidden="true" /><div className="workspace-skeleton" aria-hidden="true" /></div>
+      ) : scanFailed && !payload ? (
+        <div className="app-empty-state"><AlertCircle size={28} aria-hidden="true" /><strong>Scan unavailable</strong><p>Try running the scan again to load current findings.</p><button type="button" className="btn btn-secondary" onClick={loadFindings}>Retry scan</button></div>
       ) : filtered.length === 0 ? (
         <div className="app-empty-state">
           <Radar size={28} color="var(--brand-primary)" />
-          <strong>No matching friction findings</strong>
+          <strong>{hasFilters ? 'No matching friction findings' : 'No detected friction findings'}</strong>
           <p style={{ maxWidth: '28rem', fontSize: '0.9rem' }}>
-            No findings match the current scan results and filters. Try changing the filters or running a new scan.
+            {hasFilters ? 'Adjust the filters to view other findings from this scan.' : 'The current scan returned no findings. Run a new scan to check again.'}
           </p>
+          {hasFilters && <button type="button" className="btn btn-secondary" onClick={resetFilters}>Reset filters</button>}
         </div>
       ) : (
         <div className="radar-workbench">
           <div className="radar-body radar-body--two-col">
+            <div className="radar-queue-pane"><div className="radar-pane-heading"><h2>Detected signals</h2><p>Select a finding to inspect evidence and manage its action.</p></div>
             <div className="radar-table-pane">
-              <table className="data-table">
+              <table className="data-table" aria-label="Detected friction signals">
                 <thead>
                   <tr>
                     <th>Finding</th>
@@ -350,15 +371,20 @@ export function FrictionRadarAppPage() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </div></div>
 
             {selected && (
-              <form className="radar-detail-pane" onSubmit={handleSaveAction}>
+              <form className="radar-detail-pane" aria-label="Finding investigation" onSubmit={handleSaveAction}>
                 <div>
                   <span className={`status-pill ${selected.priority?.level === 'Critical' ? 'status-pill--critical' : selected.priority?.level === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
                     {selected.priority?.level || 'Unknown'}
                   </span>
-                  <h3 style={{ fontSize: '1.08rem', marginTop: '0.5rem' }}>{selected.title}</h3>
+                  <h2 className="radar-investigation-title">{selected.title}</h2><p className="radar-investigation-meta">{selected.subject_name} · {selected.department || 'Department not recorded'}</p>
+                </div>
+
+                <div className="radar-detail-box">
+                  <div className="radar-detail-label">Evidence</div>
+                  <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>{selected.evidence}</p>
                 </div>
 
                 {selected.priority && <section className="radar-detail-box intelligence-score">
@@ -371,10 +397,6 @@ export function FrictionRadarAppPage() {
                     <p>{selected.priority.explanations?.[factor.key]}</p>
                   </div>)}
                 </section>}
-                <div className="radar-detail-box">
-                  <div className="radar-detail-label">Evidence</div>
-                  <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>{selected.evidence}</p>
-                </div>
 
                 <div className="radar-detail-box">
                   <div className="radar-detail-label">Recommended Action</div>
@@ -382,7 +404,7 @@ export function FrictionRadarAppPage() {
                   {selected.intervention && <><ol className="intelligence-playbook">{selected.intervention.steps.map(step => <li key={step}>{step}</li>)}</ol><p><strong>Suggested owner:</strong> {selected.intervention.suggested_owner || selected.intervention.suggested_role}</p><p>Suggested review within {selected.intervention.target_business_days} business day(s). Human approval required.</p></>}
                 </div>
 
-                {canViewRecruitment && selected.category === 'onboarding_delay' && <DependencyControls key={selected.source_record_id} taskId={selected.source_record_id} onChanged={loadFindings} disabled={saving || loading} />}
+                {canViewRecruitment && selected.category === 'onboarding_delay' && <DependencyControls key={selected.source_record_id} taskId={selected.source_record_id} onChanged={loadFindings} disabled={saving || loading || scanFailed} />}
 
                 <section className="radar-detail-box">
                   <div className="radar-detail-label">Action activity</div>
@@ -396,6 +418,7 @@ export function FrictionRadarAppPage() {
                   </ol> : <p style={{ fontSize: '0.8rem' }}>No recorded action transitions yet.</p>}
                 </section>
 
+                <div className="radar-action-heading"><h3>Action ownership &amp; resolution</h3><p>Review and confirm changes before saving.</p></div>
                 <div className="form-field">
                   <label htmlFor="fr-status" className="form-label">Action Status</label>
                   <select
@@ -447,7 +470,7 @@ export function FrictionRadarAppPage() {
                   />
                 </div>
 
-                <button type="submit" className="btn btn-primary" disabled={saving || loading}>
+                <button type="submit" className="btn btn-primary" disabled={saving || loading || scanFailed}>
                   {saving ? 'Saving...' : 'Confirm & Save Action'}
                 </button>
               </form>
@@ -456,6 +479,6 @@ export function FrictionRadarAppPage() {
         </div>
       )}
       {canViewRecruitment && <ManualSignalPanel />}
-    </>
+    </section>
   );
 }

@@ -6,6 +6,8 @@ async function loginFixture(page,role) {
   await page.route('**/api/**', async route=>{
     const path = new URL(route.request().url()).pathname;
     const payload = path.endsWith('/auth/me') ? {email:role+'@example.com',role,sub:'1'} :
+      path.endsWith('/people-friction/workspace') ? {manual:[]} :
+      path.endsWith('/people-friction') ? {generated_at:'2026-12-12T00:00:00Z',summary:{active_findings:2,critical_findings:1,high_priority:0,overdue_actions:0},available_owners:[{value:'hr@example.com'}],findings:[{id:'goal:1',title:'Synthetic goal follow-up',subject_name:'Synthetic employee',department:'Operations',elapsed_days:45,category:'performance_followup',priority:{level:'Critical',score:90,evidence_coverage:100,factors:[{key:'urgency',value:90,weight:100}],explanations:{urgency:'Synthetic evidence'}},action:{status:'open'},evidence:'Recorded overdue goal',recommended_action:'Review goal',intervention:{steps:['Review blocker'],suggested_role:'HR',target_business_days:2}},{id:'goal:2',title:'Synthetic secondary finding',subject_name:'Another employee',department:'Finance',elapsed_days:10,category:'performance_followup',priority:{level:'Low',score:20,evidence_coverage:0,factors:[]},action:{status:'open'},evidence:'Secondary evidence',recommended_action:'Review'}]} :
       path.endsWith('/impact') ? {generated_at:'2026-12-12',measured:{active:1,marked_resolved:1,recorded_events:3,resolution_share:50},previous:period,recent:period,departments:[{department:'Operations',active:1,critical:1,resolved:1,findings:2}],limitations:['Synthetic fixture']} :
       path.endsWith('/action-centre') ? {as_of:'2026-12-12',summary:{active:1,unassigned:1,overdue:0,due_soon:0,escalations:1},briefing:['Synthetic briefing'],actions:[{id:'onboarding_task:1',title:'Synthetic provisioning',priority:{level:'Critical',score:90},department:'Operations',action:{status:'open'},deadline:'unscheduled',escalation_required:true,escalation_reason:'Owner missing',intervention:{suggested_role:'Coordinator',steps:['Review blocker']}}]} : {};
     await route.fulfill({json:payload});
@@ -36,3 +38,25 @@ test('employee direct access denied',async({page})=>{
     await expect(page.getByRole('heading',{name:'Access restricted'})).toBeVisible();
   }
 });
+
+for (const width of [375, 1440]) {
+  test('Friction Radar investigation and filtering '+width, async ({page}) => {
+    await page.setViewportSize({width,height:900});
+    await loginFixture(page,'hr');
+    await page.goto(base+'/app/friction-radar');
+    await expect(page.getByRole('heading',{name:'Friction Radar',exact:true})).toBeVisible();
+    await expect(page.getByText('2 of 2 findings')).toBeVisible();
+    await page.getByLabel('Search signals').fill('Secondary evidence');
+    await expect(page.getByText('1 of 2 findings')).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Synthetic secondary finding'})).toBeVisible();
+    await page.getByRole('button',{name:'Clear filters'}).click();
+    await page.getByLabel('Sort findings').selectOption('priority');
+    await page.getByRole('button',{name:'Synthetic goal follow-up'}).click();
+    await expect(page.getByRole('heading',{name:'Synthetic goal follow-up'})).toBeVisible();
+    await expect(page.getByText('Recorded overdue goal')).toBeVisible();
+    await page.getByLabel('Owner',{exact:true}).selectOption('hr@example.com');
+    await page.getByRole('button',{name:'Confirm & Save Action'}).click();
+    await expect(page.getByText('Action saved.')).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  });
+}
