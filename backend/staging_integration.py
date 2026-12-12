@@ -9,6 +9,8 @@ from getpass import getpass
 import os
 import secrets
 import sys
+from pathlib import Path
+import traceback
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
@@ -59,15 +61,19 @@ def run(raw):
     from main import app
     from fastapi.testclient import TestClient
 
+    print("PASS: Backend modules imported", flush=True)
     tag = secrets.token_hex(6)
     password = "Aa9!" + secrets.token_urlsafe(24)
     accounts = {}
     now = datetime.utcnow()
+    print("PASS: Synthetic test credentials generated", flush=True)
     with SessionLocal() as db:
         employee = db.query(models.Employee).filter_by(employee_id="STAGING-001").one()
+        print("PASS: Synthetic employee loaded", flush=True)
         prerequisite = db.query(models.OnboardingTask).filter_by(title="Synthetic prerequisite").one()
         dependent = db.query(models.OnboardingTask).filter_by(title="Synthetic dependent").one()
         ids = (prerequisite.id, dependent.id)
+        print("PASS: Synthetic onboarding tasks loaded", flush=True)
         old_action = db.query(models.PeopleFrictionAction).filter_by(finding_id=f"onboarding_task:{ids[0]}").one()
         check(old_action.notes == "Synthetic existing action", "Previous synthetic action preserved")
         for role in ("hr", "admin", "manager", "employee"):
@@ -85,6 +91,7 @@ def run(raw):
         finding_id = f"performance_goal:{goal.id}"
         db.commit()
 
+    print("PASS: Synthetic integration records committed", flush=True)
     auth_rate_limiter.reset()
     clients = {}
     try:
@@ -141,10 +148,19 @@ def run(raw):
     print("PASS: Neon staging API integration complete.", flush=True)
 
 
+def safe_error_lines(exc):
+    # Only static frame metadata; never source lines, locals, exception text,
+    # full paths, environment variables, SQL values or connection URLs.
+    yield f"FAIL: staging integration stopped ({type(exc).__name__})"
+    for frame in traceback.extract_tb(exc.__traceback__)[-10:]:
+        yield f"  {Path(frame.filename).name}:{frame.lineno} in {frame.name}"
+
+
 if __name__ == "__main__":
     try:
         run(os.getenv("HUMAVELIOS_STAGING_DATABASE_URL") or getpass("Direct Neon STAGING database URL (hidden): "))
     except Exception as exc:
         # Do not print URL, response bodies, or driver errors.
-        print(f"FAIL: staging integration stopped ({type(exc).__name__}). Review the last PASS line.", file=sys.stderr)
+        for line in safe_error_lines(exc):
+            print(line, file=sys.stderr)
         sys.exit(1)

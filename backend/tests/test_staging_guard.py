@@ -14,3 +14,16 @@ def test_staging_target_guard():
                   base+"?sslmode=disable", base.replace(STAGING_HOST,STAGING_HOST.replace(".c-5","-pooler.c-5"))+"?sslmode=require"):
         with pytest.raises(ValueError):
             validate_target(wrong)
+
+
+def test_diagnostic_excludes_exception_text_and_local_values():
+    from staging_integration import safe_error_lines
+    secret = "postgresql://user:synthetic-secret@example.com/db"
+    try:
+        raise AttributeError(secret)
+    except AttributeError as exc:
+        result = "\n".join(safe_error_lines(exc))
+    assert "AttributeError" in result
+    assert "test_staging_guard.py:" in result
+    assert secret not in result
+    assert "synthetic-secret" not in result
