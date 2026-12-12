@@ -45,6 +45,47 @@ function DependencyControls({ taskId, onChanged, disabled }) {
   </section>;
 }
 
+const MANUAL_NEXT = {Open:['Investigating','Actioned','Dismissed'],Investigating:['Actioned','Resolved','Dismissed'],Actioned:['Investigating','Resolved'],Resolved:[],Dismissed:[]};
+function ManualSignalPanel() {
+  const [rows,setRows]=useState([]);
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [draft,setDraft]=useState(null);
+  const [form,setForm]=useState({title:'',department:'',summary:'',severity:'Medium'});
+  async function load() {
+    const result=await apiRequest('/people-friction/workspace');
+    setRows(result.manual || []);
+  }
+  useEffect(()=>{load().catch(err=>setError(err.message));},[]);
+  async function create(e) {
+    e.preventDefault();setBusy(true);setError('');
+    try {
+      await apiRequest('/v2/friction-radar',{method:'POST',body:form});
+      setForm({title:'',department:'',summary:'',severity:'Medium'});await load();
+    } catch(err){setError(err.message);} finally{setBusy(false);}
+  }
+  async function transition(e) {
+    e.preventDefault();setBusy(true);setError('');
+    try {
+      await apiRequest('/v2/friction-radar/'+draft.id+'/transition',{method:'PATCH',body:{status:draft.status,resolution_note:draft.note||null}});
+      setDraft(null);await load();
+    }catch(err){setError(err.message);}finally{setBusy(false);}
+  }
+  return <section className="surface-card automation-briefing">
+    <div className="module-header-kicker">HR-only · manually reported signals</div>
+    <h2>Manual friction signals</h2><p>Manual reports and automatically detected findings have separate source identities and native lifecycles.</p>
+    {error&&<p role="alert">{error}</p>}
+    <form className="automation-form" onSubmit={create}>
+      {['title','department','summary'].map(key=><label key={key}>{key}<input className="form-input" required maxLength={key==='summary'?2000:150} value={form[key]} onChange={e=>setForm({...form,[key]:e.target.value})}/></label>)}
+      <label>Reported severity<select className="form-select" value={form.severity} onChange={e=>setForm({...form,severity:e.target.value})}>{['Low','Medium','High','Critical'].map(level=><option key={level}>{level}</option>)}</select></label>
+      <button className="btn btn-primary" disabled={busy} type="submit">Create manual signal</button>
+    </form>
+    <div className="automation-queue">{rows.map(row=><article className="surface-card automation-item" key={row.key}><div><h3>{row.title}</h3><p>{row.department} · {row.severity} · {row.native_status}</p>{row.resolution_note&&<p>{row.resolution_note}</p>}</div>{MANUAL_NEXT[row.native_status]?.length>0&&<button type="button" disabled={busy} className="btn btn-secondary" onClick={()=>setDraft({id:row.id,from:row.native_status,status:MANUAL_NEXT[row.native_status][0],note:''})}>Review transition</button>}</article>)}</div>
+    {!rows.length&&<p>No manually reported signals.</p>}
+    {draft&&<form className="automation-form" onSubmit={transition}><label>Next status<select className="form-select" value={draft.status} onChange={e=>setDraft({...draft,status:e.target.value})}>{MANUAL_NEXT[draft.from].map(status=><option key={status}>{status}</option>)}</select></label><label>Resolution note<textarea className="form-textarea" required={['Resolved','Dismissed'].includes(draft.status)} value={draft.note} onChange={e=>setDraft({...draft,note:e.target.value})}/></label><button type="submit" disabled={busy} className="btn btn-primary">Confirm transition</button><button type="button" disabled={busy} className="btn btn-secondary" onClick={()=>setDraft(null)}>Cancel</button></form>}
+  </section>;
+}
+
 export function FrictionRadarAppPage() {
   const { user } = useAuth();
   const isManager = user?.role === 'manager';
@@ -414,6 +455,7 @@ export function FrictionRadarAppPage() {
           </div>
         </div>
       )}
+      {canViewRecruitment && <ManualSignalPanel />}
     </>
   );
 }
