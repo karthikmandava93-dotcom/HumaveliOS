@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, NavLink, Navigate, Outlet, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Navigate, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import {
   BarChart3,
   Briefcase,
@@ -20,12 +20,14 @@ import {
 import { HumaveliLogo } from '../../components/brand/HumaveliLogo';
 import { useAuth } from '../../lib/auth';
 import { usePageMeta } from '../../lib/seo';
+import { canAccessWorkspace } from '../../lib/workspaceAccess';
 import { useTheme } from '../../lib/theme';
 
 export function AppShell() {
   const { user, loading, isAuthenticated, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickQuery, setQuickQuery] = useState('');
@@ -46,37 +48,37 @@ export function AppShell() {
         label: role === 'employee' ? 'My Portal' : role === 'manager' ? 'Manager Workspace' : 'Overview',
         icon: LayoutDashboard,
         end: true,
-        roles: ['admin', 'hr', 'manager', 'employee'],
+
       },
       {
         to: '/app/friction-radar',
         label: role === 'manager' ? 'Team Friction' : 'Friction Radar',
         icon: Radar,
-        roles: ['admin', 'hr', 'manager'],
+
       },
       {
         to: '/app/employees',
         label: role === 'manager' ? 'My Team' : 'Employees 360',
         icon: Users,
-        roles: ['admin', 'hr', 'manager'],
+
       },
       {
         to: '/app/onboarding',
         label: role === 'employee' ? 'My Onboarding' : role === 'manager' ? 'Team Onboarding' : 'Onboarding',
         icon: CheckSquare,
-        roles: ['admin', 'hr', 'manager', 'employee'],
+
       },
-      { to: '/app/recruitment', label: 'Recruitment', icon: Briefcase, roles: ['admin', 'hr'] },
+      { to: '/app/recruitment', label: 'Recruitment', icon: Briefcase },
       {
         to: '/app/goals',
         label: role === 'employee' ? 'My Goals' : role === 'manager' ? 'Team Goals' : 'Performance & Goals',
         icon: Target,
-        roles: ['admin', 'hr', 'manager', 'employee'],
+
       },
-      { to: '/app/analytics', label: 'Analytics & Lifecycle', icon: BarChart3, roles: ['admin', 'hr'] },
-      { to: '/app/admin', label: 'Users & Audit Logs', icon: Shield, roles: ['admin'] },
+      { to: '/app/analytics', label: 'Analytics & Lifecycle', icon: BarChart3 },
+      { to: '/app/admin', label: 'Users & Audit Logs', icon: Shield },
     ];
-    return items.filter((i) => i.roles.includes(role));
+    return items.filter((i) => canAccessWorkspace(role, i.to));
   }, [role]);
 
   useEffect(() => {
@@ -222,7 +224,14 @@ export function AppShell() {
         </header>
 
         <main className="app-content">
-          <Outlet />
+          {canAccessWorkspace(user?.role, pathname) ? <Outlet /> : (
+            <section className="app-empty-state" role="alert">
+              <Shield size={28} aria-hidden="true" />
+              <h1 className="app-page-title">Access restricted</h1>
+              <p>This workspace module is not available for your current role.</p>
+              <Link to="/app" className="btn btn-primary">Return to overview</Link>
+            </section>
+          )}
         </main>
       </div>
 
