@@ -11,7 +11,7 @@ import time
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, Field
 from sqlalchemy.orm import Session
 
 from security import (AUTH_COOKIE_NAME, SECURITY_HEADERS, auth_rate_limiter, get_client_ip, create_user_session, verify_session_token, extract_request_token, revoke_session_by_token, validate_password_policy, revoke_all_user_sessions, serialize_audit_json, parse_audit_json)
@@ -21,6 +21,7 @@ from models import (
     DemoRequest,
     PasswordResetToken,
     PeopleFrictionAction,
+    FrictionTaskDependency,
     AuditLog,
     Candidate,
     Employee,
@@ -3032,6 +3033,16 @@ def get_people_friction(
             before = parse_audit_json(event.before_data) or {}
             after = parse_audit_json(event.after_data) or {}
             history_map.setdefault(event.target_id, []).append({"at": event.created_at.isoformat() + "Z", "before_status": before.get("status"), "status": after.get("status"), "owner_changed": before.get("owner") != after.get("owner")})
+    task_ids = [f["source_record_id"] for f in findings if f["category"] == "onboarding_delay"]
+    dependency_counts = {}
+    if task_ids:
+        for link in db.query(FrictionTaskDependency).filter(FrictionTaskDependency.prerequisite_id.in_(task_ids)).all():
+            dependent = db.get(OnboardingTask, link.dependent_id)
+            prerequisite = db.get(OnboardingTask, link.prerequisite_id)
+            if dependent and prerequisite and dependent.plan_id == prerequisite.plan_id:
+                dependency_counts.setdefault(link.prerequisite_id, 0)
+                if not dependent.is_completed:
+                    dependency_counts[link.prerequisite_id] += 1
     for f in findings:
         act = action_map.get(f["id"])
         act_status = act.status if act else "open"
@@ -3047,7 +3058,7 @@ def get_people_friction(
         }
 
         threshold = {"onboarding_delay": 7, "recruitment_bottleneck": recruitment_stale_days, "performance_followup": goal_stale_days}[f["category"]]
-        enrich_finding(f, threshold=threshold, workflow_owner=f.pop("_workflow_owner", None), overdue_days=f.pop("_overdue_days", 0), history=history_map.get(f["id"], []))
+        enrich_finding(f, threshold=threshold, workflow_owner=f.pop("_workflow_owner", None), overdue_days=f.pop("_overdue_days", 0), history=history_map.get(f["id"], []), dependency_count=dependency_counts.get(f["source_record_id"]) if f["category"] == "onboarding_delay" else None)
 
     available_owners: list[dict] = []
     seen_owners: set[str] = set()
@@ -3113,6 +3124,48 @@ def get_people_friction(
         "available_owners": available_owners,
         "findings": findings,
     }
+
+
+class TaskDependencyInput(BaseModel):
+    prerequisite_id: int = Field(gt=0)
+    dependent_id: int = Field(gt=0)
+
+
+@app.put("/people-friction/dependencies")
+def confirm_task_dependency(payload: TaskDependencyInput, request: Request, db: Session = Depends(get_db)):
+    if getattr(request.state, "user", {}).get("role") != "hr":
+        raise HTTPException(status_code=403, detail="HR access required")
+    a, b = payload.prerequisite_id, payload.dependent_id
+    first, second = db.get(OnboardingTask, a), db.get(OnboardingTask, b)
+    if not first or not second:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if a == b or first.plan_id != second.plan_id:
+        raise HTTPException(status_code=422, detail="Dependencies must link distinct tasks in the same plan")
+    edges = db.query(FrictionTaskDependency).all()
+    graph = {}
+    for edge in edges:
+        graph.setdefault(edge.prerequisite_id, set()).add(edge.dependent_id)
+    pending, seen = [b], set()
+    while pending:
+        node = pending.pop()
+        if node == a:
+            raise HTTPException(status_code=409, detail="Circular dependency")
+        if node not in seen:
+            seen.add(node)
+            pending.extend(graph.get(node, ()))
+    if b not in graph.get(a, set()):
+        db.add(FrictionTaskDependency(prerequisite_id=a, dependent_id=b))
+        db.commit()
+    return {"prerequisite_id": a, "dependent_id": b, "confirmed": True}
+
+
+@app.delete("/people-friction/dependencies/{prerequisite_id}/{dependent_id}")
+def remove_task_dependency(prerequisite_id: int, dependent_id: int, request: Request, db: Session = Depends(get_db)):
+    if getattr(request.state, "user", {}).get("role") != "hr":
+        raise HTTPException(status_code=403, detail="HR access required")
+    db.query(FrictionTaskDependency).filter_by(prerequisite_id=prerequisite_id, dependent_id=dependent_id).delete()
+    db.commit()
+    return {"removed": True}
 
 
 VALID_FRICTION_STATUSES = {"open", "in_progress", "resolved"}
