@@ -68,6 +68,7 @@ export function AppShell() {
         icon: CheckSquare,
 
       },
+      { to: '/app/impact', label: 'Business Impact', icon: BarChart3 },
       { to: '/app/action-centre', label: 'Action Centre', icon: FileClock },
       { to: '/app/recruitment', label: 'Recruitment', icon: Briefcase },
       {
