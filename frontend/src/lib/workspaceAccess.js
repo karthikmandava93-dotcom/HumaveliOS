@@ -1,6 +1,7 @@
 const ALL = Object.freeze(['admin', 'hr', 'manager', 'employee']);
 export const WORKSPACE_ACCESS = Object.freeze({
   '/app': ALL,
+  '/app/action-centre': Object.freeze(['admin', 'hr', 'manager']),
   '/app/friction-radar': Object.freeze(['admin', 'hr', 'manager']),
   '/app/employees': Object.freeze(['hr', 'manager']),
   '/app/onboarding': ALL,
