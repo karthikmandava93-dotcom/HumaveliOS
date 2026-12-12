@@ -99,11 +99,7 @@ def hash_session_token(raw_token: str) -> str:
 def get_client_ip(request: Request | None) -> str:
     if request is None:
         return "unknown"
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        first = forwarded.split(",")[0].strip()
-        if first:
-            return first[:64]
+    # Trust the ASGI server's configured proxy handling, not arbitrary request headers.
     if request.client and request.client.host:
         return str(request.client.host)[:64]
     return "unknown"
