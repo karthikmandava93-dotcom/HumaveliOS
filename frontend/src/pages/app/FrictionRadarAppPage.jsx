@@ -62,7 +62,7 @@ export function FrictionRadarAppPage() {
 
   const selected = useMemo(() => {
     if (!payload?.findings) return null;
-    return payload.findings.find((f) => f.id === selectedId) || filtered[0] || null;
+    return filtered.find((f) => f.id === selectedId) || filtered[0] || null;
   }, [payload, filtered, selectedId]);
 
   useEffect(() => {
@@ -75,7 +75,7 @@ export function FrictionRadarAppPage() {
 
   const handleSaveAction = async (e) => {
     e.preventDefault();
-    if (!selected) return;
+    if (!selected || saving || loading) return;
     setSaving(true);
     setSaveNotice('');
     setError('');
@@ -137,7 +137,7 @@ export function FrictionRadarAppPage() {
               onChange={(e) => setGoalDays(Number(e.target.value) || 30)}
             />
           </label>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={loadFindings}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={loadFindings} disabled={loading || saving || !Number.isInteger(recruitmentDays) || recruitmentDays < 1 || recruitmentDays > 180 || !Number.isInteger(goalDays) || goalDays < 1 || goalDays > 365}>
             <RefreshCw size={14} />
             <span>Run Scan</span>
           </button>
@@ -218,10 +218,9 @@ export function FrictionRadarAppPage() {
       ) : filtered.length === 0 ? (
         <div className="app-empty-state">
           <Radar size={28} color="var(--brand-primary)" />
-          <strong>No active friction findings</strong>
+          <strong>No matching friction findings</strong>
           <p style={{ maxWidth: '28rem', fontSize: '0.9rem' }}>
-            Under your current thresholds ({recruitmentDays}d hiring, {goalDays}d goals), no overdue
-            onboarding tasks, stalled candidates or overdue goals were detected.
+            No findings match the current scan results and filters. Try changing the filters or running a new scan.
           </p>
         </div>
       ) : (
@@ -337,7 +336,7 @@ export function FrictionRadarAppPage() {
                   />
                 </div>
 
-                <button type="submit" className="btn btn-primary" disabled={saving}>
+                <button type="submit" className="btn btn-primary" disabled={saving || loading}>
                   {saving ? 'Saving...' : 'Save Action'}
                 </button>
               </form>
