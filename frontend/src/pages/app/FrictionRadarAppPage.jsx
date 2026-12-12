@@ -102,6 +102,7 @@ export function FrictionRadarAppPage() {
     <>
       <div className="app-page-header">
         <div>
+          <div className="module-header-kicker">Operational intelligence</div>
           <h1 className="app-page-title">{isManager ? 'Team Friction Signals' : 'Friction Radar'}</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
             {isManager
@@ -214,7 +215,7 @@ export function FrictionRadarAppPage() {
       </div>
 
       {loading ? (
-        <div className="surface-card" style={{ padding: '2rem' }}>Scanning records for operational friction...</div>
+        <div className="surface-card module-loading" style={{ padding: '1.25rem' }} role="status"><span className="module-loading-label">Scanning records for operational friction...</span><div className="workspace-skeleton" aria-hidden="true" /><div className="workspace-skeleton" aria-hidden="true" /></div>
       ) : filtered.length === 0 ? (
         <div className="app-empty-state">
           <Radar size={28} color="var(--brand-primary)" />
@@ -244,7 +245,7 @@ export function FrictionRadarAppPage() {
                       onClick={() => setSelectedId(item.id)}
                     >
                       <td>
-                        <div style={{ fontWeight: 600 }}>{item.title}</div>
+                        <button type="button" className="radar-finding-title" aria-pressed={selected?.id === item.id} onClick={() => setSelectedId(item.id)}>{item.title}</button>
                         <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
                           {item.subject_name} · {item.elapsed_days}d elapsed
                         </div>
