@@ -8,12 +8,14 @@ import os
 import secrets
 import time
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
 from sqlalchemy.orm import Session
 
+from security import (AUTH_COOKIE_NAME, SECURITY_HEADERS, auth_rate_limiter, get_client_ip, create_user_session, verify_session_token, extract_request_token, revoke_session_by_token)
+from rbac_engine import PORTAL_ROLE_MAP, verify_totp_code
 from database import Base, SessionLocal, engine, get_db
 from models import (
     DemoRequest,
@@ -64,8 +66,11 @@ PBKDF2_ITERATIONS = 310_000
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    email: Optional[EmailStr] = None
+    identifier: Optional[str] = None
     password: str
+    portal: str = 'workspace'
+    mfa_code: Optional[str] = None
 
 
 class LoginResponse(BaseModel):
@@ -209,21 +214,12 @@ async def authentication_middleware(request, call_next):
     if request.method == "OPTIONS" or path in AUTH_PUBLIC_PATHS or path.startswith("/docs/") or path.startswith("/redoc/"):
         return await call_next(request)
 
-    authorization = request.headers.get("Authorization", "")
-    if not authorization.lower().startswith("bearer "):
-        return JSONResponse(status_code=401, content={"detail": "Authentication required"})
-
-    token = authorization.split(" ", 1)[1].strip()
-    try:
-        payload = decode_token(token)
-        user_id = int(payload.get("sub"))
-    except Exception:
-        return JSONResponse(status_code=401, content={"detail": "Invalid or expired authentication token"})
-
+    token = extract_request_token(request)
     with SessionLocal() as db:
-        user = db.query(User).filter(User.id == user_id).first()
-        if not user or not user.is_active:
-            return JSONResponse(status_code=401, content={"detail": "User account is inactive"})
+        verified = verify_session_token(db, token) if token else None
+        if not verified:
+            return JSONResponse(status_code=401, content={"detail": "Authentication required"})
+        user, session = verified
 
         role = user.role
         request.state.user = {"sub": str(user.id), "email": user.email, "role": role}
@@ -291,6 +287,14 @@ async def authentication_middleware(request, call_next):
 # CORS
 # ============================================================
 # Allows local development, custom domain, and Vercel deployments.
+
+@app.middleware("http")
+async def security_headers_middleware(request, call_next):
+    response = await call_next(request)
+    for key, value in SECURITY_HEADERS.items():
+        response.headers[key] = value
+    return response
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -652,11 +656,24 @@ def clean_dimension(value: Optional[str]) -> Optional[str]:
 # ============================================================
 
 @app.post("/auth/login", response_model=LoginResponse)
-def login(login_data: LoginRequest, request: Request, db: Session = Depends(get_db)):
-    email = str(login_data.email).strip().lower()
-    user = db.query(User).filter(User.email == email).first()
+def login(login_data: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    email = str(login_data.identifier or login_data.email or "").strip().lower()
+    ip = get_client_ip(request)
+    auth_rate_limiter.check_ip_rate(ip, "login")
+    auth_rate_limiter.check_login_lockout(ip, email)
+    user = db.query(User).filter(User.email == email, User.deleted_at.is_(None)).first()
+    if not user:
+        employee = db.query(Employee).filter(Employee.employee_id == email.upper(), Employee.deleted_at.is_(None)).first()
+        if employee:
+            link = db.query(UserEmployeeLink).filter(UserEmployeeLink.employee_id == employee.id).first()
+            if link:
+                user = db.query(User).filter(User.id == link.user_id, User.deleted_at.is_(None)).first()
+    mfa_secret = os.getenv("PEOPLEOS_MFA_TOTP_SECRET")
+    portal_allowed = user and user.role in PORTAL_ROLE_MAP.get(login_data.portal, set())
+    mfa_allowed = not mfa_secret or not user or user.role != "admin" or verify_totp_code(mfa_secret, login_data.mfa_code or "")
 
-    if not user or not user.is_active or not verify_password(login_data.password, user.password_hash, user.password_salt):
+    if not user or not user.is_active or not portal_allowed or not mfa_allowed or not verify_password(login_data.password, user.password_hash, user.password_salt):
+        auth_rate_limiter.record_login_failure(ip, email)
         log_audit(
             db,
             request,
@@ -669,7 +686,9 @@ def login(login_data: LoginRequest, request: Request, db: Session = Depends(get_
         )
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
-    token = encode_token(user)
+    auth_rate_limiter.clear_login_failures(ip, email)
+    token, session, ttl = create_user_session(db, user, request)
+    response.set_cookie(AUTH_COOKIE_NAME, token, httponly=True, secure=request.url.scheme == 'https', samesite='lax', max_age=ttl)
     log_audit(
         db,
         request,
@@ -683,7 +702,7 @@ def login(login_data: LoginRequest, request: Request, db: Session = Depends(get_
     )
     return LoginResponse(
         access_token=token,
-        expires_in=AUTH_TOKEN_TTL_SECONDS,
+        expires_in=ttl,
         user={"id": user.id, "email": user.email, "role": user.role},
     )
 
@@ -694,7 +713,9 @@ def auth_me(request: Request):
 
 
 @app.post("/auth/logout")
-def logout(request: Request, db: Session = Depends(get_db)):
+def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+    revoke_session_by_token(db, extract_request_token(request) or '')
+    response.delete_cookie(AUTH_COOKIE_NAME)
     log_audit(
         db,
         request,
@@ -842,27 +863,8 @@ def reset_password(payload: ResetPasswordRequest, request: Request, db: Session 
 
 @app.post("/auth/forgot-username")
 def forgot_username(payload: ForgotUsernameRequest, db: Session = Depends(get_db)):
-    ident = (payload.identifier or "").strip()
-    if not ident:
-        raise HTTPException(status_code=400, detail="Please provide your employee ID or registered email")
-    matched_email = None
-    emp = (
-        db.query(Employee)
-        .filter((Employee.employee_id.ilike(ident)) | (Employee.email.ilike(ident)))
-        .first()
-    )
-    if emp and emp.email:
-        u = db.query(User).filter(User.email.ilike(emp.email), User.is_active == True).first()
-        if u:
-            matched_email = u.email
-    if not matched_email:
-        u = db.query(User).filter(User.email.ilike(ident), User.is_active == True).first()
-        if u:
-            matched_email = u.email
-    return {
-        "message": "If a matching active account exists, its sign-in username (email) is shown below.",
-        "username": matched_email,
-    }
+    return {"message": "If a matching active account exists, contact your HR administrator for sign-in assistance."}
+
 
 @app.get("/audit-logs", response_model=list[AuditLogResponse])
 def get_audit_logs(
