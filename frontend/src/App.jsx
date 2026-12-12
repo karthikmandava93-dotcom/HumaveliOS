@@ -11,6 +11,7 @@ import { AboutPage } from './pages/public/AboutPage';
 import { DemoPage } from './pages/public/DemoPage';
 import { PrivacyPage, SecurityPage, TermsPage } from './pages/public/LegalPages';
 import { LoginPage } from './pages/auth/LoginPage';
+import { ActionCentrePage } from './pages/app/ActionCentrePage';
 import { AppShell } from './pages/app/AppShell';
 import { OverviewPage } from './pages/app/OverviewPage';
 import { FrictionRadarAppPage } from './pages/app/FrictionRadarAppPage';
@@ -84,6 +85,7 @@ export function App() {
             <Route path="/app" element={<AppShell />}>
               <Route index element={<OverviewPage />} />
               <Route path="friction-radar" element={<FrictionRadarAppPage />} />
+              <Route path="action-centre" element={<ActionCentrePage />} />
               <Route path="employees" element={<EmployeesPage />} />
               <Route path="onboarding" element={<OnboardingPage />} />
               <Route path="recruitment" element={<RecruitmentPage />} />
