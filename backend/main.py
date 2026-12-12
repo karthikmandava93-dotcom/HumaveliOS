@@ -3126,6 +3126,17 @@ def get_people_friction(
     }
 
 
+@app.get("/people-friction/action-centre")
+def get_action_centre(request: Request, recruitment_stale_days: int = Query(default=14, ge=1, le=180), goal_stale_days: int = Query(default=30, ge=1, le=365), db: Session = Depends(get_db)):
+    from hr_automation import build_action_centre
+    # Reuse the same authenticated detector and manager scoping; never read an unscoped action list.
+    radar = get_people_friction(request=request, recruitment_stale_days=recruitment_stale_days, goal_stale_days=goal_stale_days, db=db)
+    result = build_action_centre(radar["findings"])
+    result["generated_at"] = radar["generated_at"]
+    result["thresholds"] = radar["thresholds"]
+    return result
+
+
 class TaskDependencyInput(BaseModel):
     prerequisite_id: int = Field(gt=0)
     dependent_id: int = Field(gt=0)
