@@ -1,3 +1,4 @@
+import { FlagshipOverview } from './FlagshipOverview';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertCircle, ArrowRight, Radar, RefreshCw } from 'lucide-react';
@@ -323,71 +324,8 @@ export function OverviewPage() {
   const activeFindings = (friction?.findings || []).filter(f => f.action?.status !== 'resolved');
   return (
     <>
-      <div className="app-page-header">
-        <div>
-          <h1 className="app-page-title">Workforce Overview</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
-            Live operational metrics from your HumaveliOS database.
-          </p>
-        </div>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={load}>
-          <RefreshCw size={14} />
-          <span>Refresh</span>
-        </button>
-      </div>
-
-      {unavailable?.length > 0 && (
-        <div className="app-alert app-alert--info" role="status">
-          <AlertCircle size={17} />
-          <span>Unavailable: {unavailable.join(', ')}. Use Refresh to retry.</span>
-        </div>
-      )}
-      <div className="app-kpi-grid">
-        <div className="app-kpi-card">
-          <div className="kpi-tile-label">Total Employees</div>
-          <div className="kpi-tile-value">{analytics?.total_employees ?? '—'}</div>
-          <div className="kpi-tile-sub">
-            {analytics?.active_employees ?? '—'} active ({analytics?.active_rate ?? '—'}%)
-          </div>
-        </div>
-
-        <div className="app-kpi-card">
-          <div className="kpi-tile-label">Onboarding Plans</div>
-          <div className="kpi-tile-value">{onboarding?.total_plans ?? '—'}</div>
-          <div className="kpi-tile-sub">
-            Avg progress {onboarding?.average_progress ?? '—'}% · {onboarding?.needs_attention_count ?? '—'} attention
-          </div>
-        </div>
-
-        <div className="app-kpi-card">
-          <div className="kpi-tile-label">Open Hiring Pipeline</div>
-          <div className="kpi-tile-value">{recruitment?.open_pipeline ?? '—'}</div>
-          <div className="kpi-tile-sub">
-            {recruitment?.total_candidates ?? '—'} total · {recruitment?.hired_candidates ?? '—'} hired
-          </div>
-        </div>
-
-        <div className="app-kpi-card">
-          <div className="kpi-tile-label">Performance Goals</div>
-          <div className="kpi-tile-value">{goals?.total_goals ?? '—'}</div>
-          <div className="kpi-tile-sub">
-            {goals?.completed_goals ?? '—'} completed · {goals?.average_progress ?? '—'}% avg
-          </div>
-        </div>
-
-        {friction && (
-          <div className="app-kpi-card">
-            <div className="kpi-tile-label">Active Friction Findings</div>
-            <div className="kpi-tile-value" style={{ color: activeFindings.length > 0 ? 'var(--status-danger)' : 'var(--status-success)' }}>
-              {activeFindings.length}
-            </div>
-            <div className="kpi-tile-sub">
-              {friction.summary.critical_findings} critical · {friction.summary.high_priority} high
-            </div>
-          </div>
-        )}
-      </div>
-
+      {unavailable?.length > 0 && <div className="app-alert app-alert--info" role="status"><AlertCircle size={17}/><span>Unavailable: {unavailable.join(', ')}. Use Refresh to retry.</span></div>}
+      <FlagshipOverview analytics={analytics} onboarding={onboarding} goals={goals} recruitment={recruitment} friction={friction} load={load}/>
       {friction && activeFindings.length > 0 && (
         <div className="surface-card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>

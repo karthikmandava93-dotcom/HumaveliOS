@@ -1,4 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import '../../styles/flagship.css';
+import { apiRequest } from '../../lib/api';
+import { PanelLeft, ExternalLink, ChevronRight, Plus, RefreshCw, Bell } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Settings } from 'lucide-react';
 import { Link, NavLink, Navigate, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import {
   BarChart3,
@@ -23,6 +27,20 @@ import { usePageMeta } from '../../lib/seo';
 import { canAccessWorkspace } from '../../lib/workspaceAccess';
 import { useTheme } from '../../lib/theme';
 
+function FlagshipAccountSettings({user, role, theme, toggleTheme, onClose}) {
+  const dialogRef = useRef(null);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog.showModal();
+    return () => { if (dialog.open) dialog.close(); };
+  }, []);
+  return <dialog ref={dialogRef} className="flagship-settings" aria-labelledby="flagship-settings-title" onCancel={e=>{e.preventDefault();onClose();}}>
+    <div className="flagship-panel-head"><h2 id="flagship-settings-title">Profile &amp; Settings</h2><button type="button" className="flagship-icon" aria-label="Close settings" onClick={onClose} autoFocus><X size={18}/></button></div>
+    <dl><div><dt>Email</dt><dd>{user.email || 'Unavailable'}</dd></div><div><dt>Workspace role</dt><dd>{role}</dd></div></dl>
+    <div className="flagship-settings-controls"><strong>Appearance</strong><button type="button" className="btn btn-secondary" onClick={toggleTheme}>{theme==='dark'?<Sun size={17}/>:<Moon size={17}/>} Switch to {theme==='dark'?'light':'dark'} theme</button><p>Account identity and role are read-only here. Contact your administrator for account changes.</p></div>
+  </dialog>;
+}
+
 export function AppShell() {
   const { user, loading, isAuthenticated, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
@@ -31,6 +49,10 @@ export function AppShell() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickQuery, setQuickQuery] = useState('');
+  const [flagshipCollapsed,setFlagshipCollapsed]=useState(false);
+  const [noticeOpen,setNoticeOpen]=useState(false);
+  const [settingsOpen,setSettingsOpen]=useState(false);
+  const [notices,setNotices]=useState(null);
 
   usePageMeta({
     title: 'Workspace — HumaveliOS',
@@ -70,7 +92,7 @@ export function AppShell() {
       },
       { to: '/app/impact', label: 'Business Impact', icon: BarChart3 },
       { to: '/app/action-centre', label: 'Action Centre', icon: FileClock },
-      { to: '/app/recruitment', label: 'Recruitment', icon: Briefcase },
+      { to: '/app/recruitment', label: 'Recruitment & ATS', icon: Briefcase },
       {
         to: '/app/goals',
         label: role === 'employee' ? 'My Goals' : role === 'manager' ? 'Team Goals' : 'Performance & Goals',
@@ -120,163 +142,32 @@ export function AppShell() {
     navigate('/login', { replace: true });
   };
 
+
+    const groups=[['COMMAND',['/app','/app/friction-radar','/app/action-centre']],['WORKFORCE & TALENT',['/app/employees','/app/onboarding','/app/recruitment']],['PERFORMANCE & INSIGHTS',['/app/goals','/app/analytics','/app/impact']],['ADMINISTRATION',['/app/admin','/app/settings','/app/profile']]];
+    const covered=groups.flatMap(g=>g[1]);
+    const extra=navItems.filter(i=>!covered.includes(i.to));
+    if(extra.length)groups.push(['MORE',extra.map(i=>i.to)]);
+    const activeLabel=navItems.find(i=>i.to===pathname)?.label || 'Workspace';
+    const canEdit=role==='admin'||role==='hr';
+    const initials=(user.full_name||user.name||user.email||role).split(/[\s._@-]+/).filter(Boolean).slice(0,2).map(x=>x[0].toUpperCase()).join('') || 'HR';
   return (
-    <div className="app-shell">
-      {mobileMenuOpen && <button type="button" className="workspace-mobile-backdrop" aria-label="Close navigation" onClick={() => setMobileMenuOpen(false)} />}
+    <div className={`app-shell flagship-workspace ${flagshipCollapsed ? 'flagship-collapsed' : ''}`}>
+      {mobileMenuOpen && <button className="flagship-backdrop" aria-label="Close navigation" onClick={() => setMobileMenuOpen(false)} />}
       <aside className={`app-sidebar ${mobileMenuOpen ? 'is-mobile-open' : ''}`} aria-label="Workspace navigation">
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingInline: '0.4rem' }}>
-            <Link to="/app" onClick={() => setMobileMenuOpen(false)}>
-              <HumaveliLogo size={30} />
-            </Link>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm app-mobile-nav-btn"
-              onClick={() => setMobileMenuOpen(false)}
-              aria-label="Close sidebar"
-            >
-              <X size={18} />
-            </button>
-          </div>
-
-          <div className="app-nav-group">
-            <div className="app-nav-label">Workspace · {role.toUpperCase()}</div>
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              return (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  end={item.end}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className={({ isActive }) => `app-nav-link ${isActive ? 'is-active' : ''}`}
-                >
-                  <Icon size={17} aria-hidden="true" />
-                  <span>{item.label}</span>
-                </NavLink>
-              );
-            })}
-          </div>
+        <div className="flagship-side-main">
+          <div className="flagship-brand"><Link to="/app" aria-label="HumaveliOS overview" onClick={() => setMobileMenuOpen(false)}><HumaveliLogo size={32} showWordmark={!flagshipCollapsed || mobileMenuOpen} /></Link><button className="flagship-icon flagship-collapse" aria-label={flagshipCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!flagshipCollapsed} onClick={() => setFlagshipCollapsed(v => !v)}><PanelLeft size={18} strokeWidth={1.5}/></button><button className="flagship-icon app-mobile-nav-btn" aria-label="Close sidebar" onClick={() => setMobileMenuOpen(false)}><X size={18}/></button></div>
+          {groups.map(([heading, paths]) => { const items = navItems.filter(item => paths.includes(item.to)); return items.length || heading==='ADMINISTRATION' ? <div className="app-nav-group" key={heading}><div className="app-nav-label">{heading}</div>{items.sort((a,b) => paths.indexOf(a.to)-paths.indexOf(b.to)).map(item => <NavLink key={item.to} to={item.to} end={item.end} title={item.label} aria-label={item.label} onClick={() => setMobileMenuOpen(false)} className={({isActive})=>`app-nav-link ${isActive?'is-active':''}`}><item.icon size={19} strokeWidth={1.5} aria-hidden="true"/><span>{item.label}</span></NavLink>)}{heading==='ADMINISTRATION' && <button type="button" className="app-nav-link" title="Profile & Settings" aria-label="Profile & Settings" onClick={()=>{setMobileMenuOpen(false);setSettingsOpen(true);}}><Settings size={19} strokeWidth={1.5} aria-hidden="true"/><span>Profile &amp; Settings</span></button>}</div> : null; })}
         </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', paddingTop: '1rem', borderTop: '1px solid var(--border-subtle)' }}>
-          <div className="workspace-account">
-            <div className="workspace-account-avatar" aria-hidden="true">{(user.email || role).slice(0, 2).toUpperCase()}</div>
-            <div className="workspace-account-details">
-            <div style={{ fontSize: '0.84rem', fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {user.email}
-            </div>
-            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', textTransform: 'capitalize' }}>
-              Role: {role}
-            </div>
-            </div>
-          </div>
-          <Link to="/" className="btn btn-ghost btn-sm" style={{ justifyContent: 'flex-start' }}>
-            <FileClock size={15} />
-            <span>Public Website</span>
-          </Link>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            style={{ justifyContent: 'flex-start' }}
-            onClick={handleLogout}
-          >
-            <LogOut size={15} />
-            <span>Sign out</span>
-          </button>
-        </div>
+        <div className="flagship-footer"><div className="flagship-user"><span className="flagship-avatar">{initials}</span><div className="flagship-user-text"><strong title={user.email}>{user.email}</strong><small>{role === 'hr' ? 'Hr Workspace' : `${role} Workspace`}</small></div></div><Link className="app-nav-link" to="/" title="Public Website" aria-label="Public Website"><ExternalLink size={18} strokeWidth={1.5}/><span>Public Website</span></Link><button className="app-nav-link" onClick={handleLogout} title="Sign out" aria-label="Sign out"><LogOut size={18} strokeWidth={1.5}/><span>Sign out</span></button></div>
       </aside>
-
-      <div className="app-main-wrap">
-        <header className="app-topbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-            <button
-              type="button"
-              className="mobile-menu-btn app-mobile-nav-btn"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open workspace navigation"
-              aria-expanded={mobileMenuOpen}
-            >
-              <Menu size={18} />
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setQuickOpen(true)}
-              style={{ color: 'var(--text-muted)', fontWeight: 500 }}
-            >
-              <Search size={14} />
-              <span>Quick navigation</span><kbd className="workspace-search-shortcut">Ctrl K</kbd>
-            </button>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-            <span className="status-pill status-pill--info" style={{ textTransform: 'capitalize' }}>
-              {role}
-            </span>
-            <button
-              type="button"
-              className="theme-toggle-btn"
-              onClick={toggleTheme}
-              aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-            >
-              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
-            </button>
-          </div>
-        </header>
-
-        <main className="app-content">
-          {canAccessWorkspace(user?.role, pathname) ? <Outlet /> : (
-            <section className="app-empty-state" role="alert">
-              <Shield size={28} aria-hidden="true" />
-              <h1 className="app-page-title">Access restricted</h1>
-              <p>This workspace module is not available for your current role.</p>
-              <Link to="/app" className="btn btn-primary">Return to overview</Link>
-            </section>
-          )}
-        </main>
-      </div>
-
-      {quickOpen && (
-        <div className="modal-backdrop" onClick={() => setQuickOpen(false)}>
-          <div className="modal-panel" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Quick navigation">
-            <div className="form-field">
-              <label htmlFor="quick-jump-input" className="form-label">Jump to module</label>
-              <input
-                id="quick-jump-input"
-                type="text"
-                className="form-input"
-                autoFocus
-                placeholder="Type module name..."
-                value={quickQuery}
-                onChange={(e) => setQuickQuery(e.target.value)}
-              />
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: '1rem' }}>
-              {filteredQuick.length === 0 && <p role="status">No matching modules.</p>}
-              {filteredQuick.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.to}
-                    type="button"
-                    className="app-nav-link"
-                    style={{ border: 'none', background: 'transparent', cursor: 'pointer', width: '100%', textAlign: 'left' }}
-                    onClick={() => {
-                      setQuickOpen(false);
-                      setQuickQuery('');
-                      navigate(item.to);
-                    }}
-                  >
-                    <Icon size={16} />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
+      <div className="app-main-wrap"><header className="app-topbar flagship-topbar">
+        <div className="flagship-crumb"><button className="flagship-icon app-mobile-nav-btn" aria-label="Open workspace navigation" aria-expanded={mobileMenuOpen} onClick={() => setMobileMenuOpen(true)}><Menu size={19}/></button><span>HumaveliOS</span><ChevronRight size={14}/><strong>{activeLabel}</strong></div>
+        <button className="flagship-quick" onClick={() => setQuickOpen(true)}><Search size={17} strokeWidth={1.5}/><span>Quick jump</span><kbd>Ctrl K</kbd></button>
+        <div className="flagship-tools">{canEdit && <Link className="btn btn-primary btn-sm" to="/app/employees?create=1" aria-label="Add Employee" title="Add Employee"><Plus size={16}/><span>Add Employee</span></Link>}{navItems.some(i=>i.to==='/app/employees') && <Link className="btn btn-secondary btn-sm" to="/app/employees" aria-label="Directory" title="Directory"><Users size={16}/><span>Directory</span></Link>}<button className="flagship-icon" title="Refresh workspace" aria-label="Refresh workspace" onClick={()=>window.location.reload()}><RefreshCw size={17}/></button><button className="flagship-icon" aria-label="Operational notifications" aria-expanded={noticeOpen} onClick={async()=>{if(noticeOpen){setNoticeOpen(false);return;}setNoticeOpen(true);setNotices(null);if(!canEdit){setNotices({restricted:true});return;}const results=await Promise.allSettled([apiRequest('/onboarding/summary'),apiRequest('/people-friction')]);setNotices({onboarding:results[0].status==='fulfilled'?results[0].value:null,friction:results[1].status==='fulfilled'?results[1].value:null});}}><Bell size={18} strokeWidth={1.5}/></button><button className="flagship-icon" aria-label={`Switch to ${theme==='dark'?'light':'dark'} theme`} onClick={toggleTheme}>{theme==='dark'?<Sun size={18}/>:<Moon size={18}/>}</button></div>
+        {noticeOpen && <section className="flagship-notices" aria-label="Operational notifications"><div className="flagship-panel-head"><strong>Operational alerts</strong><button className="flagship-icon" aria-label="Close alerts" onClick={()=>setNoticeOpen(false)}><X size={16}/></button></div>{!notices?<p role="status">Loading alerts…</p>:notices.restricted?<p>Open your assigned modules to review work.</p>:<><Link to="/app/onboarding" onClick={()=>setNoticeOpen(false)}>Onboarding needing attention: {notices.onboarding?.needs_attention_count ?? 'Unavailable'}</Link><Link to="/app/friction-radar" onClick={()=>setNoticeOpen(false)}>Critical friction: {notices.friction?.summary?.critical_findings ?? 'Unavailable'}</Link><small>Current operational counts, not a notification history.</small></>}</section>}
+      </header><main className="app-content" id="workspace-main">{canAccessWorkspace(user?.role, pathname) ? <Outlet /> : <section className="app-empty-state" role="alert"><Shield size={28}/><h1 className="app-page-title">Access restricted</h1><p>This workspace module is not available for your current role.</p><Link to="/app">Return to overview</Link></section>}</main></div>
+      {settingsOpen && <FlagshipAccountSettings user={user} role={role} theme={theme} toggleTheme={toggleTheme} onClose={()=>setSettingsOpen(false)}/>}
+      {quickOpen && <div className="modal-backdrop" onClick={()=>setQuickOpen(false)}><div className="modal-panel flagship-jump" role="dialog" aria-label="Quick jump" aria-modal="true" onClick={e=>e.stopPropagation()}><label className="form-label" htmlFor="quick-jump-input">Jump to module</label><input id="quick-jump-input" className="form-input" autoFocus value={quickQuery} placeholder="Search workspace modules" onChange={e=>setQuickQuery(e.target.value)}/>{filteredQuick.length===0 && !'profile & settings'.includes(quickQuery.trim().toLowerCase()) && <p>No matching modules.</p>}{'profile & settings'.includes(quickQuery.trim().toLowerCase()) && <button type="button" className="app-nav-link" onClick={()=>{setQuickOpen(false);setQuickQuery('');setSettingsOpen(true);}}><Settings size={18}/><span>Profile &amp; Settings</span></button>}{filteredQuick.map(item=><button className="app-nav-link" key={item.to} onClick={()=>{setQuickOpen(false);setQuickQuery('');navigate(item.to);}}><item.icon size={18}/><span>{item.label}</span></button>)}</div></div>}
     </div>
   );
 }

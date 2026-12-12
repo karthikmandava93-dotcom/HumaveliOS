@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, Edit3, GitBranch, Plus, Search, Trash2, Users } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
@@ -21,6 +22,7 @@ const EMPTY_EMP = {
 
 export function EmployeesPage() {
   const { user } = useAuth();
+  const [flagshipParams,setFlagshipParams]=useSearchParams();
   const canEdit = user?.role === 'admin' || user?.role === 'hr';
 
   const [employees, setEmployees] = useState([]);
@@ -70,6 +72,13 @@ export function EmployeesPage() {
     setForm(EMPTY_EMP);
     setModalOpen(true);
   };
+
+  useEffect(() => {
+    if (flagshipParams.get('create') !== '1') return;
+    if (canEdit) { setEditingId(null); setForm(EMPTY_EMP); setModalOpen(true); }
+    const next = new URLSearchParams(flagshipParams); next.delete('create');
+    setFlagshipParams(next, { replace: true });
+  }, [flagshipParams, setFlagshipParams, canEdit]);
 
   const openEdit = (emp) => {
     setEditingId(emp.id);
