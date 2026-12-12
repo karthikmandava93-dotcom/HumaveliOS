@@ -3137,6 +3137,13 @@ def get_action_centre(request: Request, recruitment_stale_days: int = Query(defa
     return result
 
 
+@app.get("/people-friction/impact")
+def get_business_impact(request: Request, days: int = Query(default=30, ge=7, le=90), db: Session = Depends(get_db)):
+    from business_impact import build_impact
+    radar = get_people_friction(request=request, recruitment_stale_days=14, goal_stale_days=30, db=db)
+    return build_impact(radar["findings"], days=days)
+
+
 class TaskDependencyInput(BaseModel):
     prerequisite_id: int = Field(gt=0)
     dependent_id: int = Field(gt=0)
