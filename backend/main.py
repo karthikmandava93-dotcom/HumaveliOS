@@ -12,6 +12,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from database import Base, SessionLocal, engine, get_db
@@ -46,8 +47,12 @@ app = FastAPI(
 # AUTHENTICATION
 # ============================================================
 
+PEOPLEOS_ENV = os.getenv("PEOPLEOS_ENV", "development").strip().lower()
 AUTH_TOKEN_TTL_SECONDS = int(os.getenv("PEOPLEOS_SESSION_TTL_SECONDS", "28800"))
-AUTH_SECRET = os.getenv("PEOPLEOS_JWT_SECRET") or secrets.token_urlsafe(32)
+_configured_jwt_secret = os.getenv("PEOPLEOS_JWT_SECRET", "").strip()
+if PEOPLEOS_ENV == "production" and not _configured_jwt_secret:
+    raise RuntimeError("PEOPLEOS_JWT_SECRET must be set when PEOPLEOS_ENV=production")
+AUTH_SECRET = _configured_jwt_secret or secrets.token_urlsafe(32)
 AUTH_PUBLIC_PATHS = {
     "/auth/forgot-password",
     "/auth/reset-password",
@@ -55,6 +60,7 @@ AUTH_PUBLIC_PATHS = {
     "/demo-requests",
     "/",
     "/health",
+    "/health/ready",
     "/auth/login",
     "/docs",
     "/openapi.json",
@@ -292,16 +298,23 @@ async def authentication_middleware(request, call_next):
 # ============================================================
 # Allows local development, custom domain, and Vercel deployments.
 
+_default_origins = [
+    "https://www.humavelios.cv",
+    "https://humavelios.cv",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+_extra_origins = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv("ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "https://www.humavelios.cv",
-        "https://humavelios.cv",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
+    allow_origins=list(dict.fromkeys(_default_origins + _extra_origins)),
     allow_origin_regex=r"https://.*\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["*"],
@@ -313,9 +326,11 @@ app.add_middleware(
 # DATABASE TABLE INITIALIZATION
 # ============================================================
 # Creates missing tables without deleting existing data.
+# Set RUN_DB_INIT_ON_STARTUP=false in multi-worker production and run init_db.py before boot.
 
-Base.metadata.create_all(bind=engine)
-ensure_admin_user()
+if os.getenv("RUN_DB_INIT_ON_STARTUP", "true").strip().lower() in ("1", "true", "yes"):
+    Base.metadata.create_all(bind=engine)
+    ensure_admin_user()
 
 
 # ============================================================
@@ -3217,6 +3232,26 @@ def health():
         "status": "healthy",
         "service": "HumaveliOS",
     }
+
+
+@app.get("/health/ready")
+def health_ready(db: Session = Depends(get_db)):
+    try:
+        db.execute(text("SELECT 1"))
+        return {
+            "status": "ready",
+            "service": "HumaveliOS",
+            "database": "connected",
+        }
+    except Exception:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "unavailable",
+                "service": "HumaveliOS",
+                "database": "error",
+            },
+        )
 
 
 # ============================================================

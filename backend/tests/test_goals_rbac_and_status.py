@@ -387,3 +387,15 @@ def test_manager_goal_management_preserved_and_status_endpoint_restricted():
     assert adm_patch.status_code == 200
     assert adm_patch.json()["status"] == "Under Review"
 
+
+def test_health_and_readiness_endpoints():
+    client = TestClient(app)
+    health_resp = client.get("/health")
+    assert health_resp.status_code == 200
+    assert health_resp.json()["status"] == "healthy"
+
+    ready_resp = client.get("/health/ready")
+    assert ready_resp.status_code == 200
+    assert ready_resp.json()["status"] == "ready"
+    assert ready_resp.json()["database"] == "connected"
+
