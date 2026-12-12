@@ -2933,7 +2933,7 @@ def get_people_friction(
     # 2. Recruitment bottlenecks (active candidates un-updated past threshold; exclude Hired/Rejected/Withdrawn)
     if role == "hr":
         excluded_stages = {"hired", "rejected", "withdrawn"}
-        for cand in db.query(Candidate).all():
+        for cand in db.query(Candidate).filter(Candidate.deleted_at.is_(None)).all():
             stage = (cand.stage or "").strip()
             if not stage or stage.lower() in excluded_stages:
                 continue
@@ -3036,9 +3036,12 @@ def get_people_friction(
     task_ids = [f["source_record_id"] for f in findings if f["category"] == "onboarding_delay"]
     dependency_counts = {}
     if task_ids:
-        for link in db.query(FrictionTaskDependency).filter(FrictionTaskDependency.prerequisite_id.in_(task_ids)).all():
-            dependent = db.get(OnboardingTask, link.dependent_id)
-            prerequisite = db.get(OnboardingTask, link.prerequisite_id)
+        links = db.query(FrictionTaskDependency).filter(FrictionTaskDependency.prerequisite_id.in_(task_ids)).all()
+        linked_ids = {task_id for link in links for task_id in (link.prerequisite_id, link.dependent_id)}
+        linked_tasks = {task.id: task for task in db.query(OnboardingTask).filter(OnboardingTask.id.in_(linked_ids)).all()} if linked_ids else {}
+        for link in links:
+            dependent = linked_tasks.get(link.dependent_id)
+            prerequisite = linked_tasks.get(link.prerequisite_id)
             if dependent and prerequisite and dependent.plan_id == prerequisite.plan_id:
                 dependency_counts.setdefault(link.prerequisite_id, 0)
                 if not dependent.is_completed:
