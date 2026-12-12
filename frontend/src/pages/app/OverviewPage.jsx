@@ -39,8 +39,13 @@ export function OverviewPage() {
           apiRequest('/recruitment/summary'),
           apiRequest('/people-friction'),
         ];
-        const [analytics, onboarding, goals, recruitment, friction] = await Promise.all(reqs);
-        setData({ analytics, onboarding, goals, recruitment, friction: friction || null });
+        const results = await Promise.allSettled(reqs);
+        const [analytics, onboarding, goals, recruitment, friction] = results.map(
+          (result) => result.status === 'fulfilled' ? result.value : null
+        );
+        const unavailable = ['Employees', 'Onboarding', 'Performance', 'Recruitment', 'Friction Radar']
+          .filter((_, index) => results[index].status === 'rejected');
+        setData({ analytics, onboarding, goals, recruitment, friction, unavailable });
       }
     } catch (err) {
       setError(err.message || 'Could not load workspace overview.');
@@ -119,7 +124,7 @@ export function OverviewPage() {
             <div className="kpi-tile-label">My Goals</div>
             <div className="kpi-tile-value">{goals ? goals.total_goals : '—'}</div>
             <div className="kpi-tile-sub">
-              {goals ? `${goals.completed_goals} completed · ${goals.average_progress}% avg` : 'No linked goals'}
+              {goals ? `${goals.completed_goals} completed · ${goals.average_progress}% avg` : 'Goals unavailable'}
             </div>
           </div>
           <div className="app-kpi-card">
@@ -307,7 +312,7 @@ export function OverviewPage() {
     );
   }
 
-  const { analytics, onboarding, goals, recruitment, friction } = data || {};
+  const { analytics, onboarding, goals, recruitment, friction, unavailable } = data || {};
   return (
     <>
       <div className="app-page-header">
@@ -323,36 +328,42 @@ export function OverviewPage() {
         </button>
       </div>
 
+      {unavailable?.length > 0 && (
+        <div className="app-alert app-alert--info" role="status">
+          <AlertCircle size={17} />
+          <span>Unavailable: {unavailable.join(', ')}. Use Refresh to retry.</span>
+        </div>
+      )}
       <div className="app-kpi-grid">
         <div className="app-kpi-card">
           <div className="kpi-tile-label">Total Employees</div>
-          <div className="kpi-tile-value">{analytics?.total_employees ?? 0}</div>
+          <div className="kpi-tile-value">{analytics?.total_employees ?? '—'}</div>
           <div className="kpi-tile-sub">
-            {analytics?.active_employees ?? 0} active ({analytics?.active_rate ?? 0}%)
+            {analytics?.active_employees ?? '—'} active ({analytics?.active_rate ?? '—'}%)
           </div>
         </div>
 
         <div className="app-kpi-card">
           <div className="kpi-tile-label">Onboarding Plans</div>
-          <div className="kpi-tile-value">{onboarding?.total_plans ?? 0}</div>
+          <div className="kpi-tile-value">{onboarding?.total_plans ?? '—'}</div>
           <div className="kpi-tile-sub">
-            Avg progress {onboarding?.average_progress ?? 0}% · {onboarding?.needs_attention_count ?? 0} attention
+            Avg progress {onboarding?.average_progress ?? '—'}% · {onboarding?.needs_attention_count ?? '—'} attention
           </div>
         </div>
 
         <div className="app-kpi-card">
           <div className="kpi-tile-label">Open Hiring Pipeline</div>
-          <div className="kpi-tile-value">{recruitment?.open_pipeline ?? 0}</div>
+          <div className="kpi-tile-value">{recruitment?.open_pipeline ?? '—'}</div>
           <div className="kpi-tile-sub">
-            {recruitment?.total_candidates ?? 0} total · {recruitment?.hired_candidates ?? 0} hired
+            {recruitment?.total_candidates ?? '—'} total · {recruitment?.hired_candidates ?? '—'} hired
           </div>
         </div>
 
         <div className="app-kpi-card">
           <div className="kpi-tile-label">Performance Goals</div>
-          <div className="kpi-tile-value">{goals?.total_goals ?? 0}</div>
+          <div className="kpi-tile-value">{goals?.total_goals ?? '—'}</div>
           <div className="kpi-tile-sub">
-            {goals?.completed_goals ?? 0} completed · {goals?.average_progress ?? 0}% avg
+            {goals?.completed_goals ?? '—'} completed · {goals?.average_progress ?? '—'}% avg
           </div>
         </div>
 
