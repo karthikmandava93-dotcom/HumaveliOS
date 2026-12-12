@@ -8,9 +8,13 @@ jobs:
   migration:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['16', '18']
     services:
       postgres:
-        image: postgres:16
+        image: postgres:${{ matrix.postgres }}
         env:
           POSTGRES_USER: migration_test
           POSTGRES_PASSWORD: synthetic_ci_only
