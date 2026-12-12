@@ -182,6 +182,7 @@ export function EmployeesPage() {
     <>
       <div className="app-page-header">
         <div>
+          <div className="module-header-kicker">People operations</div>
           <h1 className="app-page-title">{user?.role === 'manager' ? 'My Team' : 'Employees 360'}</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
             {user?.role === 'manager'
@@ -242,7 +243,7 @@ export function EmployeesPage() {
       </form>
 
       {loading ? (
-        <div className="surface-card" style={{ padding: '2rem' }}>Loading employees...</div>
+        <div className="surface-card module-loading" style={{ padding: '1.25rem' }} role="status"><span className="module-loading-label">Loading employees...</span><div className="workspace-skeleton" aria-hidden="true" /><div className="workspace-skeleton" aria-hidden="true" /></div>
       ) : employees.length === 0 ? (
         <div className="app-empty-state">
           <Users size={28} color="var(--brand-primary)" />
