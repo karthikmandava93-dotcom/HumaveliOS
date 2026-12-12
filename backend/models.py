@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from database import Base
@@ -401,3 +401,13 @@ class FrictionSignal(Base):
     owner_user_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class FrictionTaskDependency(Base):
+    """Explicit HR-confirmed prerequisite links within one onboarding plan."""
+    __tablename__ = "friction_task_dependencies"
+    __table_args__ = (UniqueConstraint("prerequisite_id", "dependent_id", name="uq_friction_task_dependency"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    prerequisite_id: Mapped[int] = mapped_column(Integer, ForeignKey("onboarding_tasks.id", ondelete="CASCADE"), index=True)
+    dependent_id: Mapped[int] = mapped_column(Integer, ForeignKey("onboarding_tasks.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
