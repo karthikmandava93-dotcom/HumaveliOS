@@ -329,3 +329,53 @@
   .app-shell .workspace-search-shortcut { display: none; }
   .app-shell .app-page-header .btn { max-width: 100%; white-space: normal; }
 }
+
+
+/* Shared module surfaces and responsive workspaces — Phase 1.5. */
+.app-shell .app-toolbar { padding: 12px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); }
+.app-shell .app-toolbar > * { max-width: 100%; }
+.app-shell .app-toolbar .form-input, .app-shell .app-toolbar .form-select { min-height: 40px; }
+.app-shell .form-input, .app-shell .form-select, .app-shell .form-textarea { min-width: 0; border-color: var(--border-strong); }
+.app-shell .form-label { line-height: 1.45; }
+.app-shell .form-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.app-shell .data-table-wrap { min-width: 0; scrollbar-width: thin; }
+.app-shell .data-table { width: 100%; }
+.app-shell .data-table td, .app-shell .data-table th { overflow-wrap: anywhere; }
+.app-shell .data-table td:last-child .btn { min-height: 36px; }
+.app-shell .app-alert { flex-wrap: wrap; overflow-wrap: anywhere; }
+.app-shell .app-alert svg { flex-shrink: 0; }
+.app-shell .app-empty-state { min-height: 180px; justify-content: center; }
+.app-shell .modal-panel { max-height: 90dvh; overscroll-behavior: contain; }
+.app-shell .modal-panel form { min-width: 0; }
+.app-shell .modal-panel form > div { min-width: 0; }
+.app-shell .modal-panel .btn { white-space: normal; }
+.app-shell .radar-workbench { min-width: 0; box-shadow: var(--shadow-xs); border: 1px solid var(--border-subtle); border-radius: 14px; overflow: hidden; background: var(--bg-surface); }
+.app-shell .radar-body--two-col { display: grid; grid-template-columns: minmax(0,1fr) minmax(290px, 350px); }
+.app-shell .radar-table-pane { min-width: 0; overflow-x: auto; padding: 0; }
+.app-shell .radar-table-pane .data-table { min-width: 520px; }
+.app-shell .radar-detail-pane { min-width: 0; border-left: 1px solid var(--border-subtle); padding: 20px; display: grid; gap: 14px; align-content: start; overflow-wrap: anywhere; }
+.app-shell .radar-detail-box { border-radius: 8px; border: 1px solid var(--border-subtle); padding: 12px; background: var(--bg-surface-subtle); }
+.app-shell .radar-finding-row.is-selected { background: var(--brand-primary-soft); }
+.app-shell .radar-finding-title { display: block; text-align: left; padding: 3px 0; background: transparent; color: var(--text-primary); border: 0; font: inherit; font-weight: 650; cursor: pointer; }
+.app-shell .radar-finding-title:hover { text-decoration: underline; text-underline-offset: 3px; }
+.app-shell .module-loading { display: grid; gap: 14px; }
+.app-shell .module-loading .workspace-skeleton { height: 54px; }
+.app-shell .module-loading-label { color: var(--text-secondary); font-weight: 600; font-size: .9rem; }
+.app-shell .module-header-kicker { color: var(--brand-primary); font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .09em; margin-bottom: 6px; }
+.app-shell .workspace-fluid-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 20px; }
+.app-shell .workspace-fluid-grid > * { min-width: 0; }
+@media (max-width: 1200px) {
+  .app-shell .radar-body--two-col { grid-template-columns: minmax(0,1fr); }
+  .app-shell .radar-detail-pane { border-left: 0; border-top: 1px solid var(--border-subtle); }
+}
+@media (max-width: 640px) {
+  .app-shell .form-grid-2 { grid-template-columns: minmax(0,1fr); }
+  .app-shell .app-toolbar > .form-input, .app-shell .app-toolbar > .form-select { flex: 1 1 100%; width: 100% !important; min-width: 0 !important; }
+  .app-shell .modal-panel { padding: 16px; }
+  .app-shell .app-page-header > .app-toolbar { width: 100%; }
+  .app-shell .radar-detail-pane { padding: 16px; }
+  .app-shell .app-page-header > div { min-width: 0; }
+  .app-shell .data-table { min-width: 520px; }
+  .app-shell .app-toolbar > .btn { white-space: normal; }
+  .app-shell .workspace-fluid-grid { grid-template-columns: minmax(0,1fr); }
+}
