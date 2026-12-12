@@ -2,10 +2,10 @@ import { useEffect } from 'react';
 import { ChevronRight, X } from 'lucide-react';
 
 const AVATAR_TONES = [
+  { bg: 'rgba(37, 99, 235, 0.18)', color: '#3B82F6', border: 'rgba(59, 130, 246, 0.4)' },
   { bg: 'rgba(118, 86, 216, 0.16)', color: '#7656D8', border: 'rgba(118, 86, 216, 0.34)' },
   { bg: 'rgba(233, 184, 92, 0.2)', color: '#9E6600', border: 'rgba(233, 184, 92, 0.4)' },
-  { bg: 'rgba(22, 121, 79, 0.15)', color: '#16794F', border: 'rgba(22, 121, 79, 0.34)' },
-  { bg: 'rgba(17, 19, 47, 0.14)', color: 'var(--text-primary)', border: 'var(--border-strong)' },
+  { bg: 'rgba(30, 64, 175, 0.2)', color: '#60A5FA', border: 'rgba(96, 165, 250, 0.36)' },
 ];
 
 export function getInitials(nameOrEmail = '') {
