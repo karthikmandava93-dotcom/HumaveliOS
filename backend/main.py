@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, Field
 from sqlalchemy.orm import Session
 
-from security import (AUTH_COOKIE_NAME, SECURITY_HEADERS, auth_rate_limiter, get_client_ip, create_user_session, verify_session_token, extract_request_token, revoke_session_by_token, validate_password_policy, revoke_all_user_sessions, serialize_audit_json, parse_audit_json)
+from security import (AUTH_COOKIE_NAME, SECURITY_HEADERS, secure_auth_cookie, auth_rate_limiter, get_client_ip, create_user_session, verify_session_token, extract_request_token, revoke_session_by_token, validate_password_policy, revoke_all_user_sessions, serialize_audit_json, parse_audit_json)
 from rbac_engine import PORTAL_ROLE_MAP, PORTAL_HOME_MAP, verify_totp_code, ensure_rbac_seeds
 from database import Base, SessionLocal, engine, get_db
 from models import (
@@ -714,7 +714,7 @@ def login(login_data: LoginRequest, request: Request, response: Response, db: Se
 
     auth_rate_limiter.clear_login_failures(ip, email)
     token, session, ttl = create_user_session(db, user, request)
-    response.set_cookie(AUTH_COOKIE_NAME, token, httponly=True, secure=request.url.scheme == 'https', samesite='lax', max_age=ttl)
+    response.set_cookie(AUTH_COOKIE_NAME, token, httponly=True, secure=secure_auth_cookie(request), samesite='lax', max_age=ttl)
     log_audit(
         db,
         request,
@@ -3713,8 +3713,10 @@ def search_employees(
         description="Filter by active state",
     ),
     db: Session = Depends(get_db),
+    skip: int = Query(default=0, ge=0),
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
 ):
-    query = db.query(Employee)
+    query = db.query(Employee).filter(Employee.deleted_at.is_(None))
     role = getattr(getattr(request, "state", None), "user", {}).get("role")
     if role == "manager":
         direct_ids = get_manager_scope(request, db)["direct_report_ids"]
@@ -3766,11 +3768,7 @@ def search_employees(
             Employee.is_active == is_active
         )
 
-    return (
-        query
-        .order_by(Employee.id)
-        .all()
-    )
+    return _apply_optional_page(query.order_by(Employee.id), skip, limit).all()
 
 
 # ============================================================

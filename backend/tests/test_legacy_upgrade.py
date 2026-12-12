@@ -65,6 +65,15 @@ def test_upgrade_preserves_legacy_records_and_enables_friction(tmp_path):
     from migrate_3 import upgrade as upgrade_friction
     from database import Base, engine, SessionLocal
     import models
+    from migrate import PHASE1_COLUMNS
+    from migrate_performance import INDEXES
+    from release_preflight import inspect_release_schema
+    with engine.connect() as connection:
+        before = inspect_release_schema(connection, Base.metadata, PHASE1_COLUMNS, INDEXES)
+    assert before["status"] == "migration_required", before
+    assert "users.token_version" in before["additive_columns_required"]
+    assert "friction_signals" in before["new_tables_required"]
+    assert before["unexpected_missing_columns"] == []
     for _ in range(2):
         upgrade()
         upgrade_rbac()
@@ -72,6 +81,9 @@ def test_upgrade_preserves_legacy_records_and_enables_friction(tmp_path):
     from migrate_performance import upgrade as upgrade_indexes, INDEXES
     upgrade_indexes()
     upgrade_indexes()
+    with engine.connect() as connection:
+        after = inspect_release_schema(connection, Base.metadata, PHASE1_COLUMNS, INDEXES)
+    assert after["status"] == "schema_columns_and_named_indexes_ready", after
     schema = inspect(engine)
     for name, table, columns in INDEXES:
         assert any(idx["name"] == name and tuple(idx["column_names"]) == columns
@@ -142,6 +154,20 @@ def test_upgrade_preserves_legacy_records_and_enables_friction(tmp_path):
     assert len(users) == 3
     assert admin_client.get("/users?skip=1&limit=1").json() == users[1:2]
     assert client.get("/users?limit=1").status_code == 403
+    employees = client.get("/employees/search").json()
+    assert len(employees) == 1
+    assert client.get("/employees/search?limit=1").json() == employees
+    assert client.get("/employees/search?skip=1&limit=1").json() == []
+    assert client.get("/employees/search?limit=0").status_code == 422
+    with SessionLocal() as db:
+        archived = models.Employee(employee_id="ARCHIVED-001", full_name="Archived synthetic employee",
+            email="archived@example.com", department="Operations", designation="Analyst",
+            employment_type="Full-Time", date_of_joining=now-timedelta(days=90), status="Active",
+            deleted_at=now)
+        db.add(archived)
+        db.commit()
+    assert client.get("/employees/search").json() == employees
+    assert employee_client.get("/employees/search?limit=1").status_code == 403
     assert employee_client.get("/people-friction?summary_only=true").status_code == 403
     assert client.get("/metrics/performance").status_code == 403
     assert employee_client.get("/metrics/performance").status_code == 403

@@ -198,6 +198,11 @@ def revoke_all_user_sessions(db: Session, user_id: int) -> int:
     return len(active_sessions)
 
 
+def secure_auth_cookie(request: Request) -> bool:
+    """HTTPS cookies always stay secure; deployment can force Secure behind a proxy."""
+    return request.url.scheme == "https" or os.getenv("COOKIE_SECURE", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def extract_request_token(request: Request) -> str | None:
     authorization = request.headers.get("Authorization", "")
     if authorization.lower().startswith("bearer "):
