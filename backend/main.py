@@ -14,8 +14,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
 from sqlalchemy.orm import Session
 
-from security import (AUTH_COOKIE_NAME, SECURITY_HEADERS, auth_rate_limiter, get_client_ip, create_user_session, verify_session_token, extract_request_token, revoke_session_by_token, validate_password_policy)
-from rbac_engine import PORTAL_ROLE_MAP, PORTAL_HOME_MAP, verify_totp_code
+from security import (AUTH_COOKIE_NAME, SECURITY_HEADERS, auth_rate_limiter, get_client_ip, create_user_session, verify_session_token, extract_request_token, revoke_session_by_token, validate_password_policy, revoke_all_user_sessions, serialize_audit_json, parse_audit_json)
+from rbac_engine import PORTAL_ROLE_MAP, PORTAL_HOME_MAP, verify_totp_code, ensure_rbac_seeds
 from database import Base, SessionLocal, engine, get_db
 from models import (
     DemoRequest,
@@ -321,6 +321,11 @@ app.add_middleware(
 
 Base.metadata.create_all(bind=engine)
 ensure_admin_user()
+with SessionLocal() as db:
+    ensure_rbac_seeds(db)
+
+from friction_router import router as friction_router
+app.include_router(friction_router)
 
 
 # ============================================================
@@ -685,7 +690,7 @@ def login(login_data: LoginRequest, request: Request, response: Response, db: Se
             actor_user_id=None,
             actor_email=email,
         )
-        raise HTTPException(status_code=401, detail="Invalid email or password")
+        raise HTTPException(status_code=401, detail="Invalid credentials")
 
     auth_rate_limiter.clear_login_failures(ip, email)
     token, session, ttl = create_user_session(db, user, request)
@@ -705,7 +710,7 @@ def login(login_data: LoginRequest, request: Request, response: Response, db: Se
         access_token=token,
         expires_in=ttl,
         portal_home=PORTAL_HOME_MAP.get(user.role, '/app'),
-        user={"id": user.id, "email": user.email, "role": user.role},
+        user={"id": user.id, "email": user.email, "role": user.role, "portal_home": PORTAL_HOME_MAP.get(user.role, "/app")},
     )
 
 
@@ -826,8 +831,7 @@ def forgot_password(payload: ForgotPasswordRequest, request: Request, db: Sessio
 
 @app.post("/auth/reset-password")
 def reset_password(payload: ResetPasswordRequest, request: Request, db: Session = Depends(get_db)):
-    if len(payload.new_password or "") < 8:
-        raise HTTPException(status_code=400, detail="New password must be at least 8 characters long")
+    validate_password_policy(payload.new_password)
     tok_hash = _hash_reset_token((payload.token or "").strip())
     now_dt = datetime.utcnow()
     token_row = (
@@ -860,6 +864,7 @@ def reset_password(payload: ResetPasswordRequest, request: Request, db: Session 
         actor_email=user.email,
     )
     db.commit()
+    revoke_all_user_sessions(db, user.id)
     return {"message": "Password has been reset successfully. You can now sign in with your new password."}
 
 
@@ -1068,7 +1073,7 @@ def ensure_manager_employee_access(
 @app.get("/users", response_model=list[UserResponse])
 def list_users(request: Request, db: Session = Depends(get_db)):
     ensure_admin_request(request)
-    users = db.query(User).order_by(User.created_at.asc()).all()
+    users = db.query(User).filter(User.deleted_at.is_(None)).order_by(User.created_at.asc()).all()
     return [build_user_response(user, db) for user in users]
 
 
@@ -1098,7 +1103,9 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
 
     deleted_email = user.email
     deleted_role = user.role
-    db.delete(user)
+    user.deleted_at = datetime.utcnow()
+    user.is_active = False
+    revoke_all_user_sessions(db, user.id)
     db.commit()
     log_audit(
         db,
@@ -1110,6 +1117,19 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
         details=f"Deleted user {deleted_email} ({deleted_role})",
     )
     return {"message": "User deleted successfully", "email": deleted_email}
+
+
+@app.post("/users/{user_id}/restore", response_model=UserResponse)
+def restore_user(user_id: int, request: Request, db: Session = Depends(get_db)):
+    ensure_admin_request(request)
+    user = db.query(User).filter(User.id == user_id, User.deleted_at.is_not(None)).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Archived user not found")
+    user.deleted_at = None
+    user.is_active = True
+    revoke_all_user_sessions(db, user.id)
+    log_audit(db, request, "USER_RESTORED", "Users & Roles", target_type="User", target_id=user.id)
+    return build_user_response(user, db)
 
 
 @app.post("/users", response_model=UserResponse, status_code=201)
@@ -1189,8 +1209,7 @@ def update_user(user_id: int, user_data: UserUpdateRequest, request: Request, db
                 db.delete(existing_link)
 
     if user_data.password is not None:
-        if len(user_data.password) < 8:
-            raise HTTPException(status_code=400, detail="Password must be at least 8 characters long")
+        validate_password_policy(user_data.password)
         salt = secrets.token_bytes(16)
         user.password_salt = base64.urlsafe_b64encode(salt).decode("ascii")
         user.password_hash = hash_password(user_data.password, salt)
@@ -1205,6 +1224,8 @@ def update_user(user_id: int, user_data: UserUpdateRequest, request: Request, db
         if old_active != user_data.is_active:
             changes.append(f"status: {'active' if old_active else 'inactive'} -> {'active' if user_data.is_active else 'inactive'}")
 
+    if changes:
+        revoke_all_user_sessions(db, user.id)
     db.commit()
     db.refresh(user)
     log_audit(
