@@ -59,14 +59,21 @@ export function OverviewPage() {
   }, [role]);
 
   if (loading) {
-    return <div className="surface-card" style={{ padding: '2rem' }}>Loading workspace metrics...</div>;
+    return (
+      <div className="workspace-loading" role="status" aria-live="polite">
+        <div><h1 className="app-page-title">Workspace overview</h1><p style={{ color: 'var(--text-secondary)', marginTop: 6 }}>Loading your workspace metrics…</p></div>
+        <div className="app-kpi-grid" aria-hidden="true">{[0, 1, 2, 3].map((i) => <div key={i} className="workspace-skeleton" />)}</div>
+        <div className="workspace-skeleton" aria-hidden="true" />
+      </div>
+    );
   }
 
   if (error) {
     return (
       <div className="app-alert app-alert--error" role="alert">
         <AlertCircle size={17} />
-        <span>{error}</span>
+        <span style={{ flex: 1 }}>{error}</span>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={load}><RefreshCw size={14} /> Retry</button>
       </div>
     );
   }
