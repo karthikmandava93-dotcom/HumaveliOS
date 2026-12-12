@@ -7,13 +7,16 @@ import {
   Eye,
   Plus,
   RefreshCw,
+  RotateCcw,
   SlidersHorizontal,
   Target,
   Trash2,
-  X,
+  TrendingUp,
 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { Avatar, DetailDrawer, KpiCard, PageHeader } from '../../components/workspace/DesignPrimitives';
+import { DonutChart } from '../../components/workspace/Charts';
 import { TableSkeleton } from '../../components/workspace/Skeleton';
 import { PaginationBar } from '../../components/workspace/PaginationBar';
 
@@ -323,32 +326,44 @@ export function GoalsPage() {
     return `Employee #${goal.employee_id}`;
   };
 
+  const statusSegments = useMemo(() => {
+    if (!summary) return [];
+    return [
+      { label: 'Completed', value: summary.completed_goals || 0, color: 'var(--status-success)' },
+      { label: 'In Progress', value: summary.in_progress_goals || 0, color: 'var(--brand-primary)' },
+      { label: 'Under Review', value: summary.under_review_goals || 0, color: 'var(--signal-amber)' },
+      { label: 'Not Started', value: summary.not_started_goals || 0, color: 'var(--text-muted)' },
+      { label: 'On Hold', value: summary.on_hold_goals || 0, color: 'var(--status-danger)' },
+    ];
+  }, [summary]);
+
   return (
     <>
-      <div className="app-page-header">
-        <div>
-          <h1 className="app-page-title">
-            {isEmployee ? 'My Goals' : role === 'manager' ? 'Team Goals' : 'Performance & Goals'}
-          </h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
-            {isEmployee
-              ? 'View your assigned performance goals, timelines and current status.'
-              : 'Manage employee performance goals, review progress and update goal statuses.'}
-          </p>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => loadData(true, page)} disabled={loading}>
-            <RefreshCw size={14} />
-            <span>Refresh</span>
-          </button>
-          {canCreate && employees.length > 0 && (
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => setModalOpen(true)}>
-              <Plus size={14} />
-              <span>New Goal</span>
+      <PageHeader
+        breadcrumb={['Performance & Insights', isEmployee ? 'My Goals' : role === 'manager' ? 'Team Goals' : 'Performance & Goals']}
+        kicker={isEmployee ? 'Personal Objectives' : 'Goal Governance'}
+        title={isEmployee ? 'My Goals' : role === 'manager' ? 'Team Goals' : 'Performance & Goals'}
+        count={summary?.total_goals ?? goals.length}
+        description={
+          isEmployee
+            ? 'View your assigned performance goals, target dates and current status.'
+            : 'Manage employee performance goals, monitor progress and govern status transitions.'
+        }
+        actions={
+          <>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => loadData(true, page)} disabled={loading}>
+              <RefreshCw size={14} />
+              <span>Refresh</span>
             </button>
-          )}
-        </div>
-      </div>
+            {canCreate && employees.length > 0 && (
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setModalOpen(true)}>
+                <Plus size={14} />
+                <span>New Goal</span>
+              </button>
+            )}
+          </>
+        }
+      />
 
       {error && (
         <div className="app-alert app-alert--error" role="alert">
@@ -364,64 +379,100 @@ export function GoalsPage() {
       )}
 
       {summary && (
-        <div className="app-kpi-grid">
-          <div className="app-kpi-card">
-            <div className="kpi-tile-label">Total Goals</div>
-            <div className="kpi-tile-value">{summary.total_goals}</div>
+        <div className="editorial-split-grid">
+          <div className="app-kpi-grid" style={{ alignContent: 'start' }}>
+            <KpiCard
+              label="Total Goals"
+              value={summary.total_goals}
+              sub={`${summary.under_review_goals || 0} under review`}
+              icon={Target}
+              tone="brand"
+            />
+            <KpiCard
+              label="In Progress"
+              value={summary.in_progress_goals}
+              sub={`${summary.not_started_goals || 0} not started`}
+              icon={Clock}
+              tone="amber"
+            />
+            <KpiCard
+              label="Completed"
+              value={summary.completed_goals}
+              sub={`${summary.on_hold_goals || 0} on hold`}
+              icon={CheckCircle2}
+              tone="success"
+              valueColor="var(--status-success)"
+            />
+            <KpiCard
+              label="Average Progress"
+              value={`${summary.average_progress}%`}
+              sub="Cycle weighted completion"
+              icon={TrendingUp}
+              tone="brand"
+              ringPercent={summary.average_progress}
+            />
           </div>
-          <div className="app-kpi-card">
-            <div className="kpi-tile-label">In Progress</div>
-            <div className="kpi-tile-value">{summary.in_progress_goals}</div>
-          </div>
-          <div className="app-kpi-card">
-            <div className="kpi-tile-label">Under Review</div>
-            <div className="kpi-tile-value" style={{ color: 'var(--status-warning)' }}>
-              {summary.under_review_goals ?? 0}
-            </div>
-          </div>
-          <div className="app-kpi-card">
-            <div className="kpi-tile-label">Completed</div>
-            <div className="kpi-tile-value" style={{ color: 'var(--status-success)' }}>
-              {summary.completed_goals}
-            </div>
-          </div>
-          <div className="app-kpi-card">
-            <div className="kpi-tile-label">Average Progress</div>
-            <div className="kpi-tile-value">{summary.average_progress}%</div>
-          </div>
+
+          <DonutChart
+            title="Goal Status Breakdown"
+            subtitle="Current status distribution across visible goals"
+            segments={statusSegments}
+            centerValue={`${summary.average_progress}%`}
+            centerLabel="avg progress"
+          />
         </div>
       )}
 
-      <div className="app-toolbar">
-        {canCreate && (
+      <div className="app-toolbar-card">
+        <div className="app-toolbar">
+          {canCreate && (
+            <select
+              className="form-select"
+              style={{ width: 'auto', minWidth: 220, padding: '0.48rem 0.75rem', fontSize: '0.86rem' }}
+              aria-label="Filter by employee"
+              value={selectedEmployeeId}
+              onChange={(e) => setSelectedEmployeeId(e.target.value)}
+            >
+              <option value="All">All employees</option>
+              {employees.map((emp) => (
+                <option key={emp.id} value={String(emp.id)}>
+                  {emp.full_name} ({emp.employee_id})
+                </option>
+              ))}
+            </select>
+          )}
+
           <select
             className="form-select"
-            style={{ width: 'auto', minWidth: 220 }}
-            aria-label="Filter by employee"
-            value={selectedEmployeeId}
-            onChange={(e) => setSelectedEmployeeId(e.target.value)}
+            style={{ width: 'auto', minWidth: 170, padding: '0.48rem 0.75rem', fontSize: '0.86rem' }}
+            aria-label="Filter by goal status"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
           >
-            <option value="All">All employees</option>
-            {employees.map((emp) => (
-              <option key={emp.id} value={String(emp.id)}>
-                {emp.full_name} ({emp.employee_id})
-              </option>
+            <option value="All">All statuses</option>
+            {GOAL_STATUSES.map((s) => (
+              <option key={s} value={s}>{s}</option>
             ))}
           </select>
-        )}
 
-        <select
-          className="form-select"
-          style={{ width: 'auto', minWidth: 170 }}
-          aria-label="Filter by goal status"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-        >
-          <option value="All">All statuses</option>
-          {GOAL_STATUSES.map((s) => (
-            <option key={s} value={s}>{s}</option>
-          ))}
-        </select>
+          {(statusFilter !== 'All' || selectedEmployeeId !== 'All') && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                setSelectedEmployeeId('All');
+                setStatusFilter('All');
+              }}
+            >
+              <RotateCcw size={13} />
+              <span>Reset</span>
+            </button>
+          )}
+        </div>
+
+        <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+          {goals.length} goal(s) displayed
+        </span>
       </div>
 
       {loading ? (
@@ -457,7 +508,7 @@ export function GoalsPage() {
                 <tr key={g.id}>
                   <td>
                     <div style={{ fontWeight: 600 }}>{g.title}</div>
-                    <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                    <div style={{ fontSize: '0.77rem', color: 'var(--text-muted)' }}>
                       {g.category} · Cycle {g.cycle}
                     </div>
                     {g.description && (
@@ -465,7 +516,7 @@ export function GoalsPage() {
                         style={{
                           fontSize: '0.78rem',
                           color: 'var(--text-secondary)',
-                          marginTop: '0.2rem',
+                          marginTop: '0.18rem',
                           maxWidth: 340,
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
@@ -478,8 +529,11 @@ export function GoalsPage() {
                   </td>
 
                   {!isEmployee && (
-                    <td style={{ fontSize: '0.84rem', fontWeight: 500 }}>
-                      {resolveEmployeeLabel(g)}
+                    <td>
+                      <div className="user-cell">
+                        <Avatar name={g.employee_name || resolveEmployeeLabel(g)} size="sm" />
+                        <span style={{ fontSize: '0.84rem', fontWeight: 500 }}>{resolveEmployeeLabel(g)}</span>
+                      </div>
                     </td>
                   )}
 
@@ -489,7 +543,7 @@ export function GoalsPage() {
                     </span>
                   </td>
 
-                  <td style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                  <td style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
                     <div>Assigned: {formatDateValue(g.created_at)}</div>
                     <div>Target: {formatDateValue(g.due_date, 'No due date')}</div>
                   </td>
@@ -605,42 +659,31 @@ export function GoalsPage() {
         </div>
       )}
 
-      {selectedGoal && (
-        <div className="modal-backdrop" onClick={closeGoalDetails}>
-          <div
-            className="modal-panel"
-            style={{ maxWidth: 560, display: 'grid', gap: '1rem' }}
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-label="Goal details"
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem' }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.4rem' }}>
-                  <span className={`status-pill ${getStatusPillClass(selectedGoal.status)}`}>
-                    {selectedGoal.status}
-                  </span>
-                  <span className={`status-pill ${selectedGoal.priority === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
-                    {selectedGoal.priority} Priority
-                  </span>
-                </div>
-                <h2 style={{ fontSize: '1.28rem', lineHeight: 1.3 }}>{selectedGoal.title}</h2>
-                {!isEmployee && (
-                  <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-                    Assigned to: {resolveEmployeeLabel(selectedGoal)}
-                  </p>
-                )}
-              </div>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={closeGoalDetails}
-                aria-label="Close goal details"
-              >
-                <X size={16} />
-              </button>
+      <DetailDrawer
+        open={Boolean(selectedGoal)}
+        onClose={closeGoalDetails}
+        title={selectedGoal?.title || ''}
+        subtitle={!isEmployee && selectedGoal ? `Assigned to: ${resolveEmployeeLabel(selectedGoal)}` : undefined}
+        headerBadge={
+          selectedGoal && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+              <span className={`status-pill ${getStatusPillClass(selectedGoal.status)}`}>
+                {selectedGoal.status}
+              </span>
+              <span className={`status-pill ${selectedGoal.priority === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
+                {selectedGoal.priority} Priority
+              </span>
             </div>
-
+          )
+        }
+        footer={
+          <button type="button" className="btn btn-secondary" onClick={closeGoalDetails}>
+            Close
+          </button>
+        }
+      >
+        {selectedGoal && (
+          <>
             {modalError && (
               <div className="app-alert app-alert--error" role="alert">
                 <AlertCircle size={15} />
@@ -648,46 +691,29 @@ export function GoalsPage() {
               </div>
             )}
 
-            <div
-              style={{
-                padding: '0.9rem 1rem',
-                borderRadius: 'var(--radius-sm)',
-                background: 'var(--bg-page)',
-                border: '1px solid var(--border-subtle)',
-                fontSize: '0.9rem',
-                color: 'var(--text-secondary)',
-                lineHeight: 1.55,
-              }}
-            >
+            <div className="radar-detail-box" style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
               {selectedGoal.description || 'No description provided for this goal.'}
             </div>
 
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-                gap: '0.75rem',
-                fontSize: '0.84rem',
-              }}
-            >
+            <div className="radar-detail-box" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.75rem', fontSize: '0.84rem' }}>
               <div>
-                <div className="kpi-tile-label">Category</div>
-                <div style={{ fontWeight: 600, marginTop: '0.15rem' }}>{selectedGoal.category}</div>
+                <div className="radar-detail-label">Category</div>
+                <div style={{ fontWeight: 600 }}>{selectedGoal.category}</div>
               </div>
               <div>
-                <div className="kpi-tile-label">Cycle</div>
-                <div style={{ fontWeight: 600, marginTop: '0.15rem' }}>{selectedGoal.cycle}</div>
+                <div className="radar-detail-label">Cycle</div>
+                <div style={{ fontWeight: 600 }}>{selectedGoal.cycle}</div>
               </div>
               <div>
-                <div className="kpi-tile-label">Assigned Date</div>
-                <div style={{ fontWeight: 600, marginTop: '0.15rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                <div className="radar-detail-label">Assigned Date</div>
+                <div style={{ fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
                   <Calendar size={13} />
                   <span>{formatDateValue(selectedGoal.created_at)}</span>
                 </div>
               </div>
               <div>
-                <div className="kpi-tile-label">Target Date</div>
-                <div style={{ fontWeight: 600, marginTop: '0.15rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                <div className="radar-detail-label">Target Date</div>
+                <div style={{ fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
                   <Clock size={13} />
                   <span>{formatDateValue(selectedGoal.due_date, 'No due date')}</span>
                 </div>
@@ -699,14 +725,7 @@ export function GoalsPage() {
                 <span className="kpi-tile-label">Progress</span>
                 <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 600 }}>{selectedGoal.progress}%</span>
               </div>
-              <div
-                style={{
-                  height: 8,
-                  borderRadius: 999,
-                  background: 'var(--bg-surface-subtle)',
-                  overflow: 'hidden',
-                }}
-              >
+              <div style={{ height: 8, borderRadius: 999, background: 'var(--bg-surface-subtle)', overflow: 'hidden' }}>
                 <div
                   style={{
                     width: `${Math.max(0, Math.min(100, selectedGoal.progress))}%`,
@@ -724,7 +743,7 @@ export function GoalsPage() {
                   paddingTop: '0.9rem',
                   borderTop: '1px solid var(--border-subtle)',
                   display: 'grid',
-                  gap: '0.75rem',
+                  gap: '0.8rem',
                 }}
               >
                 <div className="form-field">
@@ -753,14 +772,14 @@ export function GoalsPage() {
                   </div>
                 </div>
 
-                <div style={{ display: 'grid', gap: '0.4rem' }}>
+                <div style={{ display: 'grid', gap: '0.45rem' }}>
                   <div className="kpi-tile-label">Status Audit History</div>
                   {historyLoading ? (
                     <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>Loading audit history...</div>
                   ) : goalHistory.length === 0 ? (
                     <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>No status changes recorded yet.</div>
                   ) : (
-                    <div style={{ display: 'grid', gap: '0.35rem', maxHeight: 150, overflowY: 'auto' }}>
+                    <div style={{ display: 'grid', gap: '0.35rem', maxHeight: 190, overflowY: 'auto' }}>
                       {goalHistory.map((item) => {
                         const parsed = parseHistoryDetails(item.details);
                         return (
@@ -790,15 +809,9 @@ export function GoalsPage() {
                 </div>
               </form>
             )}
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button type="button" className="btn btn-secondary" onClick={closeGoalDetails}>
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </DetailDrawer>
 
       {modalOpen && canCreate && (
         <div className="modal-backdrop" onClick={() => setModalOpen(false)}>

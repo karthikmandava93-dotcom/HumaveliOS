@@ -1,50 +1,27 @@
-import { memo, useCallback, useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, Edit3, GitBranch, Plus, Search, Trash2, Users } from 'lucide-react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Edit3,
+  Eye,
+  GitBranch,
+  LayoutGrid,
+  List,
+  Plus,
+  RotateCcw,
+  Search,
+  Trash2,
+  UserCheck,
+  Users,
+} from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { useDebounce } from '../../lib/useDebounce';
+import { Avatar, DetailDrawer, KpiCard, PageHeader } from '../../components/workspace/DesignPrimitives';
 import { TableSkeleton } from '../../components/workspace/Skeleton';
 import { PaginationBar } from '../../components/workspace/PaginationBar';
 
 const PAGE_SIZE = 50;
-
-const EmployeeRow = memo(function EmployeeRow({ emp, canEdit, onLifecycle, onEdit, onDelete }) {
-  return (
-    <tr>
-      <td>
-        <div style={{ fontWeight: 600 }}>{emp.full_name}</div>
-        <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-          {emp.employee_id} · {emp.email}
-        </div>
-      </td>
-      <td>{emp.department}</td>
-      <td>{emp.designation}</td>
-      <td>{emp.manager || '—'}</td>
-      <td>
-        <span className={`status-pill ${emp.is_active ? 'status-pill--active' : 'status-pill--neutral'}`}>
-          {emp.status}
-        </span>
-      </td>
-      <td>
-        <div style={{ display: 'flex', gap: '0.4rem' }}>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => onLifecycle(emp)} title="Lifecycle">
-            <GitBranch size={14} />
-          </button>
-          {canEdit && (
-            <>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => onEdit(emp)} title="Edit">
-                <Edit3 size={14} />
-              </button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => onDelete(emp)} title="Delete">
-                <Trash2 size={14} color="var(--status-danger)" />
-              </button>
-            </>
-          )}
-        </div>
-      </td>
-    </tr>
-  );
-});
 
 const EMPTY_EMP = {
   employee_id: '',
@@ -62,6 +39,52 @@ const EMPTY_EMP = {
   is_active: true,
 };
 
+const EmployeeRow = memo(function EmployeeRow({ emp, canEdit, onInspect, onEdit, onDelete }) {
+  return (
+    <tr>
+      <td>
+        <div className="user-cell">
+          <Avatar name={emp.full_name} size="sm" />
+          <div>
+            <div style={{ fontWeight: 600 }}>{emp.full_name}</div>
+            <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+              {emp.employee_id} · {emp.email}
+            </div>
+          </div>
+        </div>
+      </td>
+      <td>{emp.department}</td>
+      <td>{emp.designation}</td>
+      <td>{emp.manager || '—'}</td>
+      <td>
+        <span className={`status-pill ${emp.is_active ? 'status-pill--active' : 'status-pill--neutral'}`}>
+          {emp.status}
+        </span>
+      </td>
+      <td>
+        <div style={{ display: 'flex', gap: '0.35rem' }}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => onInspect(emp)} title="View 360 profile & lifecycle" aria-label={`Inspect ${emp.full_name}`}>
+            <Eye size={14} />
+          </button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => onInspect(emp)} title="Lifecycle status" aria-label={`Lifecycle for ${emp.full_name}`}>
+            <GitBranch size={14} />
+          </button>
+          {canEdit && (
+            <>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => onEdit(emp)} title="Edit employee" aria-label={`Edit ${emp.full_name}`}>
+                <Edit3 size={14} />
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => onDelete(emp)} title="Delete employee" aria-label={`Delete ${emp.full_name}`}>
+                <Trash2 size={14} color="var(--status-danger)" />
+              </button>
+            </>
+          )}
+        </div>
+      </td>
+    </tr>
+  );
+});
+
 export function EmployeesPage() {
   const { user } = useAuth();
   const canEdit = user?.role === 'admin' || user?.role === 'hr';
@@ -74,6 +97,7 @@ export function EmployeesPage() {
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounce(search, 250);
   const [statusFilter, setStatusFilter] = useState('');
+  const [viewMode, setViewMode] = useState('table');
   const [page, setPage] = useState(0);
   const [hasMore, setHasMore] = useState(false);
 
@@ -118,13 +142,16 @@ export function EmployeesPage() {
     loadEmployees(false, page);
   }, [loadEmployees, page]);
 
+  const activeCount = useMemo(() => employees.filter((e) => e.is_active).length, [employees]);
+  const deptCount = useMemo(() => new Set(employees.map((e) => e.department).filter(Boolean)).size, [employees]);
+
   const openCreate = () => {
     setEditingId(null);
     setForm(EMPTY_EMP);
     setModalOpen(true);
   };
 
-  const openEdit = (emp) => {
+  const openEdit = useCallback((emp) => {
     setEditingId(emp.id);
     setForm({
       employee_id: emp.employee_id,
@@ -142,7 +169,7 @@ export function EmployeesPage() {
       is_active: emp.is_active,
     });
     setModalOpen(true);
-  };
+  }, []);
 
   const handleSave = async (e) => {
     e.preventDefault();
@@ -176,7 +203,7 @@ export function EmployeesPage() {
     }
   };
 
-  const handleDelete = async (emp) => {
+  const handleDelete = useCallback(async (emp) => {
     if (!window.confirm(`Delete employee ${emp.full_name} (${emp.employee_id})?`)) return;
     setError('');
     setNotice('');
@@ -187,13 +214,13 @@ export function EmployeesPage() {
     } catch (err) {
       setError(err.message || 'Could not delete employee.');
     }
-  };
+  }, [loadEmployees, page]);
 
-  const openLifecycle = async (emp) => {
+  const openLifecycle = useCallback(async (emp) => {
     setError('');
+    setLifecycleEmp(emp);
     try {
       const lc = await apiRequest(`/employees/${emp.id}/lifecycle`);
-      setLifecycleEmp(emp);
       setLifecycleForm({
         lifecycle_status: lc.lifecycle_status || 'Active',
         exit_date: lc.exit_date ? String(lc.exit_date).slice(0, 10) : '',
@@ -203,7 +230,7 @@ export function EmployeesPage() {
     } catch (err) {
       setError(err.message || 'Could not load lifecycle record.');
     }
-  };
+  }, []);
 
   const handleLifecycleSave = async (e) => {
     e.preventDefault();
@@ -231,24 +258,31 @@ export function EmployeesPage() {
     }
   };
 
+  const skillTags = lifecycleEmp?.skills
+    ? lifecycleEmp.skills.split(',').map((s) => s.trim()).filter(Boolean)
+    : [];
+
   return (
     <>
-      <div className="app-page-header">
-        <div>
-          <h1 className="app-page-title">{user?.role === 'manager' ? 'My Team' : 'Employees 360'}</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
-            {user?.role === 'manager'
-              ? 'Direct reports assigned to your manager profile (server-scoped).'
-              : 'Centralized employee directory, reporting lines and lifecycle status.'}
-          </p>
-        </div>
-        {canEdit && (
-          <button type="button" className="btn btn-primary btn-sm" onClick={openCreate}>
-            <Plus size={15} />
-            <span>Add Employee</span>
-          </button>
-        )}
-      </div>
+      <PageHeader
+        breadcrumb={['Workforce', user?.role === 'manager' ? 'My Team' : 'Employees 360']}
+        kicker="People Directory"
+        title={user?.role === 'manager' ? 'My Team' : 'Employees 360'}
+        count={employees.length}
+        description={
+          user?.role === 'manager'
+            ? 'Direct reports assigned to your manager profile (server-scoped).'
+            : 'Centralized employee directory, reporting lines, skills and lifecycle management.'
+        }
+        actions={
+          canEdit && (
+            <button type="button" className="btn btn-primary btn-sm" onClick={openCreate}>
+              <Plus size={15} />
+              <span>Add Employee</span>
+            </button>
+          )
+        }
+      />
 
       {error && (
         <div className="app-alert app-alert--error" role="alert">
@@ -263,36 +297,97 @@ export function EmployeesPage() {
         </div>
       )}
 
-      <form
-        className="app-toolbar"
-        onSubmit={(e) => {
-          e.preventDefault();
-          loadEmployees(true, page);
-        }}
-      >
-        <input
-          type="search"
-          className="form-input"
-          style={{ maxWidth: 320 }}
-          placeholder="Search ID, name, email, skills..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        <select
-          className="form-select"
-          style={{ width: 'auto' }}
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
+      {!loading && employees.length > 0 && (
+        <div className="app-kpi-grid">
+          <KpiCard
+            label="Showing Records"
+            value={employees.length}
+            sub={`Page ${page + 1}`}
+            icon={Users}
+            tone="brand"
+          />
+          <KpiCard
+            label="Active in View"
+            value={activeCount}
+            sub={`${Math.round((activeCount / employees.length) * 100)}% active status`}
+            icon={UserCheck}
+            tone="success"
+            ringPercent={Math.round((activeCount / employees.length) * 100)}
+          />
+          <KpiCard
+            label="Departments"
+            value={deptCount}
+            sub="Represented on current page"
+            icon={GitBranch}
+            tone="amber"
+          />
+        </div>
+      )}
+
+      <div className="app-toolbar-card">
+        <form
+          className="app-toolbar"
+          onSubmit={(e) => {
+            e.preventDefault();
+            loadEmployees(true, page);
+          }}
         >
-          <option value="">All statuses</option>
-          <option value="Active">Active</option>
-          <option value="Inactive">Inactive</option>
-        </select>
-        <button type="submit" className="btn btn-secondary btn-sm">
-          <Search size={14} />
-          <span>Search</span>
-        </button>
-      </form>
+          <input
+            type="search"
+            className="form-input"
+            style={{ width: 260, padding: '0.48rem 0.78rem', fontSize: '0.86rem' }}
+            placeholder="Search ID, name, email, skills..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          <select
+            className="form-select"
+            style={{ width: 'auto', padding: '0.48rem 0.75rem', fontSize: '0.86rem' }}
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+          >
+            <option value="">All statuses</option>
+            <option value="Active">Active</option>
+            <option value="Inactive">Inactive</option>
+          </select>
+          <button type="submit" className="btn btn-secondary btn-sm">
+            <Search size={14} />
+            <span>Search</span>
+          </button>
+          {(search || statusFilter) && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                setSearch('');
+                setStatusFilter('');
+              }}
+            >
+              <RotateCcw size={13} />
+              <span>Reset</span>
+            </button>
+          )}
+        </form>
+
+        <div className="segmented-control" role="group" aria-label="View mode">
+          <button
+            type="button"
+            className={`segmented-btn ${viewMode === 'table' ? 'is-active' : ''}`}
+            onClick={() => setViewMode('table')}
+          >
+            <List size={14} />
+            <span>Table</span>
+          </button>
+          <button
+            type="button"
+            className={`segmented-btn ${viewMode === 'grid' ? 'is-active' : ''}`}
+            onClick={() => setViewMode('grid')}
+          >
+            <LayoutGrid size={14} />
+            <span>Cards</span>
+          </button>
+        </div>
+      </div>
 
       {loading ? (
         <TableSkeleton rows={6} />
@@ -302,6 +397,51 @@ export function EmployeesPage() {
           <strong>No employees found</strong>
           <p style={{ fontSize: '0.9rem' }}>Try clearing search filters or add your first employee record.</p>
         </div>
+      ) : viewMode === 'grid' ? (
+        <>
+          <div className="directory-grid">
+            {employees.map((emp) => (
+              <article key={emp.id} className="surface-card" style={{ padding: '1.15rem', display: 'grid', gap: '0.85rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.6rem' }}>
+                  <div className="user-cell">
+                    <Avatar name={emp.full_name} size="md" />
+                    <div>
+                      <div style={{ fontWeight: 700 }}>{emp.full_name}</div>
+                      <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{emp.employee_id}</div>
+                    </div>
+                  </div>
+                  <span className={`status-pill ${emp.is_active ? 'status-pill--active' : 'status-pill--neutral'}`}>
+                    {emp.status}
+                  </span>
+                </div>
+
+                <div style={{ fontSize: '0.83rem', color: 'var(--text-secondary)', display: 'grid', gap: '0.25rem' }}>
+                  <div><strong>{emp.designation}</strong> · {emp.department}</div>
+                  <div>Manager: {emp.manager || 'Unassigned'}</div>
+                  <div style={{ color: 'var(--text-muted)', fontSize: '0.78rem', overflow: 'hidden', textOverflow: 'ellipsis' }}>{emp.email}</div>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '0.6rem', borderTop: '1px solid var(--border-subtle)' }}>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => openLifecycle(emp)}>
+                    <Eye size={13} />
+                    <span>View 360</span>
+                  </button>
+                  {canEdit && (
+                    <div style={{ display: 'flex', gap: '0.25rem' }}>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(emp)} title="Edit employee">
+                        <Edit3 size={14} />
+                      </button>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleDelete(emp)} title="Delete employee">
+                        <Trash2 size={14} color="var(--status-danger)" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+          <PaginationBar page={page} pageSize={PAGE_SIZE} hasMore={hasMore} onPageChange={setPage} />
+        </>
       ) : (
         <div className="data-table-wrap">
           <table className="data-table">
@@ -321,19 +461,14 @@ export function EmployeesPage() {
                   key={emp.id}
                   emp={emp}
                   canEdit={canEdit}
-                  onLifecycle={openLifecycle}
+                  onInspect={openLifecycle}
                   onEdit={openEdit}
                   onDelete={handleDelete}
                 />
               ))}
             </tbody>
           </table>
-          <PaginationBar
-            page={page}
-            pageSize={PAGE_SIZE}
-            hasMore={hasMore}
-            onPageChange={setPage}
-          />
+          <PaginationBar page={page} pageSize={PAGE_SIZE} hasMore={hasMore} onPageChange={setPage} />
         </div>
       )}
 
@@ -408,13 +543,57 @@ export function EmployeesPage() {
         </div>
       )}
 
-      {lifecycleEmp && (
-        <div className="modal-backdrop" onClick={() => setLifecycleEmp(null)}>
-          <div className="modal-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Employee lifecycle">
-            <h2 style={{ fontSize: '1.25rem', marginBottom: '0.75rem' }}>
-              Lifecycle · {lifecycleEmp.full_name}
-            </h2>
-            <form onSubmit={handleLifecycleSave} style={{ display: 'grid', gap: '0.9rem' }}>
+      <DetailDrawer
+        open={Boolean(lifecycleEmp)}
+        onClose={() => setLifecycleEmp(null)}
+        title={lifecycleEmp?.full_name || ''}
+        subtitle={lifecycleEmp ? `${lifecycleEmp.designation} · ${lifecycleEmp.department}` : ''}
+        headerBadge={
+          lifecycleEmp && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+              <Avatar name={lifecycleEmp.full_name} size="md" />
+              <span className={`status-pill ${lifecycleEmp.is_active ? 'status-pill--active' : 'status-pill--neutral'}`}>
+                {lifecycleEmp.status}
+              </span>
+              <span className="app-count-badge">{lifecycleEmp.employee_id}</span>
+            </div>
+          )
+        }
+      >
+        {lifecycleEmp && (
+          <>
+            <div className="radar-detail-box" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.75rem', fontSize: '0.84rem' }}>
+              <div>
+                <div className="radar-detail-label">Work Email</div>
+                <div style={{ wordBreak: 'break-word' }}>{lifecycleEmp.email}</div>
+              </div>
+              <div>
+                <div className="radar-detail-label">Reporting Manager</div>
+                <div>{lifecycleEmp.manager || 'Not assigned'}</div>
+              </div>
+              <div>
+                <div className="radar-detail-label">Joined</div>
+                <div>{String(lifecycleEmp.date_of_joining).slice(0, 10)}</div>
+              </div>
+              <div>
+                <div className="radar-detail-label">Location &amp; Type</div>
+                <div>{lifecycleEmp.location || 'Unspecified'} · {lifecycleEmp.employment_type}</div>
+              </div>
+            </div>
+
+            {skillTags.length > 0 && (
+              <div>
+                <div className="radar-detail-label">Skills &amp; Expertise</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                  {skillTags.map((tag) => (
+                    <span key={tag} className="app-count-badge">{tag}</span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={handleLifecycleSave} style={{ display: 'grid', gap: '0.9rem', paddingTop: '0.85rem', borderTop: '1px solid var(--border-subtle)' }}>
+              <div className="radar-detail-label">Lifecycle State Management</div>
               <div className="form-field">
                 <label className="form-label">Lifecycle Status</label>
                 <select
@@ -460,9 +639,9 @@ export function EmployeesPage() {
                 )}
               </div>
             </form>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </DetailDrawer>
     </>
   );
 }

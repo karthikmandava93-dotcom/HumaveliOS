@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, CheckSquare, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertCircle, CheckCircle2, CheckSquare, Clock, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { Avatar, KpiCard, PageHeader } from '../../components/workspace/DesignPrimitives';
 import { TableSkeleton } from '../../components/workspace/Skeleton';
 import { PaginationBar } from '../../components/workspace/PaginationBar';
 
@@ -61,6 +62,15 @@ export function OnboardingPage() {
   useEffect(() => {
     loadData(false, page);
   }, [loadData, page]);
+
+  const metrics = useMemo(() => {
+    const total = plans.length;
+    const completed = plans.filter((p) => p.progress === 100 || p.status === 'Completed').length;
+    const avgProgress = total ? Math.round(plans.reduce((s, p) => s + (p.progress || 0), 0) / total) : 0;
+    const allTasks = plans.flatMap((p) => p.tasks || []);
+    const doneTasks = allTasks.filter((t) => t.is_completed).length;
+    return { total, completed, avgProgress, doneTasks, totalTasks: allTasks.length };
+  }, [plans]);
 
   const handleGenerate = async (e) => {
     e.preventDefault();
@@ -143,20 +153,21 @@ export function OnboardingPage() {
 
   return (
     <>
-      <div className="app-page-header">
-        <div>
-          <h1 className="app-page-title">30-60-90 Day Onboarding</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
-            AI-assisted onboarding roadmaps reviewed, edited and tracked with human oversight.
-          </p>
-        </div>
-        {canManage && employees.length > 0 && (
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => setGenOpen(true)}>
-            <Sparkles size={15} />
-            <span>Suggest 30-60-90 Plan</span>
-          </button>
-        )}
-      </div>
+      <PageHeader
+        breadcrumb={['Workforce', user?.role === 'employee' ? 'My Onboarding' : 'Onboarding']}
+        kicker="Employee Journey"
+        title={user?.role === 'employee' ? 'My 30-60-90 Onboarding' : '30-60-90 Day Onboarding'}
+        count={plans.length}
+        description="Structured milestone plans reviewed, customized and tracked from Day 1 through Day 90."
+        actions={
+          canManage && employees.length > 0 && (
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => setGenOpen(true)}>
+              <Sparkles size={15} />
+              <span>Suggest 30-60-90 Plan</span>
+            </button>
+          )
+        }
+      />
 
       {error && (
         <div className="app-alert app-alert--error" role="alert">
@@ -168,6 +179,34 @@ export function OnboardingPage() {
         <div className="app-alert app-alert--success" role="status">
           <CheckCircle2 size={16} />
           <span>{notice}</span>
+        </div>
+      )}
+
+      {!loading && plans.length > 0 && (
+        <div className="app-kpi-grid">
+          <KpiCard
+            label="Active Roadmaps"
+            value={metrics.total}
+            sub={`${metrics.completed} completed`}
+            icon={CheckSquare}
+            tone="brand"
+          />
+          <KpiCard
+            label="Average Progress"
+            value={`${metrics.avgProgress}%`}
+            sub="Across visible plans"
+            icon={Sparkles}
+            tone="amber"
+            ringPercent={metrics.avgProgress}
+          />
+          <KpiCard
+            label="Checklist Completion"
+            value={`${metrics.doneTasks}/${metrics.totalTasks}`}
+            sub="30-60-90 tasks finished"
+            icon={Clock}
+            tone="success"
+            ringPercent={metrics.totalTasks ? Math.round((metrics.doneTasks / metrics.totalTasks) * 100) : 0}
+          />
         </div>
       )}
 
@@ -184,91 +223,119 @@ export function OnboardingPage() {
           </p>
         </div>
       ) : (
-        <div style={{ display: 'grid', gap: '1.5rem' }}>
-          {plans.map((plan) => (
-            <section key={plan.id} className="surface-card" style={{ padding: '1.5rem', display: 'grid', gap: '1.1rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}>
-                <div>
-                  <h2 style={{ fontSize: '1.22rem' }}>{plan.employee_name}</h2>
-                  <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
-                    {plan.role_title} · {plan.department} · Mentor: {plan.mentor_name || 'Unassigned'}
-                  </p>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                  <span className="status-pill status-pill--info">{plan.progress}% complete</span>
-                  <span className={`status-pill ${plan.status === 'Completed' ? 'status-pill--resolved' : 'status-pill--in-progress'}`}>
-                    {plan.status}
-                  </span>
-                </div>
-              </div>
+        <div style={{ display: 'grid', gap: '1.25rem' }}>
+          {plans.map((plan) => {
+            const p30Done = plan.tasks.filter((t) => t.phase === 'day_30' && t.is_completed).length;
+            const p30Total = plan.tasks.filter((t) => t.phase === 'day_30').length;
+            const p60Done = plan.tasks.filter((t) => t.phase === 'day_60' && t.is_completed).length;
+            const p60Total = plan.tasks.filter((t) => t.phase === 'day_60').length;
+            const p90Done = plan.tasks.filter((t) => t.phase === 'day_90' && t.is_completed).length;
+            const p90Total = plan.tasks.filter((t) => t.phase === 'day_90').length;
 
-              {plan.ai_summary && (
-                <div style={{ padding: '0.85rem 1rem', borderRadius: 'var(--radius-sm)', background: 'var(--bg-page)', border: '1px solid var(--border-subtle)', fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
-                  {plan.ai_summary}
-                </div>
-              )}
-
-              <div style={{ display: 'grid', gap: '0.5rem' }}>
-                {plan.tasks.map((task) => (
-                  <div
-                    key={task.id}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '0.75rem',
-                      padding: '0.65rem 0.85rem',
-                      borderRadius: 'var(--radius-sm)',
-                      border: '1px solid var(--border-subtle)',
-                      background: task.is_completed ? 'var(--bg-page)' : 'var(--bg-surface)',
-                    }}
-                  >
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', cursor: 'pointer', flex: 1 }}>
-                      <input
-                        type="checkbox"
-                        checked={task.is_completed}
-                        onChange={() => handleToggleTask(task)}
-                      />
-                      <div>
-                        <div style={{ fontWeight: 500, textDecoration: task.is_completed ? 'line-through' : 'none', color: task.is_completed ? 'var(--text-muted)' : 'var(--text-primary)' }}>
-                          {task.title}
-                        </div>
-                        <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                          {task.phase.replace('_', ' ')} · {task.category} · Due Day {task.due_day}
-                        </div>
-                      </div>
-                    </label>
-
-                    {canManage && (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => handleDeleteTask(task.id)}
-                        title="Remove task"
-                      >
-                        <Trash2 size={14} color="var(--status-danger)" />
-                      </button>
-                    )}
+            return (
+              <section key={plan.id} className="chart-card" style={{ gap: '1rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}>
+                  <div className="user-cell">
+                    <Avatar name={plan.employee_name} size="md" />
+                    <div>
+                      <h2 style={{ fontSize: '1.12rem' }}>{plan.employee_name}</h2>
+                      <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                        {plan.role_title} · {plan.department} · Mentor: {plan.mentor_name || 'Unassigned'}
+                      </p>
+                    </div>
                   </div>
-                ))}
-              </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <span className="app-count-badge">D30: {p30Done}/{p30Total}</span>
+                    <span className="app-count-badge">D60: {p60Done}/{p60Total}</span>
+                    <span className="app-count-badge">D90: {p90Done}/{p90Total}</span>
+                    <span className="status-pill status-pill--info">{plan.progress}%</span>
+                    <span className={`status-pill ${plan.status === 'Completed' ? 'status-pill--resolved' : 'status-pill--in-progress'}`}>
+                      {plan.status}
+                    </span>
+                  </div>
+                </div>
 
-              {canManage && (
-                <form onSubmit={(e) => handleAddTask(e, plan.employee_id)} style={{ display: 'flex', gap: '0.5rem' }}>
-                  <input
-                    className="form-input"
-                    placeholder="Add custom Day-30 task..."
-                    value={taskDrafts[plan.employee_id] || ''}
-                    onChange={(e) => setTaskDrafts((prev) => ({ ...prev, [plan.employee_id]: e.target.value }))}
+                <div style={{ height: 7, borderRadius: 99, background: 'var(--bg-surface-subtle)', overflow: 'hidden' }}>
+                  <div
+                    style={{
+                      width: `${Math.max(0, Math.min(100, plan.progress))}%`,
+                      height: '100%',
+                      background: plan.status === 'Completed' ? 'var(--status-success)' : 'var(--brand-primary)',
+                      transition: 'width 260ms var(--ease-editorial)',
+                    }}
                   />
-                  <button type="submit" className="btn btn-secondary btn-sm">
-                    <Plus size={14} />
-                    <span>Add</span>
-                  </button>
-                </form>
-              )}
-            </section>
-          ))}
+                </div>
+
+                {plan.ai_summary && (
+                  <div className="radar-detail-box" style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                    {plan.ai_summary}
+                  </div>
+                )}
+
+                <div style={{ display: 'grid', gap: '0.48rem' }}>
+                  {plan.tasks.map((task) => (
+                    <div
+                      key={task.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '0.75rem',
+                        padding: '0.62rem 0.85rem',
+                        borderRadius: 'var(--radius-sm)',
+                        border: '1px solid var(--border-subtle)',
+                        background: task.is_completed ? 'var(--bg-page)' : 'var(--bg-surface)',
+                      }}
+                    >
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', cursor: 'pointer', flex: 1 }}>
+                        <input
+                          type="checkbox"
+                          checked={task.is_completed}
+                          onChange={() => handleToggleTask(task)}
+                        />
+                        <div>
+                          <div style={{ fontWeight: 500, fontSize: '0.88rem', textDecoration: task.is_completed ? 'line-through' : 'none', color: task.is_completed ? 'var(--text-muted)' : 'var(--text-primary)' }}>
+                            {task.title}
+                          </div>
+                          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                            {task.phase.replace('_', ' ')} · {task.category} · Due Day {task.due_day}
+                          </div>
+                        </div>
+                      </label>
+
+                      {canManage && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => handleDeleteTask(task.id)}
+                          title="Remove task"
+                          aria-label={`Remove task ${task.title}`}
+                        >
+                          <Trash2 size={14} color="var(--status-danger)" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {canManage && (
+                  <form onSubmit={(e) => handleAddTask(e, plan.employee_id)} style={{ display: 'flex', gap: '0.5rem' }}>
+                    <input
+                      className="form-input"
+                      style={{ padding: '0.52rem 0.8rem', fontSize: '0.86rem' }}
+                      placeholder="Add custom Day-30 task..."
+                      value={taskDrafts[plan.employee_id] || ''}
+                      onChange={(e) => setTaskDrafts((prev) => ({ ...prev, [plan.employee_id]: e.target.value }))}
+                    />
+                    <button type="submit" className="btn btn-secondary btn-sm">
+                      <Plus size={14} />
+                      <span>Add</span>
+                    </button>
+                  </form>
+                )}
+              </section>
+            );
+          })}
           <PaginationBar
             page={page}
             pageSize={PLAN_PAGE_SIZE}
@@ -313,15 +380,15 @@ export function OnboardingPage() {
               </div>
               <div className="form-field">
                 <label className="form-label">Focus Areas</label>
-                <input className="form-input" placeholder="API reliability, customer onboarding..." value={genForm.focus_areas} onChange={(e) => setGenForm({ ...genForm, focus_areas: e.target.value })} />
+                <input className="form-input" placeholder="Architecture, stakeholder alignment..." value={genForm.focus_areas} onChange={(e) => setGenForm({ ...genForm, focus_areas: e.target.value })} />
               </div>
               <div className="form-field">
-                <label className="form-label">Leadership Notes</label>
-                <textarea rows={2} className="form-textarea" value={genForm.custom_notes} onChange={(e) => setGenForm({ ...genForm, custom_notes: e.target.value })} />
+                <label className="form-label">Custom Notes</label>
+                <textarea className="form-textarea" rows={2} value={genForm.custom_notes} onChange={(e) => setGenForm({ ...genForm, custom_notes: e.target.value })} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setGenOpen(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Generating...' : 'Generate Draft Plan'}</button>
+                <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Generating...' : 'Generate Plan'}</button>
               </div>
             </form>
           </div>

@@ -16,6 +16,16 @@
   --bg-nav-scrolled: rgba(246, 244, 248, 0.84);
   --bg-dark-band: #11132F;
 
+  /* Deep Navy Enterprise Sidebar Palette (Consistent Brand Anchor) */
+  --sidebar-bg: #11132F;
+  --sidebar-bg-deep: #0B0D22;
+  --sidebar-surface: rgba(255, 255, 255, 0.055);
+  --sidebar-border: rgba(255, 255, 255, 0.09);
+  --sidebar-text: #F2F1FA;
+  --sidebar-muted: #9B9ABA;
+  --sidebar-active-bg: rgba(118, 86, 216, 0.24);
+  --sidebar-active-border: #9378EE;
+
   /* Ink & Typography Colors */
   --text-primary: #11132F;
   --text-secondary: #5B5B72;
@@ -109,6 +119,15 @@
   --bg-glass-strong: rgba(24, 27, 52, 0.92);
   --bg-nav-scrolled: rgba(11, 12, 24, 0.84);
   --bg-dark-band: #080913;
+
+  --sidebar-bg: #0B0C1A;
+  --sidebar-bg-deep: #070812;
+  --sidebar-surface: rgba(255, 255, 255, 0.05);
+  --sidebar-border: rgba(255, 255, 255, 0.08);
+  --sidebar-text: #F3F2F8;
+  --sidebar-muted: #8E8CA6;
+  --sidebar-active-bg: rgba(147, 120, 238, 0.2);
+  --sidebar-active-border: #9378EE;
 
   --text-primary: #F3F2F8;
   --text-secondary: #B9B7CA;

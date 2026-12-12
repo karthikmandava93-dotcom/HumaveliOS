@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, Plus, Shield, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Activity, AlertCircle, CheckCircle2, Plus, RefreshCw, Shield, Trash2, UserCheck, Users } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import { useDebounce } from '../../lib/useDebounce';
+import { Avatar, KpiCard, PageHeader } from '../../components/workspace/DesignPrimitives';
 import { TableSkeleton } from '../../components/workspace/Skeleton';
 import { PaginationBar } from '../../components/workspace/PaginationBar';
 
@@ -53,6 +54,8 @@ export function AdminPage() {
   useEffect(() => {
     loadData(false, logPage);
   }, [loadData, logPage]);
+
+  const activeUsersCount = useMemo(() => users.filter((u) => u.is_active).length, [users]);
 
   const openCreateModal = async () => {
     setModalOpen(true);
@@ -122,18 +125,25 @@ export function AdminPage() {
 
   return (
     <>
-      <div className="app-page-header">
-        <div>
-          <h1 className="app-page-title">Users &amp; Audit Logs</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
-            Manage user roles, employee links and inspect server-recorded security audit events.
-          </p>
-        </div>
-        <button type="button" className="btn btn-primary btn-sm" onClick={openCreateModal}>
-          <Plus size={14} />
-          <span>Create User</span>
-        </button>
-      </div>
+      <PageHeader
+        breadcrumb={['Administration', 'Users & Audit Logs']}
+        kicker="Governance & Security"
+        title="Users & Audit Logs"
+        count={users.length}
+        description="Manage role-based accounts, employee bindings and inspect server-recorded security events."
+        actions={
+          <>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => loadData(true, logPage)}>
+              <RefreshCw size={14} />
+              <span>Refresh</span>
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={openCreateModal}>
+              <Plus size={14} />
+              <span>Create User</span>
+            </button>
+          </>
+        }
+      />
 
       {error && (
         <div className="app-alert app-alert--error" role="alert">
@@ -148,20 +158,54 @@ export function AdminPage() {
         </div>
       )}
 
+      {!loading && (
+        <div className="app-kpi-grid">
+          <KpiCard
+            label="User Accounts"
+            value={users.length}
+            sub="Total provisioned credentials"
+            icon={Users}
+            tone="brand"
+          />
+          <KpiCard
+            label="Active Accounts"
+            value={activeUsersCount}
+            sub={`${users.length ? Math.round((activeUsersCount / users.length) * 100) : 0}% enabled`}
+            icon={UserCheck}
+            tone="success"
+            ringPercent={users.length ? Math.round((activeUsersCount / users.length) * 100) : 0}
+          />
+          <KpiCard
+            label="Audit Events (Page)"
+            value={logs.length}
+            sub={`Page ${logPage + 1} · Max ${LOG_PAGE_SIZE}/page`}
+            icon={Activity}
+            tone="amber"
+          />
+        </div>
+      )}
+
       {loading ? (
         <TableSkeleton rows={6} />
       ) : (
         <>
-          <section style={{ display: 'grid', gap: '0.85rem' }}>
-            <h2 style={{ fontSize: '1.2rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <Shield size={17} color="var(--brand-primary)" />
-              <span>User Accounts ({users.length})</span>
-            </h2>
+          <section className="chart-card">
+            <div className="chart-card-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <Shield size={17} color="var(--brand-primary)" />
+                <div>
+                  <h2 className="chart-card-title">User Accounts</h2>
+                  <p className="chart-card-sub">Role assignments and employee profile links</p>
+                </div>
+              </div>
+              <span className="app-count-badge">{users.length}</span>
+            </div>
+
             <div className="data-table-wrap">
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>Email</th>
+                    <th>Account</th>
                     <th>Role</th>
                     <th>Linked Employee</th>
                     <th>Status</th>
@@ -171,8 +215,17 @@ export function AdminPage() {
                 <tbody>
                   {users.map((u) => (
                     <tr key={u.id}>
-                      <td><strong>{u.email}</strong></td>
-                      <td style={{ textTransform: 'capitalize' }}>{u.role}</td>
+                      <td>
+                        <div className="user-cell">
+                          <Avatar name={u.employee_name || u.email} size="sm" />
+                          <strong>{u.email}</strong>
+                        </div>
+                      </td>
+                      <td>
+                        <span className="status-pill status-pill--info" style={{ textTransform: 'capitalize' }}>
+                          {u.role}
+                        </span>
+                      </td>
                       <td>{u.employee_name || '—'}</td>
                       <td>
                         <span className={`status-pill ${u.is_active ? 'status-pill--active' : 'status-pill--neutral'}`}>
@@ -193,20 +246,17 @@ export function AdminPage() {
                   ))}
                 </tbody>
               </table>
-              <PaginationBar
-                page={logPage}
-                pageSize={LOG_PAGE_SIZE}
-                hasMore={hasMoreLogs}
-                onPageChange={setLogPage}
-              />
             </div>
           </section>
 
-          <section style={{ display: 'grid', gap: '0.85rem' }}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
-              <h2 style={{ fontSize: '1.2rem' }}>Audit Logs ({logs.length})</h2>
+          <section className="chart-card">
+            <div className="chart-card-header" style={{ flexWrap: 'wrap' }}>
+              <div>
+                <h2 className="chart-card-title">Security Audit Timeline</h2>
+                <p className="chart-card-sub">Immutable record of authentication and data changes</p>
+              </div>
               <form
-                style={{ display: 'flex', gap: '0.5rem' }}
+                className="app-toolbar"
                 onSubmit={(e) => {
                   e.preventDefault();
                   loadData(true, logPage);
@@ -214,7 +264,7 @@ export function AdminPage() {
               >
                 <input
                   className="form-input"
-                  style={{ width: 240, padding: '0.45rem 0.7rem' }}
+                  style={{ width: 240, padding: '0.45rem 0.72rem', fontSize: '0.85rem' }}
                   placeholder="Search actor, details..."
                   value={logSearch}
                   onChange={(e) => setLogSearch(e.target.value)}
@@ -222,6 +272,7 @@ export function AdminPage() {
                 <button type="submit" className="btn btn-secondary btn-sm">Filter</button>
               </form>
             </div>
+
             <div className="data-table-wrap">
               <table className="data-table">
                 <thead>
@@ -239,7 +290,12 @@ export function AdminPage() {
                       <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.78rem', whiteSpace: 'nowrap' }}>
                         {String(l.created_at).slice(0, 19).replace('T', ' ')}
                       </td>
-                      <td>{l.actor_email}</td>
+                      <td>
+                        <div className="user-cell">
+                          <Avatar name={l.actor_email} size="sm" />
+                          <span>{l.actor_email}</span>
+                        </div>
+                      </td>
                       <td><span className="status-pill status-pill--info">{l.action}</span></td>
                       <td>{l.module}</td>
                       <td style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>{l.details || '—'}</td>

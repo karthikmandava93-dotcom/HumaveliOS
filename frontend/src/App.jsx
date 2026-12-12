@@ -25,6 +25,7 @@ const RecruitmentPage = lazy(() => import('./pages/app/RecruitmentPage').then((m
 const GoalsPage = lazy(() => import('./pages/app/GoalsPage').then((m) => ({ default: m.GoalsPage })));
 const AnalyticsPage = lazy(() => import('./pages/app/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage })));
 const AdminPage = lazy(() => import('./pages/app/AdminPage').then((m) => ({ default: m.AdminPage })));
+const SettingsPage = lazy(() => import('./pages/app/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
 function PublicRouteFallback() {
   return (
@@ -105,6 +106,7 @@ export function App() {
                 <Route path="goals" element={<GoalsPage />} />
                 <Route path="analytics" element={<AnalyticsPage />} />
                 <Route path="admin" element={<AdminPage />} />
+                <Route path="settings" element={<SettingsPage />} />
               </Route>
             </Routes>
           </Suspense>

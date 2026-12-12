@@ -9,6 +9,7 @@ const ROUTE_IMPORTERS = {
   '/app/goals': () => import('../pages/app/GoalsPage'),
   '/app/analytics': () => import('../pages/app/AnalyticsPage'),
   '/app/admin': () => import('../pages/app/AdminPage'),
+  '/app/settings': () => import('../pages/app/SettingsPage'),
   '/login': () => import('../pages/auth/LoginPage'),
 };
 
