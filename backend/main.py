@@ -3021,11 +3021,13 @@ def get_people_friction(
     severity_rank = {"Critical": 0, "High": 1, "Needs Review": 2}
     findings.sort(key=lambda item: (severity_rank.get(item["severity"], 9), -item["elapsed_days"], item["id"]))
 
+    active_findings = [f for f in findings if f["action"]["status"] != "resolved"]
     summary = {
         "total_findings": len(findings),
-        "critical_findings": sum(1 for f in findings if f["severity"] == "Critical"),
-        "high_priority": sum(1 for f in findings if f["severity"] == "High"),
-        "needs_review": sum(1 for f in findings if f["severity"] == "Needs Review"),
+        "active_findings": len(active_findings),
+        "critical_findings": sum(1 for f in active_findings if f["severity"] == "Critical"),
+        "high_priority": sum(1 for f in active_findings if f["severity"] == "High"),
+        "needs_review": sum(1 for f in active_findings if f["severity"] == "Needs Review"),
         "overdue_actions": sum(1 for f in findings if f["action"]["is_overdue"]),
         "by_category": {
             "onboarding_delay": sum(1 for f in findings if f["category"] == "onboarding_delay"),
