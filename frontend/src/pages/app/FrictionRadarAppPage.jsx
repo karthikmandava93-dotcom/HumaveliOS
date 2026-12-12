@@ -12,6 +12,7 @@ const STATUS_CHOICES = [
 export function FrictionRadarAppPage() {
   const { user } = useAuth();
   const isManager = user?.role === 'manager';
+  const canViewRecruitment = user?.role === 'hr';
   const [payload, setPayload] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -21,6 +22,8 @@ export function FrictionRadarAppPage() {
   const [goalDays, setGoalDays] = useState(30);
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [priorityFilter, setPriorityFilter] = useState('all');
+  const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState(null);
 
   const [draftStatus, setDraftStatus] = useState('open');
@@ -56,9 +59,11 @@ export function FrictionRadarAppPage() {
     return payload.findings.filter((f) => {
       const catOk = categoryFilter === 'all' || f.category === categoryFilter;
       const stOk = statusFilter === 'all' || f.action.status === statusFilter;
-      return catOk && stOk;
+      const priorityOk = priorityFilter === 'all' || f.priority?.level === priorityFilter;
+      const searchOk = [f.title, f.department, f.action.owner].some(value => String(value || '').toLowerCase().includes(query.trim().toLowerCase()));
+      return catOk && stOk && priorityOk && searchOk;
     });
-  }, [payload, categoryFilter, statusFilter]);
+  }, [payload, categoryFilter, statusFilter, priorityFilter, query]);
 
   const selected = useMemo(() => {
     if (!payload?.findings) return null;
@@ -107,12 +112,12 @@ export function FrictionRadarAppPage() {
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
             {isManager
               ? 'Stalled onboarding tasks and overdue or stale goals for your direct reports.'
-              : 'Identify stalled onboarding, aging recruitment candidates and overdue goals with evidence.'}
+              : canViewRecruitment ? 'Prioritize onboarding, recruitment and goal bottlenecks with explainable evidence.' : 'Prioritize onboarding and goal bottlenecks with explainable evidence.'}
           </p>
         </div>
 
         <div className="app-toolbar">
-          {!isManager && (
+          {canViewRecruitment && (
             <label style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
               <span>Hiring stale (d)</span>
               <input
@@ -162,19 +167,19 @@ export function FrictionRadarAppPage() {
       {payload && (
         <div className="app-kpi-grid">
           <div className="app-kpi-card">
-            <div className="kpi-tile-label">All Findings</div>
-            <div className="kpi-tile-value">{payload.summary.total_findings}</div>
+            <div className="kpi-tile-label">Active Signals</div>
+            <div className="kpi-tile-value">{payload.summary.active_findings}</div>
           </div>
           <div className="app-kpi-card">
             <div className="kpi-tile-label">Active Critical</div>
             <div className="kpi-tile-value" style={{ color: 'var(--status-danger)' }}>
-              {payload.summary.critical_findings}
+              {payload.findings.filter(f => f.action.status !== 'resolved' && f.priority?.level === 'Critical').length}
             </div>
           </div>
           <div className="app-kpi-card">
             <div className="kpi-tile-label">Active High Priority</div>
             <div className="kpi-tile-value" style={{ color: 'var(--status-warning)' }}>
-              {payload.summary.high_priority}
+              {payload.findings.filter(f => f.action.status !== 'resolved' && f.priority?.level === 'High').length}
             </div>
           </div>
           <div className="app-kpi-card">
@@ -184,7 +189,10 @@ export function FrictionRadarAppPage() {
         </div>
       )}
 
+      {payload?.generated_at && <p className="radar-scan-meta">Last scan: {new Date(payload.generated_at).toLocaleString()} · Operational priority, not employee ratings</p>}
       <div className="app-toolbar">
+        <input className="form-input radar-search" aria-label="Search signals" placeholder="Search signals, departments or owners" value={query} onChange={e => setQuery(e.target.value)} />
+        <select className="form-select" aria-label="Filter by priority" style={{width: "auto"}} value={priorityFilter} onChange={e => setPriorityFilter(e.target.value)}>{["all", "Critical", "High", "Medium", "Low", "Unknown"].map(level => <option key={level} value={level}>{level === "all" ? "All priorities" : level}</option>)}</select>
         <select
           className="form-select"
           style={{ width: 'auto', minWidth: 190 }}
@@ -194,7 +202,7 @@ export function FrictionRadarAppPage() {
         >
           <option value="all">All categories</option>
           <option value="onboarding_delay">Onboarding delays</option>
-          {!isManager && <option value="recruitment_bottleneck">Recruitment bottlenecks</option>}
+          {canViewRecruitment && <option value="recruitment_bottleneck">Recruitment bottlenecks</option>}
           <option value="performance_followup">Performance follow-ups</option>
         </select>
 
@@ -232,7 +240,7 @@ export function FrictionRadarAppPage() {
                 <thead>
                   <tr>
                     <th>Finding</th>
-                    <th>Severity</th>
+                    <th>Priority</th>
                     <th>Status</th>
                     <th>Owner</th>
                   </tr>
@@ -251,8 +259,8 @@ export function FrictionRadarAppPage() {
                         </div>
                       </td>
                       <td>
-                        <span className={`status-pill ${item.severity === 'Critical' ? 'status-pill--critical' : item.severity === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
-                          {item.severity}
+                        <span className={`status-pill ${item.priority?.level === 'Critical' ? 'status-pill--critical' : item.priority?.level === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
+                          {item.priority?.level || 'Unknown'} · {item.priority?.score ?? '—'}
                         </span>
                       </td>
                       <td>
@@ -270,12 +278,22 @@ export function FrictionRadarAppPage() {
             {selected && (
               <form className="radar-detail-pane" onSubmit={handleSaveAction}>
                 <div>
-                  <span className={`status-pill ${selected.severity === 'Critical' ? 'status-pill--critical' : selected.severity === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
-                    {selected.severity}
+                  <span className={`status-pill ${selected.priority?.level === 'Critical' ? 'status-pill--critical' : selected.priority?.level === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
+                    {selected.priority?.level || 'Unknown'}
                   </span>
                   <h3 style={{ fontSize: '1.08rem', marginTop: '0.5rem' }}>{selected.title}</h3>
                 </div>
 
+                {selected.priority && <section className="radar-detail-box intelligence-score">
+                  <div className="radar-detail-label">Explainable operational priority</div>
+                  <div className="intelligence-score-number">{selected.priority.score ?? '—'}<small> / 100</small></div>
+                  <p>Evidence coverage: {selected.priority.evidence_coverage}% of configured weight</p>
+                  {selected.priority.factors.map(factor => <div key={factor.key} className="intelligence-factor">
+                    <div><strong>{factor.key}</strong><span>{factor.value == null ? 'Unknown' : factor.value + '/100'} · {factor.weight}% weight</span></div>
+                    {factor.value != null && <progress value={factor.value} max={100} aria-label={factor.key + ' score'} />}
+                    <p>{selected.priority.explanations?.[factor.key]}</p>
+                  </div>)}
+                </section>}
                 <div className="radar-detail-box">
                   <div className="radar-detail-label">Evidence</div>
                   <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>{selected.evidence}</p>
@@ -284,6 +302,7 @@ export function FrictionRadarAppPage() {
                 <div className="radar-detail-box">
                   <div className="radar-detail-label">Recommended Action</div>
                   <p style={{ fontSize: '0.84rem' }}>{selected.recommended_action}</p>
+                  {selected.intervention && <><ol className="intelligence-playbook">{selected.intervention.steps.map(step => <li key={step}>{step}</li>)}</ol><p><strong>Suggested owner:</strong> {selected.intervention.suggested_owner || selected.intervention.suggested_role}</p><p>Suggested review within {selected.intervention.target_business_days} business day(s). Human approval required.</p></>}
                 </div>
 
                 <div className="form-field">
@@ -338,7 +357,7 @@ export function FrictionRadarAppPage() {
                 </div>
 
                 <button type="submit" className="btn btn-primary" disabled={saving || loading}>
-                  {saving ? 'Saving...' : 'Save Action'}
+                  {saving ? 'Saving...' : 'Confirm & Save Action'}
                 </button>
               </form>
             )}
