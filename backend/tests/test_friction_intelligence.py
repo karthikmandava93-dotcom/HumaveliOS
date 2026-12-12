@@ -42,3 +42,22 @@ def test_overdue_goal_urgency_and_existing_owner():
     assert result["priority"]["factors"][0]["value"] == 100
     assert result["intervention"]["suggested_owner"] == "Confirmed owner"
     assert result["priority"]["factors"][3]["value"] == 0
+
+
+def test_recorded_reopening_and_explicit_dependency():
+    finding = {"category":"onboarding_delay","elapsed_days":14,"severity":"Critical","action":{"owner":None}}
+    history = [{"before_status":"open","status":"resolved"},{"before_status":"resolved","status":"open"}]
+    result = enrich_finding(finding,threshold=7,dependency_count=2,history=history)
+    assert result["reopen_count"] == 1
+    assert result["dependency_count"] == 2
+    assert result["priority"]["evidence_coverage"] == 100
+    assert result["priority"]["factors"][2]["value"] == 50
+    assert result["priority"]["factors"][4]["value"] == 25
+    assert result["activity"] == history
+
+def test_unverified_dependencies_and_recurrence_stay_unknown():
+    result = enrich_finding({"category":"performance_followup","elapsed_days":10,"severity":"High","action":{}},threshold=30)
+    assert result["priority"]["factors"][2]["value"] is None
+    assert result["priority"]["factors"][4]["value"] is None
+    assert result["dependency_count"] is None
+    assert result["activity"] == []
