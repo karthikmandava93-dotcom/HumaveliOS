@@ -303,8 +303,8 @@ export function OverviewPage() {
                 <div key={f.id} style={{ padding: '0.75rem', borderRadius: 'var(--radius-sm)', background: 'var(--bg-page)', border: '1px solid var(--border-subtle)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', alignItems: 'center' }}>
                     <strong style={{ fontSize: '0.86rem' }}>{f.title}</strong>
-                    <span className={`status-pill ${f.severity === 'Critical' ? 'status-pill--critical' : f.severity === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
-                      {f.severity}
+                    <span className={`status-pill ${(f.priority?.level || f.severity) === 'Critical' ? 'status-pill--critical' : (f.priority?.level || f.severity) === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
+                      {f.priority?.level || f.severity}{f.priority?.score != null ? ` · ${f.priority.score}` : ''}
                     </span>
                   </div>
                   <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
@@ -419,8 +419,8 @@ export function OverviewPage() {
                       <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>{f.evidence}</div>
                     </td>
                     <td>
-                      <span className={`status-pill ${f.severity === 'Critical' ? 'status-pill--critical' : f.severity === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
-                        {f.severity}
+                      <span className={`status-pill ${(f.priority?.level || f.severity) === 'Critical' ? 'status-pill--critical' : (f.priority?.level || f.severity) === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
+                        {f.priority?.level || f.severity}{f.priority?.score != null ? ` · ${f.priority.score}` : ''}
                       </span>
                     </td>
                     <td>
