@@ -379,3 +379,23 @@
   .app-shell .app-toolbar > .btn { white-space: normal; }
   .app-shell .workspace-fluid-grid { grid-template-columns: minmax(0,1fr); }
 }
+
+
+/* Phase 2: explainable operational intelligence */
+.app-shell .radar-scan-meta { color: var(--text-secondary); font-size: .8rem; overflow-wrap: anywhere; }
+.app-shell .radar-search { flex: 1 1 220px; width: auto; min-width: 0; }
+.app-shell .intelligence-score { display: grid; gap: 12px; }
+.app-shell .intelligence-score-number { font-family: var(--font-display); font-size: 2.7rem; font-weight: 750; line-height: 1.1; font-variant-numeric: tabular-nums; letter-spacing: -.04em; color: var(--text-primary); }
+.app-shell .intelligence-score-number small { font-size: .85rem; font-weight: 500; color: var(--text-muted); letter-spacing: 0; }
+.app-shell .intelligence-score p, .app-shell .intelligence-factor p { font-size: .78rem; color: var(--text-secondary); }
+.app-shell .intelligence-factor { display: grid; gap: 5px; border-top: 1px solid var(--border-subtle); padding-top: 9px; }
+.app-shell .intelligence-factor > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; align-items: baseline; font-size: .78rem; }
+.app-shell .intelligence-factor strong { text-transform: capitalize; }
+.app-shell .intelligence-factor span { color: var(--text-secondary); }
+.app-shell .intelligence-factor progress { width: 100%; height: 8px; accent-color: var(--brand-primary); }
+.app-shell .intelligence-playbook { list-style: decimal; padding-inline-start: 20px; margin-block: 10px; display: grid; gap: 6px; font-size: .84rem; }
+.app-shell .intelligence-playbook + p { font-size: .84rem; margin-bottom: 8px; }
+@media (max-width: 640px) {
+  .app-shell .radar-search { flex-basis: 100%; width: 100%; }
+  .app-shell .intelligence-score-number { font-size: 2.2rem; }
+}
