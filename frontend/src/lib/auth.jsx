@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { apiRequest, getStoredToken, setStoredToken } from './api';
+import { apiRequest, clearApiCache, getStoredToken, setStoredToken } from './api';
 
 const AuthContext = createContext({
   user: null,
@@ -12,7 +12,7 @@ const AuthContext = createContext({
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => Boolean(getStoredToken()));
 
   const refreshUser = useCallback(async () => {
     const token = getStoredToken();
@@ -62,6 +62,7 @@ export function AuthProvider({ children }) {
     } catch {
       // Clear local session even if server token already expired
     } finally {
+      clearApiCache();
       setStoredToken('');
       setUser(null);
     }

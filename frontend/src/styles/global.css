@@ -369,11 +369,11 @@ ol {
 }
 
 .data-table th {
-  padding: 0.85rem 1rem;
-  font-size: 0.75rem;
+  padding: 0.72rem 1rem;
+  font-size: 0.71rem;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   color: var(--text-muted);
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-surface-subtle);
@@ -381,10 +381,18 @@ ol {
 }
 
 .data-table td {
-  padding: 0.9rem 1rem;
+  padding: 0.78rem 1rem;
   border-bottom: 1px solid var(--border-subtle);
   color: var(--text-primary);
   vertical-align: middle;
+}
+
+.data-table tbody tr {
+  transition: background-color var(--duration-fast) ease;
+}
+
+.data-table tbody tr:hover {
+  background: var(--bg-lavender-soft);
 }
 
 .data-table tr:last-child td {

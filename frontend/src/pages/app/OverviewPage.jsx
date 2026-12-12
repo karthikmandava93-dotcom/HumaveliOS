@@ -1,26 +1,40 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertCircle, ArrowRight, Radar, RefreshCw } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowRight,
+  Briefcase,
+  CheckSquare,
+  Radar,
+  RefreshCw,
+  Target,
+  Users,
+} from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { Avatar, KpiCard, PageHeader } from '../../components/workspace/DesignPrimitives';
+import { DistributionBars, FunnelChart, TrendBarChart } from '../../components/workspace/Charts';
+import { KpiSkeletonGrid, TableSkeleton } from '../../components/workspace/Skeleton';
 
 export function OverviewPage() {
   const { user } = useAuth();
   const role = user?.role || 'employee';
 
   const [loading, setLoading] = useState(true);
+  const [frictionLoading, setFrictionLoading] = useState(false);
   const [error, setError] = useState('');
   const [data, setData] = useState(null);
 
-  const load = async () => {
+  const load = useCallback(async (forceRefresh = false) => {
+    const cacheTtlMs = forceRefresh ? 0 : 15000;
     setLoading(true);
     setError('');
     try {
       if (role === 'employee') {
         const [profileRes, goalsRes, onboardingRes] = await Promise.allSettled([
-          apiRequest('/employees/me'),
-          apiRequest('/goals/summary'),
-          apiRequest('/onboarding'),
+          apiRequest('/employees/me', { cacheTtlMs }),
+          apiRequest('/goals/summary', { cacheTtlMs }),
+          apiRequest('/onboarding', { cacheTtlMs }),
         ]);
         setData({
           profile: profileRes.status === 'fulfilled' ? profileRes.value : null,
@@ -28,33 +42,59 @@ export function OverviewPage() {
           goals: goalsRes.status === 'fulfilled' ? goalsRes.value : null,
           onboarding: onboardingRes.status === 'fulfilled' ? onboardingRes.value[0] || null : null,
         });
+        setLoading(false);
       } else if (role === 'manager') {
-        const workspace = await apiRequest('/manager/workspace');
+        const workspace = await apiRequest('/manager/workspace', { cacheTtlMs });
         setData({ managerWorkspace: workspace });
+        setLoading(false);
       } else {
-        const reqs = [
-          apiRequest('/analytics/summary'),
-          apiRequest('/onboarding/summary'),
-          apiRequest('/goals/summary'),
-          apiRequest('/recruitment/summary'),
-          apiRequest('/people-friction'),
-        ];
-        const [analytics, onboarding, goals, recruitment, friction] = await Promise.all(reqs);
-        setData({ analytics, onboarding, goals, recruitment, friction: friction || null });
+        setFrictionLoading(true);
+        const frictionPromise = apiRequest('/people-friction?limit=5&include_owners=false', { cacheTtlMs })
+          .catch(() => null);
+
+        const [analytics, onboarding, goals] = await Promise.all([
+          apiRequest('/analytics/summary', { cacheTtlMs }),
+          apiRequest('/onboarding/summary', { cacheTtlMs }),
+          apiRequest('/goals/summary', { cacheTtlMs }),
+        ]);
+
+        setData({
+          analytics,
+          onboarding,
+          goals,
+          recruitment: analytics?.recruitment || null,
+          friction: null,
+        });
+        setLoading(false);
+
+        const friction = await frictionPromise;
+        setData((prev) => (prev ? { ...prev, friction } : prev));
+        setFrictionLoading(false);
       }
     } catch (err) {
       setError(err.message || 'Could not load workspace overview.');
-    } finally {
       setLoading(false);
+      setFrictionLoading(false);
     }
-  };
-
-  useEffect(() => {
-    load();
   }, [role]);
 
+  useEffect(() => {
+    load(false);
+  }, [load]);
+
   if (loading) {
-    return <div className="surface-card" style={{ padding: '2rem' }}>Loading workspace metrics...</div>;
+    return (
+      <>
+        <PageHeader
+          breadcrumb={['Workspace', 'Overview']}
+          kicker="Loading Workspace"
+          title={role === 'employee' ? 'My Employee Portal' : role === 'manager' ? 'Manager Workspace' : 'Workforce Overview'}
+          description="Loading priority operational metrics..."
+        />
+        <KpiSkeletonGrid count={role === 'employee' ? 2 : 5} />
+        <TableSkeleton rows={4} />
+      </>
+    );
   }
 
   if (error) {
@@ -68,76 +108,77 @@ export function OverviewPage() {
 
   if (role === 'employee') {
     const { profile, profileError, goals, onboarding } = data || {};
+    const goalCompletionRate = goals?.total_goals
+      ? Math.round(((goals.completed_goals || 0) / goals.total_goals) * 100)
+      : 0;
+
     return (
       <>
-        <div className="app-page-header">
-          <div>
-            <h1 className="app-page-title">My Employee Portal</h1>
-            <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
-              Your personal profile, onboarding progress and assigned performance goals.
-            </p>
-          </div>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={load}>
-            <RefreshCw size={14} />
-            <span>Refresh</span>
-          </button>
-        </div>
+        <PageHeader
+          breadcrumb={['Workspace', 'My Portal']}
+          kicker="Employee Portal"
+          title={profile ? `Welcome back, ${profile.full_name.split(' ')[0]}` : 'My Employee Portal'}
+          description="Your personal profile, onboarding progress and assigned performance goals."
+          actions={
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => load(true)}>
+              <RefreshCw size={14} />
+              <span>Refresh</span>
+            </button>
+          }
+        />
 
-        {profileError && (
-          <div className="app-alert app-alert--info">{profileError}</div>
-        )}
+        {profileError && <div className="app-alert app-alert--info">{profileError}</div>}
 
         {profile && (
-          <div className="surface-card" style={{ padding: '1.5rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '1rem' }}>
-            <div>
-              <div className="kpi-tile-label">Employee</div>
-              <div style={{ fontWeight: 700, fontSize: '1.05rem', marginTop: '0.2rem' }}>{profile.full_name}</div>
-              <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>{profile.employee_id}</div>
-            </div>
-            <div>
-              <div className="kpi-tile-label">Department &amp; Role</div>
-              <div style={{ fontWeight: 600, marginTop: '0.2rem' }}>{profile.designation}</div>
-              <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>{profile.department}</div>
-            </div>
-            <div>
-              <div className="kpi-tile-label">Manager</div>
-              <div style={{ fontWeight: 600, marginTop: '0.2rem' }}>{profile.manager || 'Not assigned'}</div>
-            </div>
-            <div>
-              <div className="kpi-tile-label">Status</div>
-              <div style={{ marginTop: '0.3rem' }}>
-                <span className={`status-pill ${profile.is_active ? 'status-pill--active' : 'status-pill--neutral'}`}>
-                  {profile.status}
-                </span>
+          <section className="surface-card" style={{ padding: '1.35rem 1.5rem', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '1.25rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', minWidth: 0 }}>
+              <Avatar name={profile.full_name} size="lg" />
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <h2 style={{ fontSize: '1.18rem' }}>{profile.full_name}</h2>
+                  <span className={`status-pill ${profile.is_active ? 'status-pill--active' : 'status-pill--neutral'}`}>
+                    {profile.status}
+                  </span>
+                </div>
+                <p style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
+                  {profile.designation} · {profile.department}
+                </p>
+                <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
+                  {profile.employee_id} · Manager: {profile.manager || 'Not assigned'}
+                </p>
               </div>
             </div>
-          </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem' }}>
+              <Link to="/app/onboarding" className="btn btn-primary btn-sm">
+                <span>Open My Onboarding</span>
+                <ArrowRight size={14} />
+              </Link>
+              <Link to="/app/goals" className="btn btn-secondary btn-sm">
+                <span>Open My Goals</span>
+                <ArrowRight size={14} />
+              </Link>
+            </div>
+          </section>
         )}
 
         <div className="app-kpi-grid">
-          <div className="app-kpi-card">
-            <div className="kpi-tile-label">My Goals</div>
-            <div className="kpi-tile-value">{goals ? goals.total_goals : '—'}</div>
-            <div className="kpi-tile-sub">
-              {goals ? `${goals.completed_goals} completed · ${goals.average_progress}% avg` : 'No linked goals'}
-            </div>
-          </div>
-          <div className="app-kpi-card">
-            <div className="kpi-tile-label">Onboarding Progress</div>
-            <div className="kpi-tile-value">{onboarding ? `${onboarding.progress}%` : '—'}</div>
-            <div className="kpi-tile-sub">{onboarding ? onboarding.status : 'No active onboarding plan'}</div>
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
-          <Link to="/app/onboarding" className="btn btn-primary btn-sm">
-            <span>Open My Onboarding</span>
-            <ArrowRight size={14} />
-          </Link>
-          <Link to="/app/goals" className="btn btn-secondary btn-sm">
-            <span>Open My Goals</span>
-            <ArrowRight size={14} />
-          </Link>
+          <KpiCard
+            label="My Goals"
+            value={goals ? goals.total_goals : '—'}
+            sub={goals ? `${goals.completed_goals} completed · ${goals.average_progress}% avg progress` : 'No linked goals'}
+            icon={Target}
+            tone="brand"
+            ringPercent={goalCompletionRate}
+          />
+          <KpiCard
+            label="Onboarding Progress"
+            value={onboarding ? `${onboarding.progress}%` : '—'}
+            sub={onboarding ? `${onboarding.status} · Mentor: ${onboarding.mentor_name || 'Unassigned'}` : 'No active onboarding plan'}
+            icon={CheckSquare}
+            tone={onboarding?.status === 'Completed' ? 'success' : 'amber'}
+            ringPercent={onboarding ? onboarding.progress : 0}
+          />
         </div>
       </>
     );
@@ -151,62 +192,66 @@ export function OverviewPage() {
     const teamPlans = mw?.team_onboarding_plans || [];
     const teamFriction = mw?.team_friction;
     const teamFindings = teamFriction?.findings || [];
+    const teamGoalRate = teamGoals.total_goals
+      ? Math.round(((teamGoals.completed_goals || 0) / teamGoals.total_goals) * 100)
+      : 0;
 
     return (
       <>
-        <div className="app-page-header">
-          <div>
-            <h1 className="app-page-title">Manager Workspace</h1>
-            <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
-              Direct reports, team goals, onboarding progress and friction signals for your team.
-            </p>
-          </div>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={load}>
-            <RefreshCw size={14} />
-            <span>Refresh</span>
-          </button>
-        </div>
+        <PageHeader
+          breadcrumb={['Workspace', 'Manager Workspace']}
+          kicker="Team Operations"
+          title="Manager Workspace"
+          count={mw?.team_count ?? 0}
+          description="Direct reports, team goals, onboarding progress and team friction signals."
+          actions={
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => load(true)}>
+              <RefreshCw size={14} />
+              <span>Refresh</span>
+            </button>
+          }
+        />
 
         <div className="app-kpi-grid">
-          <div className="app-kpi-card">
-            <div className="kpi-tile-label">Direct Reports</div>
-            <div className="kpi-tile-value">{mw?.team_count ?? 0}</div>
-            <div className="kpi-tile-sub">Scoped to your team only</div>
-          </div>
-
-          <div className="app-kpi-card">
-            <div className="kpi-tile-label">Team Onboarding</div>
-            <div className="kpi-tile-value">{teamOnb.total_plans ?? 0}</div>
-            <div className="kpi-tile-sub">
-              Avg progress {teamOnb.average_progress ?? 0}% · {teamOnb.needs_attention_count ?? 0} attention
-            </div>
-          </div>
-
-          <div className="app-kpi-card">
-            <div className="kpi-tile-label">Team Goals</div>
-            <div className="kpi-tile-value">{teamGoals.total_goals ?? 0}</div>
-            <div className="kpi-tile-sub">
-              {teamGoals.completed_goals ?? 0} completed · {teamGoals.average_progress ?? 0}% avg
-            </div>
-          </div>
-
-          <div className="app-kpi-card">
-            <div className="kpi-tile-label">Team Friction Signals</div>
-            <div
-              className="kpi-tile-value"
-              style={{ color: teamFindings.length > 0 ? 'var(--status-danger)' : 'var(--status-success)' }}
-            >
-              {teamFindings.length}
-            </div>
-            <div className="kpi-tile-sub">
-              {teamFriction?.summary?.critical_findings ?? 0} critical · {teamFriction?.summary?.high_priority ?? 0} high
-            </div>
-          </div>
+          <KpiCard
+            label="Direct Reports"
+            value={mw?.team_count ?? 0}
+            sub="Scoped to your team only"
+            icon={Users}
+            tone="brand"
+          />
+          <KpiCard
+            label="Team Onboarding"
+            value={teamOnb.total_plans ?? 0}
+            sub={`Avg progress ${teamOnb.average_progress ?? 0}% · ${teamOnb.needs_attention_count ?? 0} attention`}
+            icon={CheckSquare}
+            tone="amber"
+            ringPercent={teamOnb.average_progress ?? 0}
+          />
+          <KpiCard
+            label="Team Goals"
+            value={teamGoals.total_goals ?? 0}
+            sub={`${teamGoals.completed_goals ?? 0} completed · ${teamGoals.average_progress ?? 0}% avg`}
+            icon={Target}
+            tone="success"
+            ringPercent={teamGoalRate}
+          />
+          <KpiCard
+            label="Team Friction Signals"
+            value={teamFindings.length}
+            sub={`${teamFriction?.summary?.critical_findings ?? 0} critical · ${teamFriction?.summary?.high_priority ?? 0} high`}
+            icon={Radar}
+            tone={teamFindings.length > 0 ? 'danger' : 'success'}
+            valueColor={teamFindings.length > 0 ? 'var(--status-danger)' : 'var(--status-success)'}
+          />
         </div>
 
-        <div className="surface-card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
-            <h2 style={{ fontSize: '1.15rem' }}>My Team List</h2>
+        <section className="chart-card">
+          <div className="chart-card-header">
+            <div>
+              <h2 className="chart-card-title">My Team Directory</h2>
+              <p className="chart-card-sub">Direct reports assigned under your management chain</p>
+            </div>
             <Link to="/app/employees" className="btn btn-secondary btn-sm">
               <span>View Team Details</span>
               <ArrowRight size={14} />
@@ -221,10 +266,9 @@ export function OverviewPage() {
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>Team Member</th>
-                    <th>Designation</th>
+                    <th>Employee</th>
                     <th>Department</th>
-                    <th>Location</th>
+                    <th>Designation</th>
                     <th>Status</th>
                   </tr>
                 </thead>
@@ -232,14 +276,18 @@ export function OverviewPage() {
                   {teamMembers.map((emp) => (
                     <tr key={emp.id}>
                       <td>
-                        <strong>{emp.full_name}</strong>
-                        <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                          {emp.employee_id} · {emp.email}
+                        <div className="user-cell">
+                          <Avatar name={emp.full_name} size="sm" />
+                          <div>
+                            <div style={{ fontWeight: 600 }}>{emp.full_name}</div>
+                            <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                              {emp.employee_id} · {emp.email}
+                            </div>
+                          </div>
                         </div>
                       </td>
-                      <td>{emp.designation}</td>
                       <td>{emp.department}</td>
-                      <td>{emp.location || '—'}</td>
+                      <td>{emp.designation}</td>
                       <td>
                         <span className={`status-pill ${emp.is_active ? 'status-pill--active' : 'status-pill--neutral'}`}>
                           {emp.status}
@@ -251,36 +299,42 @@ export function OverviewPage() {
               </table>
             </div>
           )}
-        </div>
+        </section>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1.25rem' }}>
-          <div className="surface-card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h2 style={{ fontSize: '1.1rem' }}>Team Onboarding Progress</h2>
+        <div className="editorial-split-grid">
+          <section className="chart-card">
+            <div className="chart-card-header">
+              <div>
+                <h2 className="chart-card-title">Team Onboarding Progress</h2>
+                <p className="chart-card-sub">30-60-90 day completion status</p>
+              </div>
               <Link to="/app/onboarding" className="btn btn-ghost btn-sm">Open</Link>
             </div>
             {teamPlans.length === 0 ? (
               <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)' }}>No active team onboarding plans.</p>
             ) : (
               teamPlans.map((p) => (
-                <div key={p.id} style={{ padding: '0.75rem', borderRadius: 'var(--radius-sm)', background: 'var(--bg-page)', border: '1px solid var(--border-subtle)' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem', fontWeight: 600 }}>
+                <div key={p.id} style={{ padding: '0.75rem 0.9rem', borderRadius: 'var(--radius-sm)', background: 'var(--bg-page)', border: '1px solid var(--border-subtle)', display: 'grid', gap: '0.35rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.86rem', fontWeight: 600 }}>
                     <span>{p.employee_name}</span>
-                    <span>{p.progress}%</span>
+                    <span style={{ fontFamily: 'var(--font-mono)' }}>{p.progress}%</span>
                   </div>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
+                  <div style={{ height: 6, borderRadius: 99, background: 'var(--bg-surface-subtle)', overflow: 'hidden' }}>
+                    <div style={{ width: `${p.progress}%`, height: '100%', background: 'var(--brand-primary)' }} />
+                  </div>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
                     {p.role_title} · {p.status}
                   </div>
                 </div>
               ))
             )}
-          </div>
+          </section>
 
-          <div className="surface-card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <section className="chart-card">
+            <div className="chart-card-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
                 <Radar size={17} color="var(--brand-primary)" />
-                <h2 style={{ fontSize: '1.1rem' }}>Team Friction Signals</h2>
+                <h2 className="chart-card-title">Team Friction Signals</h2>
               </div>
               <Link to="/app/friction-radar" className="btn btn-ghost btn-sm">Triage</Link>
             </div>
@@ -288,93 +342,159 @@ export function OverviewPage() {
               <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)' }}>No open friction signals for your team.</p>
             ) : (
               teamFindings.slice(0, 5).map((f) => (
-                <div key={f.id} style={{ padding: '0.75rem', borderRadius: 'var(--radius-sm)', background: 'var(--bg-page)', border: '1px solid var(--border-subtle)' }}>
+                <div key={f.id} style={{ padding: '0.75rem 0.9rem', borderRadius: 'var(--radius-sm)', background: 'var(--bg-page)', border: '1px solid var(--border-subtle)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', alignItems: 'center' }}>
-                    <strong style={{ fontSize: '0.86rem' }}>{f.title}</strong>
+                    <strong style={{ fontSize: '0.85rem' }}>{f.title}</strong>
                     <span className={`status-pill ${f.severity === 'Critical' ? 'status-pill--critical' : f.severity === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
                       {f.severity}
                     </span>
                   </div>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+                  <div style={{ fontSize: '0.77rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
                     {f.evidence}
                   </div>
                 </div>
               ))
             )}
-          </div>
+          </section>
         </div>
       </>
     );
   }
 
   const { analytics, onboarding, goals, recruitment, friction } = data || {};
+  const hiringTrendCounts = (analytics?.monthly_hiring_trend || []).map((m) => Number(m.count) || 0);
+  const goalRate = goals?.total_goals
+    ? Math.round(((goals.completed_goals || 0) / goals.total_goals) * 100)
+    : 0;
+
   return (
     <>
-      <div className="app-page-header">
-        <div>
-          <h1 className="app-page-title">Workforce Overview</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
-            Live operational metrics from your HumaveliOS database.
-          </p>
-        </div>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={load}>
-          <RefreshCw size={14} />
-          <span>Refresh</span>
-        </button>
-      </div>
+      <PageHeader
+        breadcrumb={['Workspace', 'Overview']}
+        kicker="Executive Command"
+        title="Workforce Overview"
+        description="Live operational intelligence across workforce health, hiring conversion, onboarding, goals and friction risk."
+        actions={
+          <>
+            <Link to="/app/employees" className="btn btn-secondary btn-sm">
+              <Users size={14} />
+              <span>Directory</span>
+            </Link>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => load(true)}>
+              <RefreshCw size={14} />
+              <span>Refresh</span>
+            </button>
+          </>
+        }
+      />
 
       <div className="app-kpi-grid">
-        <div className="app-kpi-card">
-          <div className="kpi-tile-label">Total Employees</div>
-          <div className="kpi-tile-value">{analytics?.total_employees ?? 0}</div>
-          <div className="kpi-tile-sub">
-            {analytics?.active_employees ?? 0} active ({analytics?.active_rate ?? 0}%)
-          </div>
-        </div>
-
-        <div className="app-kpi-card">
-          <div className="kpi-tile-label">Onboarding Plans</div>
-          <div className="kpi-tile-value">{onboarding?.total_plans ?? 0}</div>
-          <div className="kpi-tile-sub">
-            Avg progress {onboarding?.average_progress ?? 0}% · {onboarding?.needs_attention_count ?? 0} attention
-          </div>
-        </div>
-
-        <div className="app-kpi-card">
-          <div className="kpi-tile-label">Open Hiring Pipeline</div>
-          <div className="kpi-tile-value">{recruitment?.open_pipeline ?? 0}</div>
-          <div className="kpi-tile-sub">
-            {recruitment?.total_candidates ?? 0} total · {recruitment?.hired_candidates ?? 0} hired
-          </div>
-        </div>
-
-        <div className="app-kpi-card">
-          <div className="kpi-tile-label">Performance Goals</div>
-          <div className="kpi-tile-value">{goals?.total_goals ?? 0}</div>
-          <div className="kpi-tile-sub">
-            {goals?.completed_goals ?? 0} completed · {goals?.average_progress ?? 0}% avg
-          </div>
-        </div>
-
+        <KpiCard
+          label="Total Employees"
+          value={analytics?.total_employees ?? 0}
+          sub={`${analytics?.active_employees ?? 0} active (${analytics?.active_rate ?? 0}%)`}
+          icon={Users}
+          tone="brand"
+          trend={`${analytics?.recent_joiners_90_days ?? 0} new 90d`}
+          trendTone="success"
+          sparkline={hiringTrendCounts}
+        />
+        <KpiCard
+          label="Onboarding Plans"
+          value={onboarding?.total_plans ?? 0}
+          sub={`Avg progress ${onboarding?.average_progress ?? 0}% · ${onboarding?.needs_attention_count ?? 0} attention`}
+          icon={CheckSquare}
+          tone="amber"
+          ringPercent={onboarding?.average_progress ?? 0}
+        />
+        <KpiCard
+          label="Open Hiring Pipeline"
+          value={recruitment?.open_pipeline ?? 0}
+          sub={`${recruitment?.total_candidates ?? 0} total · ${recruitment?.hired_candidates ?? 0} hired`}
+          icon={Briefcase}
+          tone="brand"
+          trend={`${recruitment?.hire_conversion_rate ?? 0}% conv`}
+          trendTone="info"
+        />
+        <KpiCard
+          label="Performance Goals"
+          value={goals?.total_goals ?? 0}
+          sub={`${goals?.completed_goals ?? 0} completed · ${goals?.average_progress ?? 0}% avg`}
+          icon={Target}
+          tone="success"
+          ringPercent={goalRate}
+        />
         {friction && (
-          <div className="app-kpi-card">
-            <div className="kpi-tile-label">Friction Radar Findings</div>
-            <div className="kpi-tile-value" style={{ color: friction.summary.total_findings > 0 ? 'var(--status-danger)' : 'var(--status-success)' }}>
-              {friction.summary.total_findings}
-            </div>
-            <div className="kpi-tile-sub">
-              {friction.summary.critical_findings} critical · {friction.summary.high_priority} high
-            </div>
-          </div>
+          <KpiCard
+            label="Friction Findings"
+            value={friction.summary.total_findings}
+            sub={`${friction.summary.critical_findings} critical · ${friction.summary.high_priority} high`}
+            icon={Radar}
+            tone={friction.summary.total_findings > 0 ? 'danger' : 'success'}
+            valueColor={friction.summary.total_findings > 0 ? 'var(--status-danger)' : 'var(--status-success)'}
+          />
         )}
       </div>
 
+      <div className="editorial-split-grid">
+        <TrendBarChart
+          title="12-Month Hiring Velocity"
+          subtitle="Recorded joiners by month across departments"
+          data={analytics?.monthly_hiring_trend || []}
+        />
+        <FunnelChart
+          title="Recruitment Funnel Reach"
+          subtitle="Applied-to-Hired active pipeline conversion"
+          stageReach={recruitment?.funnel_intelligence?.stage_reach || {}}
+          stageConversion={recruitment?.funnel_intelligence?.stage_conversion || {}}
+        />
+      </div>
+
+      <div className="editorial-split-grid">
+        <DistributionBars
+          title="Workforce by Department"
+          subtitle="Live headcount distribution"
+          data={analytics?.department_breakdown || {}}
+        />
+
+        {analytics?.insights?.length > 0 && (
+          <section className="chart-card">
+            <div className="chart-card-header">
+              <div>
+                <h2 className="chart-card-title">Workforce Insights</h2>
+                <p className="chart-card-sub">Automated signals derived from live records</p>
+              </div>
+              <Link to="/app/analytics" className="btn btn-ghost btn-sm">
+                <span>Full Analytics</span>
+                <ArrowRight size={13} />
+              </Link>
+            </div>
+            <div style={{ display: 'grid', gap: '0.6rem' }}>
+              {analytics.insights.map((ins, i) => (
+                <div
+                  key={i}
+                  className={`app-alert ${ins.type === 'attention' ? 'app-alert--error' : 'app-alert--info'}`}
+                >
+                  <div>
+                    <strong>{ins.title}:</strong> {ins.message}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+
+      {frictionLoading && !friction && <TableSkeleton rows={3} />}
       {friction && friction.findings.length > 0 && (
-        <div className="surface-card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+        <section className="chart-card">
+          <div className="chart-card-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <Radar size={18} color="var(--brand-primary)" />
-              <h2 style={{ fontSize: '1.15rem' }}>Top Friction Signals</h2>
+              <div>
+                <h2 className="chart-card-title">Top Friction Signals</h2>
+                <p className="chart-card-sub">Highest-priority delays requiring owner follow-up</p>
+              </div>
             </div>
             <Link to="/app/friction-radar" className="btn btn-secondary btn-sm">
               <span>Triage in Friction Radar</span>
@@ -396,8 +516,13 @@ export function OverviewPage() {
                 {friction.findings.slice(0, 5).map((f) => (
                   <tr key={f.id}>
                     <td>
-                      <strong>{f.title}</strong>
-                      <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>{f.evidence}</div>
+                      <div className="user-cell">
+                        <Avatar name={f.subject_name || f.title} size="sm" />
+                        <div>
+                          <strong>{f.title}</strong>
+                          <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{f.evidence}</div>
+                        </div>
+                      </div>
                     </td>
                     <td>
                       <span className={`status-pill ${f.severity === 'Critical' ? 'status-pill--critical' : f.severity === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
@@ -415,23 +540,7 @@ export function OverviewPage() {
               </tbody>
             </table>
           </div>
-        </div>
-      )}
-
-      {analytics?.insights?.length > 0 && (
-        <div className="surface-card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-          <h2 style={{ fontSize: '1.12rem' }}>Workforce Insights</h2>
-          {analytics.insights.map((ins, i) => (
-            <div
-              key={i}
-              className={`app-alert ${ins.type === 'attention' ? 'app-alert--error' : 'app-alert--info'}`}
-            >
-              <div>
-                <strong>{ins.title}:</strong> {ins.message}
-              </div>
-            </div>
-          ))}
-        </div>
+        </section>
       )}
     </>
   );
