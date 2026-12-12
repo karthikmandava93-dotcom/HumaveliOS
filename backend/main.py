@@ -10,6 +10,8 @@ import time
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from perf_observability import PerformanceMiddleware, install_sql_monitor, performance_monitor
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, Field
 from sqlalchemy.orm import Session
@@ -232,7 +234,7 @@ async def authentication_middleware(request, call_next):
 
         allowed = True
 
-    if path.startswith("/audit-logs"):
+    if path.startswith("/audit-logs") or path == "/metrics/performance":
         allowed = role == "admin"
 
     elif path.startswith("/users"):
@@ -310,6 +312,9 @@ async def security_headers_middleware(request, call_next):
     return response
 
 
+install_sql_monitor(engine)
+app.add_middleware(GZipMiddleware, minimum_size=1024)
+app.add_middleware(PerformanceMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -1078,7 +1083,14 @@ def get_linked_employee_id(request: Request, db: Session) -> Optional[int]:
 
 def get_manager_scope(request: Request, db: Session) -> dict:
     """Resolve the current manager's own employee record and direct report IDs."""
-    state_user = getattr(getattr(request, "state", None), "user", {}) or {}
+    state = getattr(request, "state", None)
+    state_user = getattr(state, "user", {}) or {}
+    # Only reuse a read-only scope within this request and this DB session.
+    cacheable = state is not None and getattr(request, "method", None) == "GET"
+    key = (state_user.get("sub"), state_user.get("email"), state_user.get("role"))
+    cached = getattr(state, "_manager_scope_cache", None) if cacheable else None
+    if cached is not None and cached[0] == key and cached[1] is db:
+        return cached[2]
     user_email = str(state_user.get("email", "")).strip().lower()
     own_id = get_linked_employee_id(request, db)
     own_emp = db.query(Employee).filter(Employee.id == own_id).first() if own_id else None
@@ -1106,13 +1118,16 @@ def get_manager_scope(request: Request, db: Session) -> dict:
     if own_emp:
         allowed_ids.add(own_emp.id)
 
-    return {
+    result = {
         "own_employee": own_emp,
         "own_employee_id": own_emp.id if own_emp else None,
         "direct_reports": direct_reports,
         "direct_report_ids": direct_report_ids,
         "allowed_employee_ids": allowed_ids,
     }
+    if cacheable:
+        state._manager_scope_cache = (key, db, result)
+    return result
 
 
 def ensure_manager_employee_access(
@@ -3461,6 +3476,12 @@ def root():
 # ============================================================
 # HEALTH
 # ============================================================
+
+@app.get("/metrics/performance")
+def get_performance_metrics(request: Request):
+    ensure_admin_request(request)
+    return JSONResponse(content=performance_monitor.snapshot(), headers={"Cache-Control": "no-store"})
+
 
 @app.get("/health")
 def health():

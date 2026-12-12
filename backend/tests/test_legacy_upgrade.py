@@ -69,7 +69,13 @@ def test_upgrade_preserves_legacy_records_and_enables_friction(tmp_path):
         upgrade()
         upgrade_rbac()
         upgrade_friction()
+    from migrate_performance import upgrade as upgrade_indexes, INDEXES
+    upgrade_indexes()
+    upgrade_indexes()
     schema = inspect(engine)
+    for name, table, columns in INDEXES:
+        assert any(idx["name"] == name and tuple(idx["column_names"]) == columns
+                   for idx in schema.get_indexes(table)), name
     for table in Base.metadata.sorted_tables:
         assert schema.has_table(table.name), table.name
         assert set(table.columns.keys()) <= {col["name"] for col in schema.get_columns(table.name)}, table.name
@@ -137,6 +143,16 @@ def test_upgrade_preserves_legacy_records_and_enables_friction(tmp_path):
     assert admin_client.get("/users?skip=1&limit=1").json() == users[1:2]
     assert client.get("/users?limit=1").status_code == 403
     assert employee_client.get("/people-friction?summary_only=true").status_code == 403
+    assert client.get("/metrics/performance").status_code == 403
+    assert employee_client.get("/metrics/performance").status_code == 403
+    assert TestClient(app).get("/metrics/performance").status_code == 401
+    metrics = admin_client.get("/metrics/performance")
+    assert metrics.status_code == 200
+    assert metrics.headers["cache-control"] == "no-store"
+    observed = metrics.json()
+    assert observed["total_requests"] > 0 and observed["total_sql_queries"] > 0
+    assert observed["cache"]["ttl_seconds"] == 0
+    assert "legacy-hr@example.com" not in metrics.text
     admin_client.close()
     client.close()
     employee_client.close()
