@@ -113,6 +113,10 @@ class UserEmployeeLinkRequest(BaseModel):
 
 
 class AuditLogResponse(BaseModel):
+    actor_role: Optional[str] = None
+    result: str = "allowed"
+    after: Optional[dict] = None
+    before: Optional[dict] = None
     id: int
     actor_user_id: Optional[int] = None
     actor_email: str
@@ -233,7 +237,10 @@ async def authentication_middleware(request, call_next):
     elif path.startswith("/users"):
         allowed = role == "admin"
 
-    elif path.startswith("/candidates") or path.startswith("/recruitment"):
+    elif path.startswith("/candidates"):
+        allowed = role == "hr"
+
+    elif path.startswith("/recruitment"):
         allowed = role in {"admin", "hr"}
 
     elif path.startswith("/goals"):
@@ -245,6 +252,9 @@ async def authentication_middleware(request, call_next):
             allowed = role in {"admin", "hr", "manager", "employee"}
         else:
             allowed = role in {"admin", "hr", "manager"}
+
+    elif path == "/onboarding/summary":
+        allowed = role in {"admin", "hr", "manager"}
 
     elif path.startswith("/onboarding"):
         if request.method == "GET":
@@ -261,7 +271,7 @@ async def authentication_middleware(request, call_next):
         allowed = role in {"admin", "hr", "manager"}
 
     elif path.startswith("/analytics"):
-        allowed = role in {"admin", "hr"}
+        allowed = role in {"admin", "hr", "manager"}
 
     elif path == "/employees/me":
         allowed = True
@@ -274,11 +284,13 @@ async def authentication_middleware(request, call_next):
 
     elif path.startswith("/employees"):
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
-            allowed = role in {"admin", "hr"}
+            allowed = role == "hr"
         else:
-            allowed = role in {"admin", "hr", "manager"}
+            allowed = role in {"hr", "manager"}
 
     if not allowed:
+        with SessionLocal() as db:
+            log_audit(db, request, "AUTHZ_DENIED", "Authorization", target_type="Route", target_id=path, result="denied")
         return JSONResponse(status_code=403, content={"detail": "Your role does not have access to this resource"})
 
     return await call_next(request)
@@ -902,13 +914,15 @@ def get_audit_logs(
             | (AuditLog.details.ilike(pattern))
         )
 
-    return (
+    rows = (
         query
         .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
         .offset(skip)
         .limit(limit)
         .all()
     )
+    return [dict(id=row.id, actor_user_id=row.actor_user_id, actor_email=row.actor_email, actor_role=row.actor_role, action=row.action, module=row.module, target_type=row.target_type, target_id=row.target_id, details=row.details, created_at=row.created_at, result=row.result, after=parse_audit_json(row.after_data), before=parse_audit_json(row.before_data)) for row in rows]
+
 
 
 # ============================================================
@@ -961,6 +975,9 @@ def log_audit(
     details: str | None = None,
     actor_user_id: int | None = None,
     actor_email: str | None = None,
+    result: str = "allowed",
+    before: dict | None = None,
+    after: dict | None = None,
 ) -> None:
     """Record a non-sensitive activity entry without blocking the main action."""
     state_user = getattr(getattr(request, "state", None), "user", {}) if request else {}
@@ -978,6 +995,10 @@ def log_audit(
             AuditLog(
                 actor_user_id=actor_user_id,
                 actor_email=actor_email,
+                actor_role=state_user.get("role"),
+                result=result,
+                before_data=serialize_audit_json(before),
+                after_data=serialize_audit_json(after),
                 action=action,
                 module=module,
                 target_type=target_type,
@@ -3732,8 +3753,7 @@ def create_employee(
         target_type="Employee",
         target_id=employee.id,
         details=f"Created employee {employee.full_name} ({employee.employee_id})",
-        actor_user_id=None,
-        actor_email="system",
+        after={"employee_id": employee.employee_id},
     )
 
     return employee
@@ -4683,10 +4703,14 @@ def recruitment_summary(db: Session = Depends(get_db)):
 
 @app.get("/analytics/summary")
 def get_analytics_summary(
+    request: Request,
     db: Session = Depends(get_db),
 ):
     """Return workforce KPIs and actionable analytics derived from employee data."""
-    employees = db.query(Employee).order_by(Employee.id).all()
+    query = db.query(Employee).filter(Employee.deleted_at.is_(None))
+    if request.state.user["role"] == "manager":
+        query = query.filter(Employee.id.in_(get_manager_scope(request, db)["direct_report_ids"]))
+    employees = query.order_by(Employee.id).all()
 
     total_employees = len(employees)
     active_employees = sum(1 for employee in employees if employee.is_active)
