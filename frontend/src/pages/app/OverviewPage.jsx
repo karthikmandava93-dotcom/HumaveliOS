@@ -155,7 +155,7 @@ export function OverviewPage() {
     const teamOnb = mw?.team_onboarding_summary || {};
     const teamPlans = mw?.team_onboarding_plans || [];
     const teamFriction = mw?.team_friction;
-    const teamFindings = teamFriction?.findings || [];
+    const teamFindings = (teamFriction?.findings || []).filter(f => f.action?.status !== 'resolved');
 
     return (
       <>
@@ -313,6 +313,7 @@ export function OverviewPage() {
   }
 
   const { analytics, onboarding, goals, recruitment, friction, unavailable } = data || {};
+  const activeFindings = (friction?.findings || []).filter(f => f.action?.status !== 'resolved');
   return (
     <>
       <div className="app-page-header">
@@ -369,9 +370,9 @@ export function OverviewPage() {
 
         {friction && (
           <div className="app-kpi-card">
-            <div className="kpi-tile-label">Friction Radar Findings</div>
-            <div className="kpi-tile-value" style={{ color: friction.summary.total_findings > 0 ? 'var(--status-danger)' : 'var(--status-success)' }}>
-              {friction.summary.total_findings}
+            <div className="kpi-tile-label">Active Friction Findings</div>
+            <div className="kpi-tile-value" style={{ color: activeFindings.length > 0 ? 'var(--status-danger)' : 'var(--status-success)' }}>
+              {activeFindings.length}
             </div>
             <div className="kpi-tile-sub">
               {friction.summary.critical_findings} critical · {friction.summary.high_priority} high
@@ -380,7 +381,7 @@ export function OverviewPage() {
         )}
       </div>
 
-      {friction && friction.findings.length > 0 && (
+      {friction && activeFindings.length > 0 && (
         <div className="surface-card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -404,7 +405,7 @@ export function OverviewPage() {
                 </tr>
               </thead>
               <tbody>
-                {friction.findings.slice(0, 5).map((f) => (
+                {activeFindings.slice(0, 5).map((f) => (
                   <tr key={f.id}>
                     <td>
                       <strong>{f.title}</strong>
