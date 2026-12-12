@@ -180,6 +180,8 @@ export function OnboardingPage() {
         <PersonCell
           name={plan.employee_name}
           subtitle={`${plan.role_title} · ${plan.department} · Mentor: ${plan.mentor_name || 'Unassigned'}`}
+          photoUrl={plan.employee_photo_url}
+          email={plan.employee_email}
         />
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           <StatusBadge label={`${plan.progress}% complete`} tone="info" dot={false} />
@@ -390,7 +392,12 @@ export function OnboardingPage() {
                 return (
                   <tr key={plan.id}>
                     <td>
-                      <PersonCell name={plan.employee_name} subtitle={`${done}/${plan.tasks.length} tasks`} />
+                      <PersonCell
+                        name={plan.employee_name}
+                        subtitle={`${done}/${plan.tasks.length} tasks`}
+                        photoUrl={plan.employee_photo_url}
+                        email={plan.employee_email}
+                      />
                     </td>
                     <td>
                       <div style={{ fontWeight: 500 }}>{plan.role_title}</div>

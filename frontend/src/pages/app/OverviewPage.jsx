@@ -9,8 +9,10 @@ import {
   ShieldCheck,
   Target,
   UserCheck,
+  UserPen,
   Users,
 } from 'lucide-react';
+import { Avatar } from '../../components/workspace/Avatar';
 import {
   AlertBanner,
   LoadingPanel,
@@ -84,74 +86,81 @@ export function OverviewPage() {
       <>
         <PageHeader
           title="My Employee Portal"
-          subtitle="Your personal profile, onboarding progress and assigned performance goals."
+          subtitle="Your professional identity, assigned goals and 30-60-90 onboarding milestones."
           actions={
-            <button type="button" className="btn btn-secondary btn-sm" onClick={load}>
-              <RefreshCw size={13} />
-              <span>Refresh</span>
-            </button>
+            <>
+              <Link to="/app/profile" className="btn btn-secondary btn-sm">
+                <UserPen size={13} />
+                <span>My Profile</span>
+              </Link>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={load}>
+                <RefreshCw size={13} />
+                <span>Refresh</span>
+              </button>
+            </>
           }
         />
 
         {profileError && <AlertBanner tone="info" message={profileError} />}
 
-        {profile && (
-          <div
-            className="surface-card"
-            style={{
-              padding: '1rem 1.15rem',
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-              gap: '1rem',
-              alignItems: 'center',
-            }}
-          >
-            <div>
-              <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '0.35rem' }}>
-                Employee
-              </div>
-              <PersonCell name={profile.full_name} subtitle={profile.employee_id} />
-            </div>
-            <div>
-              <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                Role &amp; Department
-              </div>
-              <div style={{ fontWeight: 600, fontSize: '0.88rem', marginTop: '0.2rem' }}>{profile.designation}</div>
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>{profile.department}</div>
-            </div>
-            <div>
-              <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                Manager
-              </div>
-              <div style={{ fontWeight: 600, fontSize: '0.88rem', marginTop: '0.2rem' }}>
-                {profile.manager || 'Not assigned'}
+        <div className="hv-editorial-split">
+          <div className="hv-editorial-panel">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+              <Avatar
+                src={user?.photo_url || profile?.photo_url}
+                name={profile?.full_name || user?.full_name || user?.email}
+                email={user?.email}
+                size="lg"
+                ring
+              />
+              <div>
+                <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--signal-amber)', fontWeight: 600 }}>
+                  Employee Identity
+                </div>
+                <h2 style={{ fontSize: '1.3rem', marginTop: '0.15rem' }}>
+                  {profile?.full_name || user?.full_name || user?.email}
+                </h2>
+                <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginTop: '0.15rem' }}>
+                  {profile ? `${profile.designation} · ${profile.department}` : user?.designation || 'Team Member'}
+                </div>
               </div>
             </div>
-            <div>
-              <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                Status
-              </div>
-              <div style={{ marginTop: '0.25rem' }}>
-                <StatusBadge label={profile.status} tone={profile.is_active ? 'active' : 'neutral'} />
-              </div>
-            </div>
-          </div>
-        )}
 
-        <div className="app-kpi-grid">
-          <div className="app-kpi-card">
-            <div className="kpi-tile-label">My Goals</div>
-            <div className="kpi-tile-value">{goals ? goals.total_goals : '—'}</div>
-            <div className="kpi-tile-sub">
-              {goals
-                ? `${goals.completed_goals} completed · ${goals.under_review_goals ?? 0} in review · ${goals.average_progress}% avg`
-                : 'No linked goals'}
-            </div>
+            {profile && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '0.85rem', paddingTop: '0.85rem', borderTop: '1px solid var(--border-subtle)', fontSize: '0.82rem' }}>
+                <div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Employee ID</div>
+                  <div style={{ fontWeight: 600, marginTop: '0.15rem' }}>{profile.employee_id}</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Reporting Manager</div>
+                  <div style={{ fontWeight: 600, marginTop: '0.15rem' }}>{profile.manager || 'Not assigned'}</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Status</div>
+                  <div style={{ marginTop: '0.2rem' }}>
+                    <StatusBadge label={profile.status} tone={profile.is_active ? 'active' : 'neutral'} />
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
-          <div className="app-kpi-card">
-            <div className="kpi-tile-label">Onboarding Progress</div>
-            <div className="kpi-tile-value">{onboarding ? `${onboarding.progress}%` : '—'}</div>
-            <div className="kpi-tile-sub">{onboarding ? onboarding.status : 'No active onboarding plan'}</div>
+
+          <div className="app-kpi-grid" style={{ gridTemplateColumns: '1fr' }}>
+            <div className="app-kpi-card">
+              <div className="kpi-tile-label">My Assigned Goals</div>
+              <div className="kpi-tile-value">{goals ? goals.total_goals : '—'}</div>
+              <div className="kpi-tile-sub">
+                {goals
+                  ? `${goals.completed_goals} completed · ${goals.under_review_goals ?? 0} under review · ${goals.average_progress}% avg`
+                  : 'No linked goals'}
+              </div>
+            </div>
+            <div className="app-kpi-card">
+              <div className="kpi-tile-label">Onboarding Progress</div>
+              <div className="kpi-tile-value">{onboarding ? `${onboarding.progress}%` : '—'}</div>
+              <div className="kpi-tile-sub">{onboarding ? onboarding.status : 'No active onboarding plan'}</div>
+            </div>
           </div>
         </div>
 
@@ -160,7 +169,7 @@ export function OverviewPage() {
             to="/app/goals"
             className="surface-card"
             style={{
-              padding: '1rem 1.15rem',
+              padding: '1.05rem 1.2rem',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
@@ -172,7 +181,7 @@ export function OverviewPage() {
                 <Target size={15} color="var(--brand-primary)" />
               </span>
               <div>
-                <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>My Goals</div>
+                <div style={{ fontWeight: 600, fontSize: '0.92rem' }}>My Goals</div>
                 <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
                   View assigned objectives &amp; current status
                 </div>
@@ -185,7 +194,7 @@ export function OverviewPage() {
             to="/app/onboarding"
             className="surface-card"
             style={{
-              padding: '1rem 1.15rem',
+              padding: '1.05rem 1.2rem',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
@@ -197,7 +206,7 @@ export function OverviewPage() {
                 <CheckSquare size={15} color="var(--brand-primary)" />
               </span>
               <div>
-                <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>My Onboarding</div>
+                <div style={{ fontWeight: 600, fontSize: '0.92rem' }}>My Onboarding</div>
                 <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
                   Track 30-60-90 day milestones &amp; tasks
                 </div>
@@ -302,7 +311,12 @@ export function OverviewPage() {
                   {teamMembers.map((emp) => (
                     <tr key={emp.id}>
                       <td>
-                        <PersonCell name={emp.full_name} subtitle={`${emp.employee_id} · ${emp.email}`} />
+                        <PersonCell
+                          name={emp.full_name}
+                          subtitle={`${emp.employee_id} · ${emp.email}`}
+                          photoUrl={emp.photo_url}
+                          email={emp.email}
+                        />
                       </td>
                       <td>{emp.designation}</td>
                       <td>{emp.department}</td>
@@ -319,7 +333,7 @@ export function OverviewPage() {
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1rem' }}>
-          <div className="surface-card" style={{ padding: '1rem 1.1rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+          <div className="surface-card" style={{ padding: '1.1rem 1.2rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h2 style={{ fontSize: '0.98rem', fontWeight: 600 }}>Team Onboarding Progress</h2>
               <Link to="/app/onboarding" className="btn btn-ghost btn-sm">Open</Link>
@@ -337,19 +351,16 @@ export function OverviewPage() {
                     border: '1px solid var(--border-subtle)',
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', fontWeight: 600 }}>
-                    <span>{p.employee_name}</span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', fontWeight: 600, alignItems: 'center' }}>
+                    <PersonCell name={p.employee_name} subtitle={`${p.role_title} · ${p.status}`} photoUrl={p.employee_photo_url} />
                     <span style={{ fontFamily: 'var(--font-mono)' }}>{p.progress}%</span>
-                  </div>
-                  <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                    {p.role_title} · {p.status}
                   </div>
                 </div>
               ))
             )}
           </div>
 
-          <div className="surface-card" style={{ padding: '1rem 1.1rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+          <div className="surface-card" style={{ padding: '1.1rem 1.2rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
                 <Radar size={15} color="var(--brand-primary)" />
@@ -393,63 +404,102 @@ export function OverviewPage() {
   return (
     <>
       <PageHeader
-        title="Workforce Overview"
-        subtitle="Live operational metrics, hiring throughput, onboarding velocity and friction alerts."
+        title={role === 'admin' ? 'Admin Control Overview' : 'HR Operations Overview'}
+        subtitle="Executive command across workforce health, hiring momentum, onboarding and Friction Radar."
         actions={
-          <button type="button" className="btn btn-secondary btn-sm" onClick={load}>
-            <RefreshCw size={13} />
-            <span>Refresh</span>
-          </button>
+          <>
+            <Link to="/app/profile" className="btn btn-secondary btn-sm">
+              <UserPen size={13} />
+              <span>My Profile</span>
+            </Link>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={load}>
+              <RefreshCw size={13} />
+              <span>Refresh</span>
+            </button>
+          </>
         }
       />
 
-      <div className="app-kpi-grid">
-        <div className="app-kpi-card">
-          <div className="kpi-tile-label">Total Employees</div>
-          <div className="kpi-tile-value">{analytics?.total_employees ?? 0}</div>
-          <div className="kpi-tile-sub">
-            {analytics?.active_employees ?? 0} active ({analytics?.active_rate ?? 0}%)
+      <div className="hv-editorial-split">
+        <div className="hv-editorial-panel">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.9rem' }}>
+              <Avatar
+                src={user?.photo_url}
+                name={user?.full_name || user?.email}
+                email={user?.email}
+                size="lg"
+                ring
+              />
+              <div>
+                <div style={{ fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--signal-amber)', fontWeight: 600 }}>
+                  {role === 'admin' ? 'System Administrator' : 'People Operations Lead'}
+                </div>
+                <h2 style={{ fontSize: '1.22rem', marginTop: '0.15rem' }}>
+                  {user?.full_name || user?.email}
+                </h2>
+                <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                  {user?.designation || `${role.toUpperCase()} Workspace`}
+                </div>
+              </div>
+            </div>
+            <StatusBadge
+              label={friction?.summary?.total_findings > 0 ? `${friction.summary.total_findings} friction signals` : 'Operations healthy'}
+              tone={friction?.summary?.total_findings > 0 ? 'warning' : 'success'}
+            />
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.75rem', paddingTop: '0.85rem', borderTop: '1px solid var(--border-subtle)' }}>
+            <div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Active Workforce</div>
+              <div style={{ fontSize: '1.35rem', fontWeight: 700, fontFamily: 'var(--font-display)' }}>
+                {analytics?.active_employees ?? 0}
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}> / {analytics?.total_employees ?? 0}</span>
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Hiring Pipeline</div>
+              <div style={{ fontSize: '1.35rem', fontWeight: 700, fontFamily: 'var(--font-display)' }}>
+                {recruitment?.open_pipeline ?? 0}
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}> open</span>
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Goals Avg Progress</div>
+              <div style={{ fontSize: '1.35rem', fontWeight: 700, fontFamily: 'var(--font-display)', color: 'var(--brand-primary)' }}>
+                {goals?.average_progress ?? 0}%
+              </div>
+            </div>
           </div>
         </div>
 
-        <div className="app-kpi-card">
-          <div className="kpi-tile-label">Onboarding Plans</div>
-          <div className="kpi-tile-value">{onboarding?.total_plans ?? 0}</div>
-          <div className="kpi-tile-sub">
-            Avg {onboarding?.average_progress ?? 0}% · {onboarding?.needs_attention_count ?? 0} attention
-          </div>
-        </div>
-
-        <div className="app-kpi-card">
-          <div className="kpi-tile-label">Open Hiring Pipeline</div>
-          <div className="kpi-tile-value">{recruitment?.open_pipeline ?? 0}</div>
-          <div className="kpi-tile-sub">
-            {recruitment?.total_candidates ?? 0} total · {recruitment?.hired_candidates ?? 0} hired
-          </div>
-        </div>
-
-        <div className="app-kpi-card">
-          <div className="kpi-tile-label">Performance Goals</div>
-          <div className="kpi-tile-value">{goals?.total_goals ?? 0}</div>
-          <div className="kpi-tile-sub">
-            {goals?.completed_goals ?? 0} completed · {goals?.average_progress ?? 0}% avg
-          </div>
-        </div>
-
-        {friction && (
+        <div className="app-kpi-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
           <div className="app-kpi-card">
-            <div className="kpi-tile-label">Friction Signals</div>
+            <div className="kpi-tile-label">Onboarding</div>
+            <div className="kpi-tile-value">{onboarding?.total_plans ?? 0}</div>
+            <div className="kpi-tile-sub">{onboarding?.average_progress ?? 0}% avg</div>
+          </div>
+          <div className="app-kpi-card">
+            <div className="kpi-tile-label">Total Goals</div>
+            <div className="kpi-tile-value">{goals?.total_goals ?? 0}</div>
+            <div className="kpi-tile-sub">{goals?.completed_goals ?? 0} completed</div>
+          </div>
+          <div className="app-kpi-card">
+            <div className="kpi-tile-label">Candidates</div>
+            <div className="kpi-tile-value">{recruitment?.total_candidates ?? 0}</div>
+            <div className="kpi-tile-sub">{recruitment?.hired_candidates ?? 0} hired</div>
+          </div>
+          <div className="app-kpi-card">
+            <div className="kpi-tile-label">Friction</div>
             <div
               className="kpi-tile-value"
-              style={{ color: friction.summary.total_findings > 0 ? 'var(--status-danger)' : 'var(--status-success)' }}
+              style={{ color: friction?.summary?.total_findings > 0 ? 'var(--status-danger)' : 'var(--status-success)' }}
             >
-              {friction.summary.total_findings}
+              {friction?.summary?.total_findings ?? 0}
             </div>
-            <div className="kpi-tile-sub">
-              {friction.summary.critical_findings} critical · {friction.summary.high_priority} high
-            </div>
+            <div className="kpi-tile-sub">{friction?.summary?.critical_findings ?? 0} critical</div>
           </div>
-        )}
+        </div>
       </div>
 
       {friction && friction.findings.length > 0 && (
@@ -506,9 +556,9 @@ export function OverviewPage() {
       )}
 
       {analytics?.insights?.length > 0 && (
-        <div className="surface-card" style={{ padding: '1rem 1.15rem', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+        <div className="surface-card" style={{ padding: '1.1rem 1.2rem', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-            <ShieldCheck size={15} color="var(--brand-primary)" />
+            <ShieldCheck size={15} color="var(--signal-amber)" />
             <h2 style={{ fontSize: '0.98rem', fontWeight: 600 }}>Workforce Insights</h2>
           </div>
           {analytics.insights.map((ins, i) => (

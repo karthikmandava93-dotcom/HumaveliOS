@@ -99,51 +99,56 @@
 }
 
 [data-theme='dark'] {
-  --bg-page: #0B0C18;
-  --bg-surface: #13152A;
-  --bg-surface-elevated: rgba(22, 25, 48, 0.88);
-  --bg-surface-subtle: #1A1D36;
-  --bg-lavender: #221F44;
-  --bg-lavender-soft: rgba(118, 86, 216, 0.14);
-  --bg-glass: rgba(19, 21, 42, 0.72);
-  --bg-glass-strong: rgba(24, 27, 52, 0.92);
-  --bg-nav-scrolled: rgba(11, 12, 24, 0.84);
-  --bg-dark-band: #080913;
+  /* Core Palette — Cinematic Charcoal & Layered Graphite */
+  --bg-page: #07070B;
+  --bg-surface: #0E0F16;
+  --bg-surface-elevated: rgba(19, 20, 29, 0.9);
+  --bg-surface-subtle: #151621;
+  --bg-lavender: #1D1A34;
+  --bg-lavender-soft: rgba(147, 120, 238, 0.14);
+  --bg-glass: rgba(14, 15, 22, 0.78);
+  --bg-glass-strong: rgba(20, 21, 31, 0.94);
+  --bg-nav-scrolled: rgba(7, 7, 11, 0.86);
+  --bg-dark-band: #040407;
 
+  /* Ink & Typography Colors */
   --text-primary: #F3F2F8;
-  --text-secondary: #B9B7CA;
-  --text-muted: #8E8CA6;
-  --text-inverse: #11132F;
-  --text-inverse-muted: rgba(17, 19, 47, 0.72);
+  --text-secondary: #A9A8BE;
+  --text-muted: #76758E;
+  --text-inverse: #0B0C14;
+  --text-inverse-muted: rgba(11, 12, 20, 0.72);
 
+  /* Brand & Warm Amber Atmospheric Accents */
   --brand-primary: #9378EE;
-  --brand-primary-hover: #A690F4;
-  --brand-primary-soft: rgba(147, 120, 238, 0.16);
-  --brand-primary-border: rgba(147, 120, 238, 0.36);
-  --signal-amber: #F0C265;
-  --signal-amber-ink: #FAD88E;
-  --signal-amber-soft: rgba(240, 194, 101, 0.16);
+  --brand-primary-hover: #A891F5;
+  --brand-primary-soft: rgba(147, 120, 238, 0.14);
+  --brand-primary-border: rgba(147, 120, 238, 0.34);
+  --signal-amber: #E8B85A;
+  --signal-amber-ink: #F7D488;
+  --signal-amber-soft: rgba(232, 184, 90, 0.13);
 
-  --border-subtle: #242744;
-  --border-strong: #34385D;
-  --border-glass: rgba(255, 255, 255, 0.08);
+  /* Fine Borders & Surface Separation */
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --border-glass: rgba(255, 255, 255, 0.09);
 
+  /* Semantic Status Indicators */
   --status-success: #45C48B;
-  --status-success-bg: rgba(69, 196, 139, 0.14);
-  --status-warning: #F0C265;
-  --status-warning-bg: rgba(240, 194, 101, 0.15);
-  --status-danger: #F27588;
-  --status-danger-bg: rgba(242, 117, 136, 0.15);
-  --status-info: #B7A5F7;
-  --status-info-bg: rgba(147, 120, 238, 0.18);
-  --status-neutral: #B9B7CA;
-  --status-neutral-bg: rgba(185, 183, 202, 0.14);
+  --status-success-bg: rgba(69, 196, 139, 0.13);
+  --status-warning: #E8B85A;
+  --status-warning-bg: rgba(232, 184, 90, 0.14);
+  --status-danger: #F06A7E;
+  --status-danger-bg: rgba(240, 106, 126, 0.14);
+  --status-info: #A993F7;
+  --status-info-bg: rgba(147, 120, 238, 0.16);
+  --status-neutral: #A9A8BE;
+  --status-neutral-bg: rgba(169, 168, 190, 0.12);
 
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.4);
-  --shadow-md: 0 16px 40px rgba(0, 0, 0, 0.48);
-  --shadow-lg: 0 30px 72px rgba(0, 0, 0, 0.62);
-  --shadow-glow: 0 16px 44px rgba(147, 120, 238, 0.25);
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --shadow-sm: 0 6px 20px rgba(0, 0, 0, 0.45);
+  --shadow-md: 0 18px 46px rgba(0, 0, 0, 0.56);
+  --shadow-lg: 0 32px 76px rgba(0, 0, 0, 0.68);
+  --shadow-glow: 0 14px 40px rgba(147, 120, 238, 0.22);
 
   color-scheme: dark;
 }

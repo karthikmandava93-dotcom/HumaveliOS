@@ -8,6 +8,7 @@ const AuthContext = createContext({
   login: async () => {},
   logout: async () => {},
   refreshUser: async () => {},
+  updateUserPatch: () => {},
 });
 
 export function AuthProvider({ children }) {
@@ -48,8 +49,12 @@ export function AuthProvider({ children }) {
     setStoredToken(res.access_token);
     setUser({
       sub: String(res.user.id),
+      id: res.user.id,
       email: res.user.email,
       role: res.user.role,
+      full_name: res.user.full_name,
+      designation: res.user.designation,
+      photo_url: res.user.photo_url || null,
     });
     return res.user;
   }, []);
@@ -67,6 +72,10 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
+  const updateUserPatch = useCallback((patch) => {
+    setUser((prev) => (prev ? { ...prev, ...patch } : prev));
+  }, []);
+
   const value = useMemo(
     () => ({
       user,
@@ -75,8 +84,9 @@ export function AuthProvider({ children }) {
       login,
       logout,
       refreshUser,
+      updateUserPatch,
     }),
-    [user, loading, login, logout, refreshUser]
+    [user, loading, login, logout, refreshUser, updateUserPatch]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -1,6 +1,18 @@
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
 const TOKEN_KEY = 'humavelios_access_token';
 
+export function resolveApiUrl(path) {
+  if (!path) return '';
+  if (/^https?:\/\//i.test(path) || path.startsWith('blob:') || path.startsWith('data:')) {
+    return path;
+  }
+  const normalized = path.startsWith('/') ? path : `/${path}`;
+  if (normalized.startsWith(`${API_BASE}/`) || normalized === API_BASE) {
+    return normalized;
+  }
+  return `${API_BASE}${normalized}`;
+}
+
 export function getStoredToken() {
   try {
     return window.sessionStorage.getItem(TOKEN_KEY) || window.localStorage.getItem(TOKEN_KEY) || '';
@@ -48,7 +60,8 @@ export async function apiRequest(path, { method = 'GET', body, auth = true, sign
     Accept: 'application/json',
   };
 
-  if (body !== undefined) {
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
+  if (body !== undefined && !isFormData) {
     headers['Content-Type'] = 'application/json';
   }
 
@@ -61,10 +74,10 @@ export async function apiRequest(path, { method = 'GET', body, auth = true, sign
 
   let response;
   try {
-    response = await fetch(`${API_BASE}${path.startsWith('/') ? path : `/${path}`}`, {
+    response = await fetch(resolveApiUrl(path), {
       method,
       headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: body !== undefined ? (isFormData ? body : JSON.stringify(body)) : undefined,
       signal,
     });
   } catch (err) {

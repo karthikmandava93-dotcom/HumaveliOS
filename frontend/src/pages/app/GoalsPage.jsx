@@ -566,6 +566,7 @@ export function GoalsPage() {
                       <PersonCell
                         name={g.employee_name || resolveEmployeeLabel(g)}
                         subtitle={g.employee_code || undefined}
+                        photoUrl={g.employee_photo_url}
                       />
                     </td>
                   )}

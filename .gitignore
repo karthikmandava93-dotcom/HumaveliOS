@@ -2,6 +2,7 @@
 backend-venv/
 __pycache__/
 *.pyc
+backend/uploads/
 
 # Environment files
 .env

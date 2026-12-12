@@ -32,7 +32,7 @@ jobs:
           pip install -r backend/requirements.txt -r backend/requirements-dev.txt
 
       - name: Run backend tests
-        run: pytest backend/tests/test_goals_rbac_and_status.py -v
+        run: pytest backend/tests/test_goals_rbac_and_status.py backend/tests/test_profiles_and_photos.py -v
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

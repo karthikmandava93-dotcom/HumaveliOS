@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Activity,
   AtSign,
   Calendar,
+  ExternalLink,
   FileClock,
   Plus,
   Shield,
@@ -249,7 +251,12 @@ export function AdminPage() {
                 {filteredUsers.map((u) => (
                   <tr key={u.id}>
                     <td>
-                      <PersonCell name={u.email} subtitle={u.employee_name ? `Linked: ${u.employee_name}` : undefined} />
+                      <PersonCell
+                        name={u.full_name || u.email}
+                        subtitle={u.employee_name ? `${u.email} · ${u.employee_name}` : u.email}
+                        photoUrl={u.photo_url}
+                        email={u.email}
+                      />
                     </td>
                     <td style={{ textTransform: 'capitalize', fontWeight: 500 }}>{u.role}</td>
                     <td style={{ color: 'var(--text-secondary)' }}>{u.employee_name || '—'}</td>
@@ -264,6 +271,14 @@ export function AdminPage() {
                     </td>
                     <td>
                       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.3rem' }}>
+                        <Link
+                          to={`/app/profile/users/${u.id}`}
+                          className="ws-icon-btn ws-icon-btn--ghost"
+                          title="View user profile"
+                          aria-label={`View profile for ${u.email}`}
+                        >
+                          <ExternalLink size={14} />
+                        </Link>
                         <button
                           type="button"
                           className="ws-icon-btn ws-icon-btn--ghost"
@@ -314,7 +329,9 @@ export function AdminPage() {
                   <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.77rem', whiteSpace: 'nowrap', color: 'var(--text-secondary)' }}>
                     {String(l.created_at).slice(0, 19).replace('T', ' ')}
                   </td>
-                  <td style={{ fontWeight: 500 }}>{l.actor_email}</td>
+                  <td>
+                    <PersonCell name={l.actor_email} photoUrl={l.actor_photo_url} email={l.actor_email} />
+                  </td>
                   <td>
                     <StatusBadge label={l.action} tone="info" dot={false} />
                   </td>

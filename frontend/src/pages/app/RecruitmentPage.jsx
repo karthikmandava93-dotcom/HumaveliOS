@@ -90,6 +90,8 @@ export function RecruitmentPage() {
   const [form, setForm] = useState(EMPTY_CANDIDATE);
   const [saving, setSaving] = useState(false);
   const [selectedCandidate, setSelectedCandidate] = useState(null);
+  const [candSchedule, setCandSchedule] = useState({ interview_date: '', offer_date: '', notes: '' });
+  const [scheduleSaving, setScheduleSaving] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -104,7 +106,17 @@ export function RecruitmentPage() {
       ]);
       setCandidates(list);
       setSummary(sum);
-      setSelectedCandidate((prev) => (prev ? list.find((c) => c.id === prev.id) || null : null));
+      setSelectedCandidate((prev) => {
+        const next = prev ? list.find((c) => c.id === prev.id) || null : null;
+        if (next) {
+          setCandSchedule({
+            interview_date: next.interview_date ? String(next.interview_date).slice(0, 10) : '',
+            offer_date: next.offer_date ? String(next.offer_date).slice(0, 10) : '',
+            notes: next.notes || '',
+          });
+        }
+        return next;
+      });
     } catch (err) {
       setError(err.message || 'Could not load recruitment pipeline.');
     } finally {
@@ -188,6 +200,49 @@ export function RecruitmentPage() {
       await loadData();
     } catch (err) {
       setError(err.message || 'Could not update candidate stage.');
+    }
+  };
+
+  const openCandidateDrawer = (cand) => {
+    setSelectedCandidate(cand);
+    setCandSchedule({
+      interview_date: cand.interview_date ? String(cand.interview_date).slice(0, 10) : '',
+      offer_date: cand.offer_date ? String(cand.offer_date).slice(0, 10) : '',
+      notes: cand.notes || '',
+    });
+  };
+
+  const handleSaveSchedule = async (e) => {
+    e.preventDefault();
+    if (!selectedCandidate) return;
+    setScheduleSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      await apiRequest(`/candidates/${selectedCandidate.id}`, {
+        method: 'PUT',
+        body: {
+          candidate_id: selectedCandidate.candidate_id,
+          full_name: selectedCandidate.full_name,
+          email: selectedCandidate.email,
+          role: selectedCandidate.role,
+          department: selectedCandidate.department,
+          source: selectedCandidate.source,
+          stage: selectedCandidate.stage,
+          applied_date: String(selectedCandidate.applied_date).slice(0, 10),
+          interview_date: candSchedule.interview_date || null,
+          offer_date: candSchedule.offer_date || null,
+          hired_date: selectedCandidate.hired_date ? String(selectedCandidate.hired_date).slice(0, 10) : null,
+          recruiter: selectedCandidate.recruiter,
+          notes: candSchedule.notes.trim() || null,
+        },
+      });
+      setNotice(`Saved timeline & notes for ${selectedCandidate.full_name}.`);
+      await loadData();
+    } catch (err) {
+      setError(err.message || 'Could not update candidate schedule.');
+    } finally {
+      setScheduleSaving(false);
     }
   };
 
@@ -379,7 +434,7 @@ export function RecruitmentPage() {
                         <button
                           type="button"
                           className="ws-icon-btn ws-icon-btn--ghost"
-                          onClick={() => setSelectedCandidate(c)}
+                          onClick={() => openCandidateDrawer(c)}
                           title="View details"
                         >
                           <Eye size={14} />
@@ -406,7 +461,7 @@ export function RecruitmentPage() {
                   <button
                     type="button"
                     className="ws-icon-btn ws-icon-btn--ghost"
-                    onClick={() => setSelectedCandidate(c)}
+                    onClick={() => openCandidateDrawer(c)}
                     title="View details"
                   >
                     <Eye size={14} />
@@ -469,7 +524,7 @@ export function RecruitmentPage() {
                       <button
                         type="button"
                         className="ws-icon-btn ws-icon-btn--ghost"
-                        onClick={() => setSelectedCandidate(c)}
+                        onClick={() => openCandidateDrawer(c)}
                         title="View details"
                         aria-label={`View ${c.full_name}`}
                       >
@@ -548,21 +603,54 @@ export function RecruitmentPage() {
               </select>
             </div>
 
-            <div
+            <form
+              onSubmit={handleSaveSchedule}
               style={{
-                padding: '0.8rem 0.9rem',
-                borderRadius: 8,
-                background: 'var(--bg-page)',
-                border: '1px solid var(--border-subtle)',
-                fontSize: '0.84rem',
-                color: 'var(--text-secondary)',
+                paddingTop: '0.85rem',
+                borderTop: '1px solid var(--border-subtle)',
+                display: 'grid',
+                gap: '0.8rem',
               }}
             >
-              <strong style={{ display: 'block', marginBottom: '0.25rem', color: 'var(--text-primary)', fontSize: '0.78rem' }}>
-                Notes
-              </strong>
-              {selectedCandidate.notes || 'No candidate notes recorded.'}
-            </div>
+              <div style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Interview &amp; Offer Timeline
+              </div>
+              <div className="form-grid-2">
+                <div className="form-field">
+                  <label className="form-label">Interview Date</label>
+                  <input
+                    type="date"
+                    className="form-input"
+                    value={candSchedule.interview_date}
+                    onChange={(e) => setCandSchedule((s) => ({ ...s, interview_date: e.target.value }))}
+                  />
+                </div>
+                <div className="form-field">
+                  <label className="form-label">Offer Date</label>
+                  <input
+                    type="date"
+                    className="form-input"
+                    value={candSchedule.offer_date}
+                    onChange={(e) => setCandSchedule((s) => ({ ...s, offer_date: e.target.value }))}
+                  />
+                </div>
+              </div>
+              <div className="form-field">
+                <label className="form-label">Evaluation Notes</label>
+                <textarea
+                  rows={3}
+                  className="form-textarea"
+                  placeholder="Interview panel feedback, availability, compensation expectations..."
+                  value={candSchedule.notes}
+                  onChange={(e) => setCandSchedule((s) => ({ ...s, notes: e.target.value }))}
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={scheduleSaving}>
+                  {scheduleSaving ? 'Saving...' : 'Save Timeline & Notes'}
+                </button>
+              </div>
+            </form>
           </>
         )}
       </Drawer>

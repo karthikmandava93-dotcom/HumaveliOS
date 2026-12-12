@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Briefcase,
   Building2,
   Calendar,
   Edit3,
+  ExternalLink,
   Eye,
   GitBranch,
   Plus,
@@ -11,6 +13,7 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
+import { Avatar } from '../../components/workspace/Avatar';
 import {
   AlertBanner,
   Drawer,
@@ -337,7 +340,7 @@ export function EmployeesPage() {
               {items.map((emp) => (
                 <div key={emp.id} className="ws-board-card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', alignItems: 'flex-start' }}>
-                    <PersonCell name={emp.full_name} subtitle={emp.designation} />
+                    <PersonCell name={emp.full_name} subtitle={emp.designation} photoUrl={emp.photo_url} email={emp.email} />
                     <StatusBadge label={emp.status} tone={emp.is_active ? 'active' : 'neutral'} />
                   </div>
                   <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
@@ -365,7 +368,7 @@ export function EmployeesPage() {
         <div className="ws-list-stack">
           {filteredEmployees.map((emp) => (
             <div key={emp.id} className="ws-list-row">
-              <PersonCell name={emp.full_name} subtitle={`${emp.employee_id} · ${emp.email}`} />
+              <PersonCell name={emp.full_name} subtitle={`${emp.employee_id} · ${emp.email}`} photoUrl={emp.photo_url} email={emp.email} />
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
                 <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
                   {emp.designation} · {emp.department}
@@ -419,7 +422,7 @@ export function EmployeesPage() {
               {filteredEmployees.map((emp) => (
                 <tr key={emp.id}>
                   <td>
-                    <PersonCell name={emp.full_name} subtitle={`${emp.employee_id} · ${emp.email}`} />
+                    <PersonCell name={emp.full_name} subtitle={`${emp.employee_id} · ${emp.email}`} photoUrl={emp.photo_url} email={emp.email} />
                   </td>
                   <td>{emp.department}</td>
                   <td>{emp.designation}</td>
@@ -498,6 +501,10 @@ export function EmployeesPage() {
         footer={
           detailEmp && (
             <>
+              <Link to={`/app/profile/employees/${detailEmp.id}`} className="btn btn-secondary btn-sm">
+                <ExternalLink size={13} />
+                <span>Full Profile</span>
+              </Link>
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => openLifecycle(detailEmp)}>
                 <GitBranch size={13} />
                 <span>Lifecycle</span>
@@ -521,30 +528,41 @@ export function EmployeesPage() {
         }
       >
         {detailEmp && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.9rem', fontSize: '0.84rem' }}>
-            <div>
-              <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Department</div>
-              <div style={{ fontWeight: 600, marginTop: '0.2rem' }}>{detailEmp.department}</div>
+          <div style={{ display: 'grid', gap: '1rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.9rem', paddingBottom: '0.85rem', borderBottom: '1px solid var(--border-subtle)' }}>
+              <Avatar src={detailEmp.photo_url} name={detailEmp.full_name} email={detailEmp.email} size="lg" ring />
+              <div>
+                <div style={{ fontWeight: 600, fontSize: '1rem' }}>{detailEmp.full_name}</div>
+                <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                  {detailEmp.designation} · {detailEmp.department}
+                </div>
+              </div>
             </div>
-            <div>
-              <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Designation</div>
-              <div style={{ fontWeight: 600, marginTop: '0.2rem' }}>{detailEmp.designation}</div>
-            </div>
-            <div>
-              <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Manager</div>
-              <div style={{ fontWeight: 600, marginTop: '0.2rem' }}>{detailEmp.manager || '—'}</div>
-            </div>
-            <div>
-              <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Location</div>
-              <div style={{ fontWeight: 600, marginTop: '0.2rem' }}>{detailEmp.location || '—'}</div>
-            </div>
-            <div>
-              <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Date Joined</div>
-              <div style={{ fontWeight: 600, marginTop: '0.2rem' }}>{String(detailEmp.date_of_joining).slice(0, 10)}</div>
-            </div>
-            <div>
-              <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Skills</div>
-              <div style={{ fontWeight: 500, marginTop: '0.2rem' }}>{detailEmp.skills || '—'}</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.9rem', fontSize: '0.84rem' }}>
+              <div>
+                <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Department</div>
+                <div style={{ fontWeight: 600, marginTop: '0.2rem' }}>{detailEmp.department}</div>
+              </div>
+              <div>
+                <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Designation</div>
+                <div style={{ fontWeight: 600, marginTop: '0.2rem' }}>{detailEmp.designation}</div>
+              </div>
+              <div>
+                <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Manager</div>
+                <div style={{ fontWeight: 600, marginTop: '0.2rem' }}>{detailEmp.manager || '—'}</div>
+              </div>
+              <div>
+                <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Location</div>
+                <div style={{ fontWeight: 600, marginTop: '0.2rem' }}>{detailEmp.location || '—'}</div>
+              </div>
+              <div>
+                <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Date Joined</div>
+                <div style={{ fontWeight: 600, marginTop: '0.2rem' }}>{String(detailEmp.date_of_joining).slice(0, 10)}</div>
+              </div>
+              <div>
+                <div className="kpi-tile-label" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Skills</div>
+                <div style={{ fontWeight: 500, marginTop: '0.2rem' }}>{detailEmp.skills || '—'}</div>
+              </div>
             </div>
           </div>
         )}

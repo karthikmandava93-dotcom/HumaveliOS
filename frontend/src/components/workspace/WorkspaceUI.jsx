@@ -9,6 +9,7 @@ import {
   Table2,
   X,
 } from 'lucide-react';
+import { Avatar } from './Avatar';
 
 export function getInitials(nameOrEmail = '') {
   const clean = String(nameOrEmail).trim();
@@ -127,12 +128,10 @@ export function StatusBadge({ label, tone = 'neutral', dot = true }) {
   );
 }
 
-export function PersonCell({ name, subtitle }) {
+export function PersonCell({ name, subtitle, photoUrl, email }) {
   return (
     <div className="ws-person-cell">
-      <span className="ws-avatar ws-avatar--sm" aria-hidden="true">
-        {getInitials(name || subtitle)}
-      </span>
+      <Avatar src={photoUrl} name={name} email={email || subtitle} size="sm" />
       <div style={{ minWidth: 0 }}>
         <div className="ws-person-name">{name}</div>
         {subtitle && <div className="ws-person-meta">{subtitle}</div>}
