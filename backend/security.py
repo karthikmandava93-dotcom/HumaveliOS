@@ -199,14 +199,11 @@ def revoke_all_user_sessions(db: Session, user_id: int) -> int:
 
 
 def extract_request_token(request: Request) -> str | None:
-    cookie_token = request.cookies.get(AUTH_COOKIE_NAME)
-    if cookie_token and cookie_token.strip():
-        return cookie_token.strip()
     authorization = request.headers.get("Authorization", "")
     if authorization.lower().startswith("bearer "):
-        token = authorization.split(" ", 1)[1].strip()
-        return token or None
-    return None
+        return authorization.split(" ", 1)[1].strip() or None
+    cookie_token = request.cookies.get(AUTH_COOKIE_NAME)
+    return cookie_token.strip() if cookie_token else None
 
 
 def sanitize_audit_payload(value: Any) -> Any:
