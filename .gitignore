@@ -42,3 +42,10 @@ frontend/dist/
 *.bak
 *.bak.*
 *.zip
+.env*
+
+.vercel/
+*.bak
+*.db
+*.db-*
+.env.local
