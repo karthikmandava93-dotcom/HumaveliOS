@@ -2861,7 +2861,8 @@ def get_people_friction(
             return datetime.combine(val, datetime.min.time())
         return None
 
-    all_employees = db.query(Employee).all()
+    from friction_intelligence import enrich_finding
+    all_employees = db.query(Employee).filter(Employee.deleted_at.is_(None)).all()
     if manager_allowed_ids is not None:
         employees = {e.id: e for e in all_employees if e.id in manager_allowed_ids}
     else:
@@ -2879,7 +2880,7 @@ def get_people_friction(
         if not plan:
             continue
         emp = employees.get(plan.employee_id)
-        if emp and emp.is_active is False:
+        if not emp or emp.is_active is False:
             continue
 
         join_dt = to_dt(emp.date_of_joining) if emp else None
@@ -2925,14 +2926,15 @@ def get_people_friction(
             "relevant_dates": {"due_date": due_d.isoformat()},
             "elapsed_days": overdue_days,
             "rule": "incomplete_task_past_due_date",
+            "_workflow_owner": plan.mentor_name or (emp.manager if emp else None),
         })
 
     # 2. Recruitment bottlenecks (active candidates un-updated past threshold; exclude Hired/Rejected/Withdrawn)
-    if role in {"admin", "hr"}:
-        excluded_stages = {"Hired", "Rejected", "Withdrawn"}
+    if role == "hr":
+        excluded_stages = {"hired", "rejected", "withdrawn"}
         for cand in db.query(Candidate).all():
             stage = (cand.stage or "").strip()
-            if stage in excluded_stages:
+            if not stage or stage.lower() in excluded_stages:
                 continue
             last_dt = to_dt(cand.updated_at) or to_dt(cand.created_at) or to_dt(cand.applied_date)
             if last_dt is None or last_dt > now:
@@ -2961,15 +2963,16 @@ def get_people_friction(
                 },
                 "elapsed_days": stale_days,
                 "rule": f"active_candidate_stale_days>={recruitment_stale_days}",
+                "_workflow_owner": cand.recruiter,
             })
 
     # 3. Performance follow-ups (incomplete goals not updated past threshold; exclude Completed/On Hold)
-    excluded_goal_statuses = {"Completed", "On Hold"}
-    for goal in db.query(PerformanceGoal).all():
+    excluded_goal_statuses = {"completed", "on hold"}
+    for goal in db.query(PerformanceGoal).filter(PerformanceGoal.deleted_at.is_(None)).all():
         if manager_allowed_ids is not None and goal.employee_id not in manager_allowed_ids:
             continue
         g_status = (goal.status or "").strip()
-        if g_status in excluded_goal_statuses or goal.progress >= 100:
+        if g_status.lower() in excluded_goal_statuses or goal.progress is None or goal.progress >= 100:
             continue
         last_dt = to_dt(goal.updated_at) or to_dt(goal.created_at)
         if last_dt is None or last_dt > now:
@@ -2981,7 +2984,9 @@ def get_people_friction(
             continue
 
         emp = employees.get(goal.employee_id)
-        emp_name = emp.full_name if emp else f"Employee #{goal.employee_id}"
+        if not emp or not emp.is_active:
+            continue
+        emp_name = emp.full_name
         dept = clean_dimension(emp.department) if emp else None
         severity = "Critical" if (stale_days >= goal_stale_days * 2 or (is_overdue and (today - due_d).days >= 14)) else ("High" if (stale_days >= goal_stale_days + 15 or is_overdue) else "Needs Review")
 
@@ -3007,6 +3012,8 @@ def get_people_friction(
             },
             "elapsed_days": stale_days,
             "rule": f"incomplete_goal_stale_days>={goal_stale_days}_or_overdue",
+            "_workflow_owner": emp.manager,
+            "_overdue_days": (today - due_d).days if is_overdue else 0,
         })
 
     finding_ids = [f["id"] for f in findings]
@@ -3032,6 +3039,9 @@ def get_people_friction(
             "updated_at": (act.updated_at.isoformat() + "Z") if (act and act.updated_at) else None,
             "is_overdue": _is_action_overdue(act_status, act_due, today),
         }
+
+        threshold = {"onboarding_delay": 7, "recruitment_bottleneck": recruitment_stale_days, "performance_followup": goal_stale_days}[f["category"]]
+        enrich_finding(f, threshold=threshold, workflow_owner=f.pop("_workflow_owner", None), overdue_days=f.pop("_overdue_days", 0))
 
     available_owners: list[dict] = []
     seen_owners: set[str] = set()
@@ -3065,8 +3075,7 @@ def get_people_friction(
 
     available_owners.sort(key=lambda o: o["name"].lower())
 
-    severity_rank = {"Critical": 0, "High": 1, "Needs Review": 2}
-    findings.sort(key=lambda item: (severity_rank.get(item["severity"], 9), -item["elapsed_days"], item["id"]))
+    findings.sort(key=lambda item: (item["action"]["status"] == "resolved", -(item["priority"]["score"] or 0), -item["elapsed_days"], item["id"]))
 
     active_findings = [f for f in findings if f["action"]["status"] != "resolved"]
     summary = {
