@@ -114,7 +114,7 @@ for(const width of [375,1440]){
     await expect(page.getByText('13–14 of 14 employees')).toBeVisible();
     await page.getByLabel('Filter employees by department').selectOption('Finance');
     await expect(page.getByText('1–1 of 1 employees · 14 in directory')).toBeVisible();
-    await page.getByRole('button',{name:/Synthetic employee 01/}).click();
+    await page.getByRole('button',{name:'View profile for Synthetic employee 01 (SYN-001)',exact:true}).click();
     const profile=page.getByRole('dialog',{name:'Synthetic employee 01'});
     await expect(profile).toBeVisible();
     await expect(profile.getByText('Reporting',{exact:true})).toBeVisible();
@@ -133,7 +133,7 @@ test('Employees 360 manager directory is read-only',async({page})=>{
   await expect(page.getByRole('heading',{name:'My Team',exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Add Employee'})).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Archive Synthetic employee 01'})).toHaveCount(0);
-  await page.getByRole('button',{name:/Synthetic employee 01/}).click();
+  await page.getByRole('button',{name:'View profile for Synthetic employee 01 (SYN-001)',exact:true}).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(page.getByRole('button',{name:'Edit employee',exact:true})).toHaveCount(0);
 });
