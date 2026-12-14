@@ -1,6 +1,7 @@
 import { useSearchParams } from 'react-router-dom';
-import { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, Edit3, GitBranch, Plus, Search, Trash2, Users } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, Building2, CheckCircle2, ChevronLeft, ChevronRight, Edit3, GitBranch, Plus, RefreshCw, Search, Trash2, UserCheck, UserMinus, Users, X } from 'lucide-react';
+import '../../styles/employees-360.css';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 
@@ -20,6 +21,36 @@ const EMPTY_EMP = {
   is_active: true,
 };
 
+const PAGE_SIZE = 12;
+const label = (value) => value == null || value === '' ? 'Not recorded' : String(value);
+const initials = (name) => String(name || 'Employee').trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase();
+const optionsFor = (rows, key) => [...new Set(rows.map(row => row[key]).filter(Boolean))].sort((a,b) => a.localeCompare(b));
+
+function EmployeeProfile({ employee, canEdit, onClose, onEdit, onLifecycle }) {
+  const dialog = useRef(null);
+  useEffect(() => { const node = dialog.current; node.showModal(); return () => node.close(); }, []);
+  return (
+    <dialog ref={dialog} className="emp-profile-dialog" aria-labelledby="employee-profile-title" onCancel={(event) => { event.preventDefault(); onClose(); }} onClick={(event) => { if (event.target === dialog.current) onClose(); }}>
+      <div className="emp-profile-content">
+        <header className="emp-profile-header">
+          <span className="emp-avatar emp-avatar-large" aria-hidden="true">{initials(employee.full_name)}</span>
+          <div><div className="module-header-kicker">Employee profile</div><h2 id="employee-profile-title">{employee.full_name}</h2><p>{employee.designation} · {employee.employee_id}</p></div>
+          <button type="button" className="btn btn-ghost btn-sm" aria-label="Close profile" onClick={onClose}><X size={20}/></button>
+        </header>
+        <span className={`status-pill ${employee.is_active ? 'status-pill--active' : 'status-pill--neutral'}`}>{label(employee.status)}</span>
+        <section className="emp-profile-section"><h3>Employment details</h3><dl>
+          {[['Work email',employee.email],['Department',employee.department],['Employment type',employee.employment_type],['Date of joining',employee.date_of_joining?.slice(0,10)],['Location',employee.location],['Reporting manager',employee.manager]].map(([title,value]) => <div key={title}><dt>{title}</dt><dd>{label(value)}</dd></div>)}
+        </dl></section>
+        <section className="emp-profile-section"><h3>Skills</h3><p>{label(employee.skills)}</p></section>
+        <footer className="emp-profile-actions">
+          <button type="button" className="btn btn-secondary" onClick={onLifecycle}><GitBranch size={15}/> Lifecycle</button>
+          {canEdit && <button type="button" className="btn btn-primary" onClick={onEdit}><Edit3 size={15}/> Edit employee</button>}
+        </footer>
+      </div>
+    </dialog>
+  );
+}
+
 export function EmployeesPage() {
   const { user } = useAuth();
   const [flagshipParams,setFlagshipParams]=useSearchParams();
@@ -32,6 +63,27 @@ export function EmployeesPage() {
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [department, setDepartment] = useState('');
+  const [employmentType, setEmploymentType] = useState('');
+  const [sort, setSort] = useState('name');
+  const [page, setPage] = useState(0);
+  const [profileId, setProfileId] = useState(null);
+  const filtered = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return employees.filter(emp => (!term || [emp.employee_id,emp.full_name,emp.email,emp.designation,emp.skills,emp.manager].some(value => String(value ?? '').toLowerCase().includes(term)))
+      && (!statusFilter || (statusFilter === 'active' ? emp.is_active === true : emp.is_active === false))
+      && (!department || emp.department === department) && (!employmentType || emp.employment_type === employmentType))
+      .sort((a,b) => sort === 'recent' ? String(b.date_of_joining || '').localeCompare(String(a.date_of_joining || '')) || a.id-b.id
+        : sort === 'id' ? String(a.employee_id).localeCompare(String(b.employee_id),undefined,{numeric:true}) : String(a.full_name).localeCompare(String(b.full_name)) || a.id-b.id);
+  }, [employees, search, statusFilter, department, employmentType, sort]);
+  const pageCount = Math.max(1,Math.ceil(filtered.length/PAGE_SIZE));
+  const currentPage = Math.min(page,pageCount-1);
+  const visible = filtered.slice(currentPage*PAGE_SIZE,(currentPage+1)*PAGE_SIZE);
+  const profile = employees.find(emp => emp.id === profileId);
+  const departments = optionsFor(employees,'department');
+  const active = employees.filter(emp => emp.is_active === true).length;
+  const inactive = employees.filter(emp => emp.is_active === false).length;
+  const resetFilters = () => { setSearch(''); setStatusFilter(''); setDepartment(''); setEmploymentType(''); setSort('name'); setPage(0); };
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -46,28 +98,32 @@ export function EmployeesPage() {
     exit_notes: '',
   });
 
-  const loadEmployees = async () => {
+  const loadEmployees = useCallback(async (signal) => {
     setLoading(true);
     setError('');
     try {
-      const params = new URLSearchParams();
-      if (search.trim()) params.set('search', search.trim());
-      if (statusFilter) params.set('status', statusFilter);
-      const query = params.toString() ? `?${params.toString()}` : '';
-      const res = await apiRequest(`/employees/search${query}`);
+      const res = await apiRequest('/employees/search', { signal });
+      if (signal?.aborted) return;
+      if (!Array.isArray(res)) throw new Error('Unexpected employee directory response.');
       setEmployees(res);
     } catch (err) {
+      if (signal?.aborted) return;
+      setEmployees([]);
       setError(err.message || 'Could not load employees.');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    loadEmployees();
-  }, [statusFilter]);
+    const controller = new AbortController();
+    setEmployees([]); setProfileId(null); setPage(0);
+    loadEmployees(controller.signal);
+    return () => controller.abort();
+  }, [loadEmployees, user?.role, user?.email]);
 
   const openCreate = () => {
+    if (!canEdit) return;
     setEditingId(null);
     setForm(EMPTY_EMP);
     setModalOpen(true);
@@ -81,6 +137,8 @@ export function EmployeesPage() {
   }, [flagshipParams, setFlagshipParams, canEdit]);
 
   const openEdit = (emp) => {
+    if (!canEdit) return;
+    setProfileId(null);
     setEditingId(emp.id);
     setForm({
       employee_id: emp.employee_id,
@@ -102,6 +160,7 @@ export function EmployeesPage() {
 
   const handleSave = async (e) => {
     e.preventDefault();
+    if (!canEdit || saving) return;
     setSaving(true);
     setError('');
     setNotice('');
@@ -133,12 +192,13 @@ export function EmployeesPage() {
   };
 
   const handleDelete = async (emp) => {
-    if (!window.confirm(`Delete employee ${emp.full_name} (${emp.employee_id})?`)) return;
+    if (!canEdit || !window.confirm(`Archive employee ${emp.full_name} (${emp.employee_id})?`)) return;
     setError('');
     setNotice('');
     try {
       await apiRequest(`/employees/${emp.id}`, { method: 'DELETE' });
-      setNotice(`Deleted ${emp.full_name}.`);
+      setNotice(`Archived ${emp.full_name}.`);
+      setProfileId(null);
       await loadEmployees();
     } catch (err) {
       setError(err.message || 'Could not delete employee.');
@@ -149,6 +209,7 @@ export function EmployeesPage() {
     setError('');
     try {
       const lc = await apiRequest(`/employees/${emp.id}/lifecycle`);
+      setProfileId(null);
       setLifecycleEmp(emp);
       setLifecycleForm({
         lifecycle_status: lc.lifecycle_status || 'Active',
@@ -163,7 +224,7 @@ export function EmployeesPage() {
 
   const handleLifecycleSave = async (e) => {
     e.preventDefault();
-    if (!lifecycleEmp) return;
+    if (!canEdit || !lifecycleEmp || saving) return;
     setSaving(true);
     setError('');
     setNotice('');
@@ -188,8 +249,8 @@ export function EmployeesPage() {
   };
 
   return (
-    <>
-      <div className="app-page-header">
+    <div className="employees-360">
+      <div className="app-page-header emp-page-heading">
         <div>
           <div className="module-header-kicker">People operations</div>
           <h1 className="app-page-title">{user?.role === 'manager' ? 'My Team' : 'Employees 360'}</h1>
@@ -220,100 +281,33 @@ export function EmployeesPage() {
         </div>
       )}
 
-      <form
-        className="app-toolbar"
-        onSubmit={(e) => {
-          e.preventDefault();
-          loadEmployees();
-        }}
-      >
-        <input
-          type="search"
-          className="form-input"
-          style={{ maxWidth: 320 }}
-          placeholder="Search ID, name, email, skills..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        <select
-          className="form-select"
-          style={{ width: 'auto' }}
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-        >
-          <option value="">All statuses</option>
-          <option value="Active">Active</option>
-          <option value="Inactive">Inactive</option>
-        </select>
-        <button type="submit" className="btn btn-secondary btn-sm">
-          <Search size={14} />
-          <span>Search</span>
-        </button>
-      </form>
-
-      {loading ? (
-        <div className="surface-card module-loading" style={{ padding: '1.25rem' }} role="status"><span className="module-loading-label">Loading employees...</span><div className="workspace-skeleton" aria-hidden="true" /><div className="workspace-skeleton" aria-hidden="true" /></div>
-      ) : employees.length === 0 ? (
-        <div className="app-empty-state">
-          <Users size={28} color="var(--brand-primary)" />
-          <strong>No employees found</strong>
-          <p style={{ fontSize: '0.9rem' }}>Try clearing search filters or add your first employee record.</p>
+      {!loading && !error && <div className="app-kpi-grid emp-kpis" aria-label="Directory metrics">
+        {[[user?.role === 'manager' ? 'Direct reports' : 'Total employees',employees.length,Users],['Active employees',active,UserCheck],['Inactive employees',inactive,UserMinus],['Departments',departments.length,Building2]].map(([title,value,Icon]) => <div className="app-kpi-card" key={title}><div className="emp-kpi-head"><span className="kpi-tile-label">{title}</span><Icon size={19} aria-hidden="true"/></div><div className="kpi-tile-value">{value}</div></div>)}
+      </div>}
+      <section className="surface-card emp-directory">
+        <header className="emp-directory-head"><div><h2>Employee directory</h2><p>{user?.role === 'manager' ? 'Your assigned team only' : 'Manage workforce records and reporting lines'}</p></div><button type="button" className="btn btn-secondary btn-sm" onClick={() => loadEmployees()} disabled={loading}><RefreshCw size={14}/> Refresh</button></header>
+        <div className="emp-filters">
+          <label className="emp-search"><Search size={17} aria-hidden="true"/><input type="search" className="form-input" aria-label="Search employees" placeholder="Search name, ID, email, skills..." value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}}/></label>
+          <select className="form-select" aria-label="Filter employees by department" value={department} onChange={e=>{setDepartment(e.target.value);setPage(0);}}><option value="">All departments</option>{departments.map(value=><option key={value}>{value}</option>)}</select>
+          <select className="form-select" aria-label="Filter employees by status" value={statusFilter} onChange={e=>{setStatusFilter(e.target.value);setPage(0);}}><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
+          <select className="form-select" aria-label="Filter employees by employment type" value={employmentType} onChange={e=>{setEmploymentType(e.target.value);setPage(0);}}><option value="">All employment types</option>{optionsFor(employees,'employment_type').map(value=><option key={value}>{value}</option>)}</select>
+          <select className="form-select" aria-label="Sort employees" value={sort} onChange={e=>{setSort(e.target.value);setPage(0);}}><option value="name">Name A–Z</option><option value="recent">Recently joined</option><option value="id">Employee ID</option></select>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={resetFilters}>Clear filters</button>
         </div>
-      ) : (
-        <div className="data-table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Employee</th>
-                <th>Department</th>
-                <th>Designation</th>
-                <th>Manager</th>
-                <th>Status</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {employees.map((emp) => (
-                <tr key={emp.id}>
-                  <td>
-                    <div style={{ fontWeight: 600 }}>{emp.full_name}</div>
-                    <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                      {emp.employee_id} · {emp.email}
-                    </div>
-                  </td>
-                  <td>{emp.department}</td>
-                  <td>{emp.designation}</td>
-                  <td>{emp.manager || '—'}</td>
-                  <td>
-                    <span className={`status-pill ${emp.is_active ? 'status-pill--active' : 'status-pill--neutral'}`}>
-                      {emp.status}
-                    </span>
-                  </td>
-                  <td>
-                    <div style={{ display: 'flex', gap: '0.4rem' }}>
-                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => openLifecycle(emp)} title="Lifecycle">
-                        <GitBranch size={14} />
-                      </button>
-                      {canEdit && (
-                        <>
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(emp)} title="Edit">
-                            <Edit3 size={14} />
-                          </button>
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleDelete(emp)} title="Delete">
-                            <Trash2 size={14} color="var(--status-danger)" />
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+        {loading ? <div className="module-loading emp-state" role="status"><span className="module-loading-label">Loading employees...</span><div className="workspace-skeleton" aria-hidden="true"/><div className="workspace-skeleton" aria-hidden="true"/></div>
+          : error && employees.length===0 ? <div className="app-empty-state"><strong>Directory unavailable</strong><button type="button" className="btn btn-secondary" onClick={()=>loadEmployees()}>Retry</button></div>
+          : !filtered.length ? <div className="app-empty-state"><Users size={28} color="var(--brand-primary)"/><strong>No employees found</strong><p>Try clearing your filters{canEdit ? ' or add an employee record' : ''}.</p><button type="button" className="btn btn-secondary" onClick={resetFilters}>Reset filters</button></div>
+          : <><div className="data-table-wrap emp-table-wrap"><table className="data-table emp-table"><thead><tr><th>Employee</th><th>Department & role</th><th>Reporting manager</th><th>Employment</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+          {visible.map(emp=><tr key={emp.id}><td><button type="button" className="emp-person" onClick={()=>setProfileId(emp.id)}><span className="emp-avatar" aria-hidden="true">{initials(emp.full_name)}</span><span><strong>{emp.full_name}</strong><small>{emp.employee_id}</small><small>{emp.email}</small></span></button></td><td><strong>{emp.department}</strong><small>{emp.designation}</small></td><td>{label(emp.manager)}</td><td>{label(emp.employment_type)}<small>{label(emp.location)}</small></td><td><span className={`status-pill ${emp.is_active ? 'status-pill--active' : 'status-pill--neutral'}`}>{emp.status}</span></td><td><div className="emp-row-actions">
+          <button type="button" className="btn btn-ghost btn-sm" aria-label={`Lifecycle for ${emp.full_name}`} title="Lifecycle" onClick={()=>openLifecycle(emp)}><GitBranch size={16}/></button>
+          {canEdit && <><button type="button" className="btn btn-ghost btn-sm" aria-label={`Edit ${emp.full_name}`} title="Edit" onClick={()=>openEdit(emp)}><Edit3 size={16}/></button><button type="button" className="btn btn-ghost btn-sm" aria-label={`Archive ${emp.full_name}`} title="Archive" onClick={()=>handleDelete(emp)}><Trash2 size={16} color="var(--status-danger)"/></button></>}
+          </div></td></tr>)}
+          </tbody></table></div><footer className="emp-pagination"><span role="status">{currentPage*PAGE_SIZE+1}–{Math.min((currentPage+1)*PAGE_SIZE,filtered.length)} of {filtered.length} employees{filtered.length!==employees.length ? ` · ${employees.length} in directory` : ''}</span><div><button type="button" className="btn btn-secondary btn-sm" aria-label="Previous employee page" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}><ChevronLeft size={15}/></button><span>Page {currentPage+1} of {pageCount}</span><button type="button" className="btn btn-secondary btn-sm" aria-label="Next employee page" disabled={currentPage>=pageCount-1} onClick={()=>setPage(currentPage+1)}><ChevronRight size={15}/></button></div></footer></>}
+      </section>
 
-      {modalOpen && (
+      {profile && <EmployeeProfile employee={profile} canEdit={canEdit} onClose={()=>setProfileId(null)} onEdit={()=>openEdit(profile)} onLifecycle={()=>openLifecycle(profile)}/>}
+
+      {modalOpen && canEdit && (
         <div className="modal-backdrop" onClick={() => setModalOpen(false)}>
           <div className="modal-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={editingId ? 'Edit employee' : 'Add employee'}>
             <h2 style={{ fontSize: '1.3rem', marginBottom: '1rem' }}>
@@ -439,6 +433,6 @@ export function EmployeesPage() {
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }

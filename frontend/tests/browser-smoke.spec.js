@@ -99,3 +99,41 @@ test('Friction Radar queue and investigation use independent surfaces', async ({
   expect((await queue.boundingBox()).height).toBeLessThan((await detail.boundingBox()).height);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
 });
+
+const employeeFixture = Array.from({length:14},(_,i)=>({id:i+1,employee_id:'SYN-'+String(i+1).padStart(3,'0'),full_name:'Synthetic employee '+String(i+1).padStart(2,'0'),email:'synthetic-'+i+'@example.com',department:i===0?'Finance':'Operations',designation:'Analyst',employment_type:'Full-Time',date_of_joining:'2026-01-01',location:'Remote',manager:'Synthetic manager',status:i===13?'Inactive':'Active',is_active:i!==13,skills:'Reporting'}));
+for(const width of [375,1440]){
+  test('Employees 360 directory and profile '+width,async({page})=>{
+    await page.setViewportSize({width,height:900});
+    await loginFixture(page,'hr');
+    await page.route('**/api/employees/search',route=>route.fulfill({json:employeeFixture}));
+    await page.goto(base+'/app/employees');
+    await expect(page.getByRole('heading',{name:'Employees 360',exact:true})).toBeVisible();
+    await expect(page.locator('.emp-kpis .kpi-tile-value')).toHaveText(['14','13','1','2']);
+    await expect(page.getByText('1–12 of 14 employees')).toBeVisible();
+    await page.getByRole('button',{name:'Next employee page'}).click();
+    await expect(page.getByText('13–14 of 14 employees')).toBeVisible();
+    await page.getByLabel('Filter employees by department').selectOption('Finance');
+    await expect(page.getByText('1–1 of 1 employees · 14 in directory')).toBeVisible();
+    await page.getByRole('button',{name:/Synthetic employee 01/}).click();
+    const profile=page.getByRole('dialog',{name:'Synthetic employee 01'});
+    await expect(profile).toBeVisible();
+    await expect(profile.getByText('Reporting',{exact:true})).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(profile).toHaveCount(0);
+    await page.getByRole('button',{name:'Clear filters'}).click();
+    await page.getByLabel('Search employees').fill('SYN-014');
+    await expect(page.getByText('1–1 of 1 employees · 14 in directory')).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  });
+}
+test('Employees 360 manager directory is read-only',async({page})=>{
+  await loginFixture(page,'manager');
+  await page.route('**/api/employees/search',route=>route.fulfill({json:employeeFixture.slice(0,1)}));
+  await page.goto(base+'/app/employees');
+  await expect(page.getByRole('heading',{name:'My Team',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Add Employee'})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Archive Synthetic employee 01'})).toHaveCount(0);
+  await page.getByRole('button',{name:/Synthetic employee 01/}).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Edit employee',exact:true})).toHaveCount(0);
+});
