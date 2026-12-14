@@ -4309,9 +4309,17 @@ def update_employee_lifecycle(
 
 
 @app.get("/lifecycle/summary")
-def lifecycle_summary(db: Session = Depends(get_db)):
-    employees = db.query(Employee).order_by(Employee.id).all()
-    records = db.query(EmployeeLifecycle).all()
+def lifecycle_summary(request: Request, db: Session = Depends(get_db)):
+    query = db.query(Employee).filter(Employee.deleted_at.is_(None))
+    if request.state.user["role"] == "manager":
+        query = query.filter(Employee.id.in_(get_manager_scope(request, db)["direct_report_ids"]))
+    return _scoped_lifecycle_summary(db, query.order_by(Employee.id).all())
+
+
+def _scoped_lifecycle_summary(db: Session, employees):
+    records = []
+    for ids in _id_batches(employee.id for employee in employees):
+        records.extend(db.query(EmployeeLifecycle).filter(EmployeeLifecycle.employee_id.in_(ids)).all())
     record_by_employee = {record.employee_id: record for record in records}
     today = date.today()
 
@@ -4740,7 +4748,8 @@ def delete_candidate(candidate_id: int, request: Request, db: Session = Depends(
 
 @app.get("/recruitment/summary")
 def recruitment_summary(db: Session = Depends(get_db)):
-    candidates = db.query(Candidate).order_by(Candidate.id).all()
+    candidates = db.query(Candidate.stage, Candidate.source, Candidate.department,
+        Candidate.applied_date, Candidate.hired_date).filter(Candidate.deleted_at.is_(None)).order_by(Candidate.id).all()
     total = len(candidates)
     open_pipeline = sum(1 for c in candidates if c.stage in {"Applied", "Screening", "Interview", "Offer"})
     hired = sum(1 for c in candidates if c.stage == "Hired")
@@ -5183,6 +5192,6 @@ def get_analytics_summary(
         "performance_distribution": performance_distribution,
         "data_quality": missing_fields,
         "insights": insights,
-        "recruitment": recruitment_summary(db),
-        "lifecycle": lifecycle_summary(db),
+        "recruitment": None if request.state.user["role"] == "manager" else recruitment_summary(db),
+        "lifecycle": _scoped_lifecycle_summary(db, employees),
     }

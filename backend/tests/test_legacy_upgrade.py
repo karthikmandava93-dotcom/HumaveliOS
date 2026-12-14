@@ -184,6 +184,41 @@ def test_upgrade_preserves_legacy_records_and_enables_friction(tmp_path):
     assert observed["total_requests"] > 0 and observed["total_sql_queries"] > 0
     assert observed["cache"]["ttl_seconds"] == 0
     assert "legacy-hr@example.com" not in metrics.text
+    # Manager analytics must not embed organization-wide recruitment or lifecycle data.
+    with SessionLocal() as db:
+        db.add(models.User(email="legacy-manager@example.com", role="manager", is_active=True,
+            password_hash=base64.urlsafe_b64encode(digest).decode(),
+            password_salt=base64.urlsafe_b64encode(salt).decode()))
+        db.add(models.Candidate(candidate_id="RELEASE-001", full_name="Synthetic candidate",
+            email="release-candidate@example.com", role="Analyst", department="Operations",
+            source="Synthetic", stage="Applied", applied_date=now))
+        db.commit()
+    manager_client = TestClient(app)
+    assert manager_client.post("/auth/login",json={"email":"legacy-manager@example.com","password":password}).status_code == 200
+    empty = manager_client.get("/analytics/summary")
+    assert empty.status_code == 200
+    assert empty.json()["total_employees"] == 0
+    assert empty.json()["recruitment"] is None
+    assert empty.json()["lifecycle"]["total_employees"] == 0
+    assert manager_client.get("/lifecycle/summary").json()["total_employees"] == 0
+    assert manager_client.get("/recruitment/summary").status_code == 403
+    with SessionLocal() as db:
+        direct = db.scalar(select(models.Employee).where(models.Employee.employee_id=="LEGACY-001"))
+        direct.manager = "legacy-manager@example.com"
+        db.add(models.Employee(employee_id="UNRELATED-001", full_name="Unrelated synthetic employee",
+            email="unrelated@example.com", department="Other", designation="Analyst",
+            employment_type="Full-Time", date_of_joining=now-timedelta(days=90), status="Active"))
+        db.commit()
+    scoped = manager_client.get("/analytics/summary").json()
+    assert scoped["total_employees"] == 1
+    assert scoped["lifecycle"]["total_employees"] == 1
+    assert scoped["recruitment"] is None
+    assert manager_client.get("/lifecycle/summary").json()["total_employees"] == 1
+    full_hr = client.get("/analytics/summary").json()
+    assert full_hr["total_employees"] == 2
+    assert full_hr["lifecycle"]["total_employees"] == 2
+    assert full_hr["recruitment"]["total_candidates"] == 1
+    manager_client.close()
     admin_client.close()
     client.close()
     employee_client.close()

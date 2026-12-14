@@ -101,7 +101,7 @@ export function AnalyticsPage() {
         <BreakdownBars title="Department Breakdown" data={analytics.department_breakdown} />
         <BreakdownBars title="Tenure Distribution" data={analytics.tenure_distribution} />
         <BreakdownBars title="Lifecycle Status Breakdown" data={analytics.lifecycle?.status_breakdown} />
-        <BreakdownBars title="Hiring Funnel Reach" data={analytics.recruitment?.funnel_intelligence?.stage_reach} />
+        {analytics.recruitment != null && <BreakdownBars title="Hiring Funnel Reach" data={analytics.recruitment.funnel_intelligence?.stage_reach} />}
       </div>
 
       <div className="surface-card" style={{ padding: '1.4rem', display: 'grid', gap: '0.65rem' }}>
