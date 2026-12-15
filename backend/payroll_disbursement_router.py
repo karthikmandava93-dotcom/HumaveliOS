@@ -49,13 +49,16 @@ def shape(row):
             "method": row.method, "reference": row.reference, "status": row.status, "version": row.version,
             "payment_date": row.payment_date.isoformat() if row.payment_date else None}
 
+def append_event(db, user, row, action):
+    db.flush()
+    db.add(PayrollDisbursementEvent(disbursement_id=row.id, actor_id=user.id, version=row.version, action=action))
+    db.add(AuditLog(actor_user_id=user.id, actor_email=user.email, actor_role=user.role,
+        action="DISBURSEMENT_" + action.upper(), module="Payroll", target_type="Disbursement",
+        result="allowed", details="Restricted external payment evidence event"))
+
 def save(db, user, row, action):
     try:
-        db.flush()
-        db.add(PayrollDisbursementEvent(disbursement_id=row.id, actor_id=user.id, version=row.version, action=action))
-        db.add(AuditLog(actor_user_id=user.id, actor_email=user.email, actor_role=user.role,
-            action="DISBURSEMENT_" + action.upper(), module="Payroll", target_type="Disbursement",
-            result="allowed", details="Restricted external payment evidence event"))
+        append_event(db, user, row, action)
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -75,9 +78,10 @@ def listing(request: Request, response: Response, db: Session=Depends(get_db),
     authorize(request, response, db)
     return [shape(row) for row in db.query(PayrollDisbursement).order_by(PayrollDisbursement.id.desc()).offset(offset).limit(limit)]
 
-@router.post("", status_code=201)
-def record(payload: Record, request: Request, response: Response, db: Session=Depends(get_db)):
-    user = authorize(request, response, db, "disbursement.prepare", True)
+class Batch(Payload):
+    records: list[Record] = Field(min_length=1, max_length=50)
+
+def prepare_record(db, user, payload):
     amount = Decimal(payload.amount)
     seal, entry = validate_payment_evidence(db, payload.finalization_id, payload.entry_id, amount)
     reference = payload.reference.upper()
@@ -89,8 +93,41 @@ def record(payload: Record, request: Request, response: Response, db: Session=De
     row = PayrollDisbursement(finalization_id=seal.id, entry_id=entry.id, amount=amount, method=payload.method,
         reference=reference, attempt=attempt, created_by=user.id, active_slot=1, status="Pending", version=1)
     db.add(row)
+    return row
+
+@router.post("", status_code=201)
+def record(payload: Record, request: Request, response: Response, db: Session=Depends(get_db)):
+    user = authorize(request, response, db, "disbursement.prepare", True)
+    row = prepare_record(db, user, payload)
     save(db, user, row, "Recorded")
     return shape(row)
+
+@router.post("/bulk", status_code=201)
+def bulk_record(payload: Batch, request: Request, response: Response, db: Session=Depends(get_db)):
+    user = authorize(request, response, db, "disbursement.prepare", True)
+    entries = [item.entry_id for item in payload.records]
+    references = [item.reference.upper() for item in payload.records]
+    if len(set(entries)) != len(entries) or len(set(references)) != len(references):
+        raise HTTPException(409, "Duplicate entry or reference in batch")
+    if len({item.finalization_id for item in payload.records}) != 1:
+        raise HTTPException(422, "Batch must belong to one finalized payroll")
+    rows = []
+    try:
+        for index, item in enumerate(payload.records):
+            try:
+                row = prepare_record(db, user, item)
+                append_event(db, user, row, "Recorded")
+                rows.append(row)
+            except HTTPException as exc:
+                raise HTTPException(exc.status_code, detail={"row": index + 1, "message": exc.detail}) from exc
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Payment batch conflict; no records saved")
+    except Exception:
+        db.rollback()
+        raise
+    return {"count": len(rows), "records": [shape(row) for row in rows]}
 
 @router.post("/{record_id}/decision")
 def decision(record_id: int, payload: Decision, request: Request, response: Response, db: Session=Depends(get_db)):
