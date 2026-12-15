@@ -116,6 +116,60 @@ def test_postgres_operations(tmp_path):
         assert db.query(HRWorkEvent).filter_by(item_id=item["id"],action="APPROVE").count()==1
         assert db.query(HROffboardingEvent).filter_by(case_id=case["id"],action="COMPLETE").count()==1
         assert db.query(HRDocumentEvent).filter_by(document_id=d["id"],action="ISSUED").count()==1
+    # V11.3: populated compensation data and concurrent decisions on PostgreSQL.
+    from models import PayrollAccessGrant, EmployeeCompensation, SalaryStructureVersion, CompensationEvent
+    with SessionLocal() as db:
+        for name in ("author","reviewer"):
+            for cap in ("compensation.read","compensation.manage","period.read","period.manage"):
+                db.add(PayrollAccessGrant(user_id=ids[name],capability=cap,granted_by=ids["admin"]))
+        db.commit()
+    salary="/payroll/compensation"
+    basic=post(a,salary+"/components",{"code":"BASIC","name":"Basic","kind":"Earning"},201)["id"]
+    deduction=post(a,salary+"/components",{"code":"DED","name":"Deduction","kind":"Deduction"},201)["id"]
+    structure={"code":"MONTHLY","name":"Synthetic monthly","expected_version":0,"lines":[{"component_id":basic,"amount":"25000.11"},{"component_id":deduction,"amount":"0.02"}]}
+    assert race(salary+"/structures",structure,a,b)==[201,409]
+    v1=a.get(salary+"/structures").json()[0]
+    assert v1["preview"]["estimated_monthly_net"]=="25000.09"
+    v2=post(a,salary+"/structures",{**structure,"expected_version":1},201)
+    hist=salary+"/employees/"+str(emps["owner"])+"/history"
+    effective=date.today().replace(day=1)
+    assert race(hist,{"structure_id":v1["id"],"effective_from":effective.isoformat()},a,b)==[201,409]
+    assert o.get(hist).status_code==403
+    later=(effective+timedelta(days=32)).replace(day=1)
+    period=post(a,"/payroll/periods",{"year":later.year,"month":later.month},201)
+    lock="/payroll/periods/"+str(period["id"])+"/lock"
+    # A lock transaction takes the shared advisory lock before an assignment starts.
+    # Explicitly hold it on an independent connection to verify the assignment waits.
+    from sqlalchemy import text
+    from threading import Event
+    started=Event()
+    def revise():
+        started.set()
+        return a.post(hist,json={"structure_id":v2["id"],"effective_from":later.isoformat()}).status_code
+    with engine.begin() as conn:
+        conn.execute(text("SELECT pg_advisory_xact_lock(77110302)"))
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future=pool.submit(revise)
+            try:
+                assert started.wait(5)
+                # Simulate the final committed lock state under the identical transaction lock.
+                conn.execute(text("UPDATE payroll_periods SET status='Locked', version=2 WHERE id=:id"),{"id":period["id"]})
+                assert not future.done()
+                conn.commit()
+                assert future.result(timeout=30)==409
+            finally:
+                if conn.in_transaction():conn.rollback()
+    assert b.post(lock,json={"expected_version":1}).status_code==409
+    after=(later+timedelta(days=32)).replace(day=1)
+    assert race(hist,{"structure_id":v2["id"],"effective_from":after.isoformat()},a,b)==[201,409]
+    revisions=a.get(hist).json()
+    assert len(revisions)==2 and revisions[1]["structure"]==v1
+    assert revisions[1]["effective_until_exclusive"]==after.isoformat()
+    with SessionLocal() as db:
+        assert db.query(EmployeeCompensation).count()==2
+        assert db.query(SalaryStructureVersion).count()==2
+        assert db.query(CompensationEvent).count()==6
+    print("V11.3 PostgreSQL compensation concurrency and exact amounts verified")
     # Prove repeatable-read behavior with a concurrent commit on a separate connection.
     with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
         with conn.begin():
