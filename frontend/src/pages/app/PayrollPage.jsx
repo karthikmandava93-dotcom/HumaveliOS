@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../../lib/api';
+import { CompensationPanel } from './CompensationPanel';
 import { useAuth } from '../../lib/auth';
 import '../../styles/payroll.css';
 
@@ -43,7 +44,7 @@ export function PayrollPage() {
       <div className="payroll-heading"><h2>Payroll foundation</h2><button type="button" className="btn btn-secondary" disabled={busy||saving} onClick={()=>setRevision(v=>v+1)}>Refresh</button></div>
       {busy&&<p role="status">Loading payroll access…</p>}
       {error&&<p role="alert">{error}</p>}
-      {!busy&&access&&!canRead&&<div><h3>Restricted payroll access</h3><p>Payroll period access requires explicit authorization. Salary processing and personal payslips are not available in this phase.</p></div>}
+      {!busy&&access&&!canRead&&!access.capabilities.includes('compensation.read')&&<div><h3>Restricted payroll access</h3><p>Payroll period access requires explicit authorization. Salary processing and personal payslips are not available in this phase.</p></div>}
       {!busy&&canRead&&<>
         <div className="payroll-kpis"><div><small>Listed periods</small><strong>{periods.length}</strong></div><div><small>Open periods</small><strong>{periods.filter(p=>p.status==='Open').length}</strong></div><div><small>Locked periods</small><strong>{periods.filter(p=>p.status==='Locked').length}</strong></div></div>
         <h3>Payroll periods</h3>
@@ -55,6 +56,7 @@ export function PayrollPage() {
         {periods.length===0?<p>No payroll periods available.</p>:<ul className="payroll-list">{periods.map(p=><li key={p.id}><div><strong>{p.year} / {String(p.month).padStart(2,'0')}</strong><small>{p.currency} · {p.status}</small></div>{canManage&&p.status==='Open'&&<button type="button" className="btn btn-secondary" disabled={saving} onClick={()=>{if(window.confirm('Lock this period? Locking is irreversible in this phase and requires an independent reviewer.'))mutate('/payroll/periods/'+p.id+'/lock',{expected_version:p.version});}}>Lock period</button>}</li>)}</ul>}
       </>}
     </div>
-    <div className="surface-card payroll-panel"><h2>Foundation scope</h2><p>Salary structures, payroll calculations, approvals and payslips will be introduced in later phases. Locking a period does not calculate or pay salaries.</p></div>
+    {!busy&&access?.capabilities.includes("compensation.read")&&<CompensationPanel key={user?.email} canManage={access.capabilities.includes("compensation.manage")}/>}
+    <div className="surface-card payroll-panel"><h2>Foundation scope</h2><p>Salary structures are available to explicitly authorized accounts. Payroll calculations, approvals and payslips will be introduced in later phases. Locking a period does not calculate or pay salaries.</p></div>
   </section>;
 }
