@@ -91,12 +91,20 @@ def test_operations_scope_lifecycle_and_atomic_audit(tmp_path):
     assert emp.post(url+"/comments",json={"body":"Forbidden","visibility":"internal","expected_version":1}).status_code==403
     assert other.get(url+"/comments").status_code==404
     assert other.post(url+"/comments",json={"body":"Forbidden","expected_version":1}).status_code==404
+    visible_before=emp.get(url).json()
     assert hr.post(url+"/comments",json={"body":"Private synthetic note","visibility":"internal","expected_version":1}).status_code==201
     assert emp.get(url+"/comments").json()==[]
     assert all(e["action"]!="INTERNAL_COMMENT" for e in emp.get(url).json()["events"])
     assert hr.get(url+"/comments").json()[0]["body"]=="Private synthetic note"
+    visible_after=emp.get(url).json()
+    assert visible_after["version"]==visible_before["version"]==1
+    assert visible_after["updated_at"]==visible_before["updated_at"]
+    assert visible_after["events"]==visible_before["events"]
+    assert emp.get(base+"/requests").json()[0]["version"]==1
+    assert emp.post(url+"/comments",json={"body":"Public synthetic reply","expected_version":1}).status_code==201
     assert emp.post(url+"/comments",json={"body":"Stale","expected_version":1}).status_code==409
-    assert emp.post(url+"/comments",json={"body":"Public synthetic reply","expected_version":2}).status_code==201
+    assert emp.get(url).json()["version"]==2
+    assert [e["version"] for e in emp.get(url).json()["events"]]==[1,2]
     assert [c["body"] for c in emp.get(url+"/comments").json()]==["Public synthetic reply"]
     assert len(hr.get(url+"/comments").json())==2
     assert other.get(base+"/requests?search=Urgent").json()==[]
