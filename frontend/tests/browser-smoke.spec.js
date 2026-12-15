@@ -581,3 +581,54 @@ test('V10.8 rendered Deep Emerald header contrast and keyboard focus',async({pag
   await page.emulateMedia({forcedColors:'active'});
   expect(await button.evaluate(el=>getComputedStyle(el).outlineStyle)).not.toBe('none');
 });
+
+
+// V11.2: preserve the existing 54 tests and add capability-gated payroll coverage.
+for(const width of [375,768,1100,1440,1920]){
+  test('V11.2 payroll period workspace '+width,async({page})=>{
+    await page.setViewportSize({width,height:900});
+    await loginFixture(page,'hr');
+    let rows=[];
+    await page.route('**/api/payroll/**',async route=>{
+      const path=new URL(route.request().url()).pathname;
+      if(path.endsWith('/access'))return route.fulfill({json:{capabilities:['period.read','period.manage'],own_employee_id:1}});
+      if(route.request().method()==='POST'){
+        const body=route.request().postDataJSON();
+        if(path.endsWith('/lock')){
+          expect(body.expected_version).toBe(1);
+          rows=[{...rows[0],status:'Locked',version:2}];
+          return route.fulfill({json:rows[0]});
+        }
+        expect(body.currency).toBe('INR');
+        rows=[{id:1,year:body.year,month:body.month,currency:'INR',status:'Open',version:1}];
+        return route.fulfill({status:201,json:rows[0]});
+      }
+      return route.fulfill({json:rows});
+    });
+    await page.goto(base+'/app/payroll');
+    await expect(page.getByRole('heading',{name:'Payroll & Compensation'})).toBeVisible();
+    await expect(page.getByText('No payroll periods available.')).toBeVisible();
+    await page.getByLabel('Year').fill('2026');
+    await page.getByLabel('Month').selectOption('12');
+    const create=page.getByRole('button',{name:'Create period'});
+    await create.focus();
+    expect(await create.evaluate(e=>parseFloat(getComputedStyle(e).outlineWidth))).toBeGreaterThanOrEqual(3);
+    await create.press('Enter');
+    await expect(page.getByText('2026 / 12')).toBeVisible();
+    page.once('dialog',dialog=>dialog.accept());
+    await page.getByRole('button',{name:'Lock period'}).click();
+    await expect(page.getByText('INR · Locked')).toBeVisible();
+    await expect(page.getByRole('button',{name:'Lock period'})).toHaveCount(0);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBeTruthy();
+  });
+}
+for(const role of ['hr','admin','manager','employee']){
+  test('V11.2 payroll capability denial '+role,async({page})=>{
+    await loginFixture(page,role);
+    await page.route('**/api/payroll/access',route=>route.fulfill({json:{capabilities:[],own_employee_id:null}}));
+    await page.route('**/api/payroll/periods',()=>{throw Error('Restricted account must not request periods');});
+    await page.goto(base+'/app/payroll');
+    await expect(page.getByRole('heading',{name:'Restricted payroll access'})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Create period'})).toHaveCount(0);
+  });
+}
