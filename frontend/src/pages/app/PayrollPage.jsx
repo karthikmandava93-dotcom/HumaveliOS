@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../../lib/api';
+import { PayrollProcessingPanel } from './PayrollProcessingPanel';
 import { CompensationPanel } from './CompensationPanel';
 import { useAuth } from '../../lib/auth';
 import '../../styles/payroll.css';
@@ -56,7 +57,8 @@ export function PayrollPage() {
         {periods.length===0?<p>No payroll periods available.</p>:<ul className="payroll-list">{periods.map(p=><li key={p.id}><div><strong>{p.year} / {String(p.month).padStart(2,'0')}</strong><small>{p.currency} · {p.status}</small></div>{canManage&&p.status==='Open'&&<button type="button" className="btn btn-secondary" disabled={saving} onClick={()=>{if(window.confirm('Lock this period? Locking is irreversible in this phase and requires an independent reviewer.'))mutate('/payroll/periods/'+p.id+'/lock',{expected_version:p.version});}}>Lock period</button>}</li>)}</ul>}
       </>}
     </div>
+    {!busy&&["period.read","compensation.read","run.prepare"].every(c=>access?.capabilities.includes(c))&&<PayrollProcessingPanel key={user?.email} canAdjust={access.capabilities.includes("compensation.manage")}/>}
     {!busy&&access?.capabilities.includes("compensation.read")&&<CompensationPanel key={user?.email} canManage={access.capabilities.includes("compensation.manage")}/>}
-    <div className="surface-card payroll-panel"><h2>Foundation scope</h2><p>Salary structures are available to explicitly authorized accounts. Payroll calculations, approvals and payslips will be introduced in later phases. Locking a period does not calculate or pay salaries.</p></div>
+    <div className="surface-card payroll-panel"><h2>Foundation scope</h2><p>Salary structures are available to explicitly authorized accounts. Estimated payroll calculations are available to authorized preparers. Approvals and payslips will be introduced in later phases. Locking a period does not calculate or pay salaries.</p></div>
   </section>;
 }
