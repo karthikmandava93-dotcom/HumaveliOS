@@ -1,4 +1,6 @@
-from datetime import datetime
+from datetime import datetime, date
+from decimal import Decimal
+from sqlalchemy import Date, Numeric
 
 from sqlalchemy import LargeBinary, CheckConstraint, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
@@ -697,4 +699,53 @@ class PayrollEvent(Base):
     actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     action: Mapped[str] = mapped_column(String(32))
     version: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+# V11.3: immutable fixed-monthly salary configuration in INR.
+class SalaryComponent(Base):
+    __tablename__ = "salary_components"
+    __table_args__ = (CheckConstraint("kind IN ('Earning','Deduction','EmployerContribution')", name="ck_salary_component_kind"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str] = mapped_column(String(40), unique=True)
+    name: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(24))
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+
+class SalaryStructureVersion(Base):
+    __tablename__ = "salary_structure_versions"
+    __table_args__ = (UniqueConstraint("code","version",name="uq_salary_structure_version"),
+        CheckConstraint("version >= 1",name="ck_salary_structure_version"))
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str] = mapped_column(String(40))
+    name: Mapped[str] = mapped_column(String(100))
+    version: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+class SalaryStructureLine(Base):
+    __tablename__ = "salary_structure_lines"
+    __table_args__ = (UniqueConstraint("structure_id","component_id",name="uq_salary_structure_line"),
+        CheckConstraint("amount >= 0 AND amount <= 9999999999.99",name="ck_salary_line_amount"))
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    structure_id: Mapped[int] = mapped_column(ForeignKey("salary_structure_versions.id"), index=True)
+    component_id: Mapped[int] = mapped_column(ForeignKey("salary_components.id"))
+    amount: Mapped[Decimal] = mapped_column(Numeric(12,2))
+
+class EmployeeCompensation(Base):
+    __tablename__ = "employee_compensation"
+    __table_args__ = (UniqueConstraint("employee_id","effective_from",name="uq_employee_compensation_date"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
+    structure_id: Mapped[int] = mapped_column(ForeignKey("salary_structure_versions.id"))
+    effective_from: Mapped[date] = mapped_column(Date)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+class CompensationEvent(Base):
+    __tablename__ = "compensation_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    action: Mapped[str] = mapped_column(String(32))
+    target_id: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
