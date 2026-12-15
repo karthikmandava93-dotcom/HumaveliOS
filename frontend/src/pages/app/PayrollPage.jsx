@@ -8,6 +8,22 @@ import { CompensationPanel } from './CompensationPanel';
 import { useAuth } from '../../lib/auth';
 import '../../styles/payroll.css';
 
+function MyPayments(){
+  const [offset,setOffset]=useState(0),[revision,setRevision]=useState(0),[result,setResult]=useState(null);
+  const requestKey=JSON.stringify([offset,revision]);
+  const ready=result?.key===requestKey;
+  const rows=ready?result.rows:[];
+  useEffect(()=>{
+    const c=new AbortController();
+    apiRequest('/payroll/disbursements/mine?offset='+offset+'&limit=50',{signal:c.signal}).then(data=>{
+      if(!Array.isArray(data))throw Error('Payment records unavailable.');
+      if(!c.signal.aborted)setResult({key:requestKey,rows:data});
+    }).catch(e=>{if(!c.signal.aborted)setResult({key:requestKey,rows:[],error:e.message||'Payment records unavailable.'});});
+    return()=>c.abort();
+  },[requestKey,offset]);
+  return <section className="surface-card payroll-panel" aria-label="My Payments"><div className="payroll-heading"><h2>My Payments</h2><button type="button" className="btn btn-secondary" disabled={!ready} onClick={()=>setRevision(v=>v+1)}>Refresh my payments</button></div><p>Your independently verified external salary payment records. Not a bank confirmation.</p>{!ready?<p role="status">Loading payments…</p>:result.error?<p role="alert">{result.error}</p>:<>{!rows.length?<p>No verified payments available.</p>:<ul className="payroll-list">{rows.map(row=><li key={row.id}><div><strong>{row.year} / {String(row.month).padStart(2,'0')}</strong><small>{row.currency} {row.amount} · {row.method}</small></div><div><strong>{row.status}</strong><small>Payment date: {row.payment_date}</small></div></li>)}</ul>}<div className="payroll-heading"><button type="button" className="btn btn-secondary" disabled={offset===0} onClick={()=>setOffset(v=>v-50)}>Previous personal payments</button><button type="button" className="btn btn-secondary" disabled={rows.length<50} onClick={()=>setOffset(v=>v+50)}>Next personal payments</button></div></>}</section>;
+}
+
 export function PayrollPage() {
   const { user } = useAuth();
   const [access,setAccess]=useState(null);
@@ -67,6 +83,7 @@ export function PayrollPage() {
     {!busy&&["period.read","compensation.read"].every(c=>access?.capabilities.includes(c))&&["run.prepare","run.approve","run.finalize","audit.read"].some(c=>access?.capabilities.includes(c))&&<PayrollApprovalPanel key={'governance:'+(user?.email||'')} canAudit={access.capabilities.includes("audit.read")} onChanged={result=>{setProcessingRevision(v=>v+1);if(result?.status==="Finalized")setPeriods(rows=>rows.map(p=>p.id===result.run.period_id?{...p,status:"Locked",version:p.version+1}:p));}}/>}
     {!busy&&access?.capabilities.includes("compensation.read")&&<CompensationPanel key={'compensation:'+(user?.email||'')} canManage={access.capabilities.includes("compensation.manage")}/>}
     {!busy&&(personalPayslips||staffPayslips)&&<PayslipPanel key={'payslips:'+(user?.role||'')+':'+(user?.email||'')+':'+(access?.own_employee_id??'staff')} employee={personalPayslips} canGenerate={staffPayslips&&access.capabilities.includes('run.prepare')} canAudit={staffPayslips&&access.capabilities.includes('audit.read')} sourceRevision={processingRevision}/>}
+    {!busy&&personalPayslips&&<MyPayments key={'my-payments:'+user.email+':'+access.own_employee_id+':'+revision}/>}
     {!busy&&['hr','admin'].includes(user?.role)&&<DisbursementPanel key={'disbursement:'+user.role+':'+user.email+':'+revision} sourceRevision={processingRevision}/>}
     <div className="surface-card payroll-panel"><h2>Foundation scope</h2><p>Salary structures are available to explicitly authorized accounts. Estimated payroll calculations are available to authorized preparers. Independent approvals and finalization are available to explicitly authorized accounts. Published salary statements are available to verified employees and authorized payroll staff. Authorized payment staff can record and independently review external payment evidence. Locking a period does not calculate or pay salaries.</p></div>
   </section>;
