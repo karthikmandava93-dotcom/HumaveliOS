@@ -4,3 +4,15 @@
 .governance-panel{border-top:3px solid #087f5b}.governance-banner{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding:16px;border-radius:10px;background:linear-gradient(115deg,#063f35,#095c49);color:#fff}.governance-banner :is(h2,small){color:#fff}.governance-banner p{color:#c5e9da;margin:6px 0 0}.governance-panel label{display:grid;gap:6px;min-width:0}.governance-panel :is(select,textarea){width:100%;min-width:0}.governance-panel textarea{resize:vertical}.governance-panel .payroll-kpis{align-items:stretch}.governance-panel .payroll-kpis strong{font-size:1.1rem;font-variant-numeric:tabular-nums}.governance-status{border:1px solid var(--border-subtle);padding:5px 10px;border-radius:6px;font-weight:600}.governance-actions{display:grid;gap:12px}.governance-panel details{min-width:0}.governance-panel summary{cursor:pointer;padding:8px 0}.governance-panel :is(textarea,summary):focus-visible{outline:3px solid #087f5b;outline-offset:3px}
 
 .payslip-panel{border-top:3px solid #087f5b}.payslip-panel label{display:grid;gap:6px;min-width:0}.payslip-panel select{width:100%;min-width:0}.payslip-panel .payroll-list>li>div{min-width:0}.payslip-panel .payslip-buttons{display:flex;flex-wrap:wrap;gap:8px}.payslip-panel .payslip-history{flex-basis:100%;width:100%}.payslip-digest{font-size:.75rem;overflow-wrap:anywhere;word-break:break-all;display:block;max-width:100%}.payslip-panel details summary{cursor:pointer;padding:8px 0}.payslip-panel summary:focus-visible{outline:3px solid #087f5b;outline-offset:3px}.payslip-panel .payroll-kpis{align-items:stretch}
+
+/* Disbursement register: scoped to the payment workspace. */
+.payroll-panel[aria-label="Disbursement Centre"] .payroll-kpis{grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));align-items:stretch}
+.payroll-panel[aria-label="Disbursement Centre"] .payroll-kpis strong{overflow-wrap:anywhere;font-size:clamp(1rem,2vw,1.25rem)}
+.payroll-panel[aria-label="Disbursement Centre"] .payroll-list>li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;gap:16px;padding:16px}
+.payroll-panel[aria-label="Disbursement Centre"] .payroll-list>li>div{min-width:0;gap:8px}
+.payroll-panel[aria-label="Disbursement Centre"] .governance-status{justify-self:start}
+.payroll-panel[aria-label="Disbursement Centre"] input:not([type="checkbox"]){width:100%;min-width:0}
+.payroll-panel[aria-label="Disbursement Centre"] label:has(input[type="checkbox"]){display:flex;align-items:center;gap:10px;min-height:44px}
+.payroll-panel[aria-label="Disbursement Centre"] input[type="checkbox"]{min-height:0;width:20px;height:20px;accent-color:#087f5b;flex-shrink:0}
+.payroll-panel[aria-label="Disbursement Centre"] .payroll-revision{border-left:3px solid #087f5b}
+@media(max-width:640px){.payroll-panel[aria-label="Disbursement Centre"] .payroll-list>li{grid-template-columns:minmax(0,1fr);padding:12px}.payroll-panel[aria-label="Disbursement Centre"] .payroll-heading>button{flex:1 1 140px}}
