@@ -45,6 +45,7 @@ export function RecruitmentPage() {
   const [summary, setSummary] = useState(null);
   const [stageFilter, setStageFilter] = useState('All');
   const [search, setSearch] = useState('');
+  const [filters, setFilters] = useState({department:'',role:'',source:'',recruiter:''});
   const [view, setView] = useState('Table');
   const [archived, setArchived] = useState(false);
   const [page, setPage] = useState(0);
@@ -66,19 +67,20 @@ export function RecruitmentPage() {
       const params = new URLSearchParams({skip: String(page * 100), limit: '100', archived: String(archived)});
       if (stageFilter !== 'All') params.set('stage', stageFilter);
       if (search.trim()) params.set('search', search.trim());
+      Object.entries(filters).forEach(([key,value])=>{if(value.trim()) params.set(key,value.trim());});
       const q = params.toString() ? `?${params.toString()}` : '';
       const [list, sum] = await Promise.all([
         apiRequest(`/candidates${q}`),
         apiRequest('/recruitment/summary'),
       ]);
-      setCandidates(list);
+      setCandidates(Array.isArray(list) ? list : []);
       setSummary(sum);
     } catch (err) {
       setError(err.message || 'Could not load recruitment pipeline.');
     } finally {
       setLoading(false);
     }
-  }, [stageFilter, search, archived, page]);
+  }, [stageFilter, search, archived, page, filters]);
 
   useEffect(() => {
     loadData();
@@ -90,7 +92,7 @@ export function RecruitmentPage() {
     setError('');
     setNotice('');
     try {
-      await apiRequest(editing ? `/candidates/${editing}` : '/candidates', {
+      await apiRequest(editing ? `/candidates/${editing}?expected_updated_at=${encodeURIComponent(form.updated_at)}` : '/candidates', {
         method: editing ? 'PUT' : 'POST',
         body: {
           ...form,
@@ -268,7 +270,9 @@ export function RecruitmentPage() {
             <option key={s} value={s}>{s}</option>
           ))}
         </select>
+        {Object.keys(filters).map(key=><input key={key} aria-label={'Filter by '+key} placeholder={key[0].toUpperCase()+key.slice(1)} className="form-input ats-filter" value={filters[key]} onChange={e=>{setPage(0);setFilters(old=>({...old,[key]:e.target.value}));}}/>)}
         <button type="submit" className="btn btn-secondary btn-sm">Filter</button>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={()=>{setPage(0);setSearch('');setStageFilter('All');setFilters({department:'',role:'',source:'',recruiter:''});}}>Clear filters</button>
       </form>
 
       <div className="ats-tabs" aria-label="Recruitment views">
