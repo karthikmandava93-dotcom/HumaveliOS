@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, Briefcase, CheckCircle2, Plus, Trash2, Upload } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
+
 
 const STAGES = ['Applied', 'Screening', 'Interview', 'Offer', 'Hired', 'Rejected', 'Withdrawn'];
 
@@ -17,23 +18,25 @@ const EMPTY_CANDIDATE = {
   notes: '',
 };
 
-function parseCsvLine(line) {
-  const result = [];
-  let current = '';
-  let inQuotes = false;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
+function parseCsv(text) {
+  const rows = [];
+  let row = [], cell = '', quoted = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
     if (ch === '"') {
-      inQuotes = !inQuotes;
-    } else if (ch === ',' && !inQuotes) {
-      result.push(current.trim());
-      current = '';
-    } else {
-      current += ch;
-    }
+      if (quoted && text[i + 1] === '"') { cell += '"'; i += 1; }
+      else quoted = !quoted;
+    } else if (!quoted && ch === ',') {
+      row.push(cell.trim()); cell = '';
+    } else if (!quoted && (ch === '\n' || ch === '\r')) {
+      if (ch === '\r' && text[i + 1] === '\n') i += 1;
+      row.push(cell.trim()); if (row.some(Boolean)) rows.push(row);
+      row = []; cell = '';
+    } else cell += ch;
   }
-  result.push(current.trim());
-  return result;
+  if (quoted) throw new Error('CSV contains an unclosed quoted field.');
+  row.push(cell.trim()); if (row.some(Boolean)) rows.push(row);
+  return rows;
 }
 
 export function RecruitmentPage() {
@@ -41,6 +44,12 @@ export function RecruitmentPage() {
   const [summary, setSummary] = useState(null);
   const [stageFilter, setStageFilter] = useState('All');
   const [search, setSearch] = useState('');
+  const [view, setView] = useState('Table');
+  const [archived, setArchived] = useState(false);
+  const [page, setPage] = useState(0);
+  const [selected, setSelected] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const [csvRows, setCsvRows] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -49,11 +58,11 @@ export function RecruitmentPage() {
   const [form, setForm] = useState(EMPTY_CANDIDATE);
   const [saving, setSaving] = useState(false);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({skip: String(page * 100), limit: '100', archived: String(archived)});
       if (stageFilter !== 'All') params.set('stage', stageFilter);
       if (search.trim()) params.set('search', search.trim());
       const q = params.toString() ? `?${params.toString()}` : '';
@@ -68,11 +77,11 @@ export function RecruitmentPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [stageFilter, search, archived, page]);
 
   useEffect(() => {
     loadData();
-  }, [stageFilter]);
+  }, [loadData]);
 
   const handleCreate = async (e) => {
     e.preventDefault();
@@ -80,17 +89,18 @@ export function RecruitmentPage() {
     setError('');
     setNotice('');
     try {
-      await apiRequest('/candidates', {
-        method: 'POST',
+      await apiRequest(editing ? `/candidates/${editing}` : '/candidates', {
+        method: editing ? 'PUT' : 'POST',
         body: {
           ...form,
-          recruiter: form.recruiter.trim() || null,
-          notes: form.notes.trim() || null,
+          recruiter: (form.recruiter || '').trim() || null,
+          notes: (form.notes || '').trim() || null,
         },
       });
       setModalOpen(false);
       setForm(EMPTY_CANDIDATE);
-      setNotice('Candidate added to pipeline.');
+      setNotice(editing ? 'Candidate updated.' : 'Candidate added to pipeline.');
+      setEditing(null); setSelected(null);
       await loadData();
     } catch (err) {
       setError(err.message || 'Could not add candidate.');
@@ -103,31 +113,7 @@ export function RecruitmentPage() {
     setError('');
     setNotice('');
     try {
-      await apiRequest(`/candidates/${cand.id}`, {
-        method: 'PUT',
-        body: {
-          candidate_id: cand.candidate_id,
-          full_name: cand.full_name,
-          email: cand.email,
-          role: cand.role,
-          department: cand.department,
-          source: cand.source,
-          stage: nextStage,
-          applied_date: String(cand.applied_date).slice(0, 10),
-          interview_date: cand.interview_date ? String(cand.interview_date).slice(0, 10) : null,
-          offer_date: cand.offer_date ? String(cand.offer_date).slice(0, 10) : null,
-          hired_date:
-            nextStage === 'Hired'
-              ? cand.hired_date
-                ? String(cand.hired_date).slice(0, 10)
-                : new Date().toISOString().slice(0, 10)
-              : cand.hired_date
-                ? String(cand.hired_date).slice(0, 10)
-                : null,
-          recruiter: cand.recruiter,
-          notes: cand.notes,
-        },
-      });
+      await apiRequest(`/candidates/${cand.id}/stage?stage=${encodeURIComponent(nextStage)}`, { method: 'PATCH' });
       setNotice(`Moved ${cand.full_name} to ${nextStage}.`);
       await loadData();
     } catch (err) {
@@ -136,10 +122,10 @@ export function RecruitmentPage() {
   };
 
   const handleDelete = async (cand) => {
-    if (!window.confirm(`Delete candidate ${cand.full_name}?`)) return;
+    if (!window.confirm(`Archive candidate ${cand.full_name}? You can restore this record.`)) return;
     try {
       await apiRequest(`/candidates/${cand.id}`, { method: 'DELETE' });
-      setNotice(`Removed ${cand.full_name}.`);
+      setNotice(`Archived ${cand.full_name}.`);
       await loadData();
     } catch (err) {
       setError(err.message || 'Could not delete candidate.');
@@ -154,20 +140,20 @@ export function RecruitmentPage() {
     setNotice('');
     try {
       const text = await file.text();
-      const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+      const lines = parseCsv(text.replace(/^\uFEFF/, ''));
       if (lines.length < 2) {
         setError('CSV must include a header row and at least one candidate row.');
         return;
       }
-      const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
+      const headers = lines[0].map((h) => h.toLowerCase());
       const rows = lines.slice(1).map((line) => {
-        const vals = parseCsvLine(line);
+        const vals = line;
         const obj = {};
         headers.forEach((h, idx) => {
           obj[h] = vals[idx] || '';
         });
         return {
-          candidate_id: obj.candidate_id || `CAND-${Math.floor(1000 + Math.random() * 9000)}`,
+          candidate_id: obj.candidate_id || `CAND-${crypto.randomUUID().slice(0, 12)}`,
           full_name: obj.full_name || '',
           email: obj.email || '',
           role: obj.role || '',
@@ -179,18 +165,32 @@ export function RecruitmentPage() {
           notes: obj.notes || null,
         };
       });
-      const res = await apiRequest('/candidates/import', { method: 'POST', body: rows });
+      if (rows.length > 500) throw new Error('Maximum 500 rows per upload.');
+      setCsvRows(rows);
+    } catch (err) { setError(err.message || 'CSV preview failed.'); }
+  };
+
+  const confirmImport = async () => {
+    setSaving(true);
+    try {
+      const res = await apiRequest('/candidates/import', { method: 'POST', body: csvRows });
+      setCsvRows(null);
       setNotice(
         `Imported ${res.imported} candidate(s); ${res.failed} failed.${res.errors?.length ? ` First error: ${res.errors[0]}` : ''}`
       );
       await loadData();
     } catch (err) {
       setError(err.message || 'CSV import failed.');
-    }
+    } finally { setSaving(false); }
   };
 
+  const restore = async (c) => {
+    try { await apiRequest(`/candidates/${c.id}/restore`, {method:'POST'}); setSelected(null); await loadData(); setNotice('Candidate restored.'); }
+    catch (err) { setError(err.message); }
+  };
+  const edit = (c) => { setForm({...c, recruiter:c.recruiter || '', notes:c.notes || ''}); setEditing(c.id); setSelected(null); setModalOpen(true); };
   return (
-    <>
+    <div className="recruitment-v6">
       <div className="app-page-header">
         <div>
           <div className="module-header-kicker">Talent acquisition</div>
@@ -205,7 +205,7 @@ export function RecruitmentPage() {
             <span>Import CSV</span>
             <input type="file" accept=".csv" onChange={handleCsvUpload} style={{ display: 'none' }} />
           </label>
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => setModalOpen(true)}>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => { setEditing(null); setForm({...EMPTY_CANDIDATE, applied_date:new Date().toISOString().slice(0,10)}); setModalOpen(true); }}>
             <Plus size={14} />
             <span>Add Candidate</span>
           </button>
@@ -259,9 +259,9 @@ export function RecruitmentPage() {
           style={{ maxWidth: 280 }}
           placeholder="Search candidates, role, source..."
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => { setPage(0); setSearch(e.target.value); }}
         />
-        <select className="form-select" style={{ width: 'auto' }} value={stageFilter} onChange={(e) => setStageFilter(e.target.value)}>
+        <select className="form-select" style={{ width: 'auto' }} value={stageFilter} onChange={(e) => { setPage(0); setStageFilter(e.target.value); }}>
           <option value="All">All stages</option>
           {STAGES.map((s) => (
             <option key={s} value={s}>{s}</option>
@@ -270,13 +270,26 @@ export function RecruitmentPage() {
         <button type="submit" className="btn btn-secondary btn-sm">Filter</button>
       </form>
 
-      {loading ? (
+      <div className="ats-tabs" aria-label="Recruitment views">
+        {['Table','Pipeline','Interviews','Analytics'].map(v => <button key={v} type="button" className={view === v ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'} aria-pressed={view===v} onClick={()=>setView(v)}>{v}</button>)}
+        <button type="button" className="btn btn-secondary btn-sm" aria-pressed={archived} onClick={()=>{setPage(0);setArchived(!archived);setView('Table');}}>{archived?'Show active':'Archived candidates'}</button>
+      </div>
+      {view === 'Analytics' && summary ? <div className="ats-analytics">
+        { [['Stage distribution',summary.stage_breakdown],['Candidate sources',summary.source_breakdown],['Departments',summary.department_breakdown]].map(([label,values])=><section className="surface-card" key={label}><h3>{label}</h3>{Object.entries(values||{}).map(([name,n])=><div className="ats-metric" key={name}><span>{name}</span><progress max={Math.max(1,summary.total_candidates)} value={n}/><strong>{n}</strong></div>)}</section>)}
+        <section className="surface-card"><h3>Average time to hire</h3><strong>{summary.average_time_to_hire_days ?? 'Not available'} {summary.average_time_to_hire_days != null ? 'days' : ''}</strong><p>Based on recorded application and hire dates.</p></section>
+      </div> : loading ? (
         <div className="surface-card module-loading" style={{ padding: '1.25rem' }} role="status"><span className="module-loading-label">Loading candidates...</span><div className="workspace-skeleton" aria-hidden="true" /><div className="workspace-skeleton" aria-hidden="true" /></div>
       ) : candidates.length === 0 ? (
         <div className="app-empty-state">
           <Briefcase size={28} color="var(--brand-primary)" />
           <strong>No candidates recorded</strong>
           <p style={{ fontSize: '0.9rem' }}>Add a candidate manually or import a CSV roster.</p>
+        </div>
+      ) : view === 'Pipeline' || view === 'Interviews' ? (
+        <div className="ats-board">
+          {(view==='Interviews'?['Interview']:STAGES).map(stage=><section key={stage} className="ats-column"><h3>{stage} <small>{candidates.filter(c=>c.stage===stage).length}</small></h3>
+            {candidates.filter(c=>c.stage===stage).map(c=><article className="ats-candidate" key={c.id}><button className="ats-name" onClick={()=>setSelected(c)}>{c.full_name}</button><span>{c.role}</span><small>{c.department} · {c.recruiter || 'Unassigned'}</small>{c.interview_date && <small>Interview: {c.interview_date}</small>}<select aria-label={'Stage for '+c.full_name} className="form-select" value={c.stage} onChange={e=>handleStageChange(c,e.target.value)}>{STAGES.map(s=><option key={s}>{s}</option>)}</select></article>)}
+          </section>)}
         </div>
       ) : (
         <div className="data-table-wrap">
@@ -295,7 +308,7 @@ export function RecruitmentPage() {
               {candidates.map((c) => (
                 <tr key={c.id}>
                   <td>
-                    <div style={{ fontWeight: 600 }}>{c.full_name}</div>
+                    <button className="ats-name" onClick={()=>setSelected(c)}>{c.full_name}</button>
                     <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{c.candidate_id} · {c.email}</div>
                   </td>
                   <td>
@@ -308,6 +321,7 @@ export function RecruitmentPage() {
                       className="form-select"
                       style={{ padding: '0.35rem 0.5rem', fontSize: '0.82rem', width: 'auto' }}
                       value={c.stage}
+                      disabled={archived}
                       onChange={(e) => handleStageChange(c, e.target.value)}
                     >
                       {STAGES.map((s) => (
@@ -317,8 +331,8 @@ export function RecruitmentPage() {
                   </td>
                   <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.8rem' }}>{String(c.applied_date).slice(0, 10)}</td>
                   <td>
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleDelete(c)} title="Delete">
-                      <Trash2 size={14} color="var(--status-danger)" />
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => archived ? restore(c) : handleDelete(c)} title={archived ? "Restore" : "Archive"}>
+                      {archived ? "Restore" : <Trash2 size={14} color="var(--status-danger)" />}
                     </button>
                   </td>
                 </tr>
@@ -328,10 +342,13 @@ export function RecruitmentPage() {
         </div>
       )}
 
+      {view !== 'Analytics' && <div className="ats-tabs"><button className="btn btn-secondary btn-sm" disabled={page===0 || loading} onClick={()=>setPage(p=>p-1)}>Previous</button><span>Page {page+1}</span><button className="btn btn-secondary btn-sm" disabled={candidates.length<100 || loading} onClick={()=>setPage(p=>p+1)}>Next</button></div>}
+      {selected && <div className="modal-backdrop" onClick={()=>setSelected(null)}><section className="modal-panel ats-profile" role="dialog" aria-label="Candidate 360" onClick={e=>e.stopPropagation()}><h2>{selected.full_name}</h2><p>Candidate 360 · {selected.candidate_id}</p>{['email','role','department','source','stage','recruiter','applied_date','interview_date','offer_date','hired_date','notes'].map(k=><div className="ats-metric" key={k}><strong>{k.replaceAll('_',' ')}</strong><span>{selected[k] || 'Not recorded'}</span></div>)}<div className="ats-tabs"><button className="btn btn-secondary" onClick={()=>setSelected(null)}>Close</button><button className="btn btn-primary" onClick={()=>archived?restore(selected):edit(selected)}>{archived?'Restore':'Edit candidate'}</button></div></section></div>}
+      {csvRows && <div className="modal-backdrop"><section className="modal-panel" role="dialog" aria-label="CSV import preview"><h2>Review CSV import</h2><p>{csvRows.length} candidate rows. Existing IDs and emails will be validated by the server.</p><div className="ats-preview">{csvRows.slice(0,20).map((c,i)=><div key={i}>{i+1}. {c.full_name || 'Missing name'} · {c.email || 'Missing email'} · {c.role}</div>)}</div><div className="ats-tabs"><button className="btn btn-secondary" disabled={saving} onClick={()=>setCsvRows(null)}>Cancel</button><button className="btn btn-primary" disabled={saving} onClick={confirmImport}>Confirm import</button></div></section></div>}
       {modalOpen && (
         <div className="modal-backdrop" onClick={() => setModalOpen(false)}>
-          <div className="modal-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Add candidate">
-            <h2 style={{ fontSize: '1.3rem', marginBottom: '1rem' }}>Add Candidate</h2>
+          <div className="modal-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={editing ? "Edit candidate" : "Add candidate"}>
+            <h2 style={{ fontSize: '1.3rem', marginBottom: '1rem' }}>{editing ? "Edit Candidate" : "Add Candidate"}</h2>
             <form onSubmit={handleCreate} style={{ display: 'grid', gap: '0.9rem' }}>
               <div className="form-grid-2">
                 <div className="form-field">
@@ -373,14 +390,17 @@ export function RecruitmentPage() {
                   <input className="form-input" value={form.recruiter} onChange={(e) => setForm({ ...form, recruiter: e.target.value })} />
                 </div>
               </div>
+
+              <div className="form-grid-2">{['interview_date','offer_date','hired_date'].map(k=><label key={k} className="form-field">{k.replaceAll('_',' ')}<input type="date" className="form-input" value={form[k] || ''} onChange={e=>setForm({...form,[k]:e.target.value || null})}/></label>)}</div>
+              <label className="form-field">Notes<textarea className="form-input" value={form.notes || ''} onChange={e=>setForm({...form,notes:e.target.value})}/></label>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Add Candidate'}</button>
+                <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : editing ? 'Save changes' : 'Add Candidate'}</button>
               </div>
             </form>
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }
