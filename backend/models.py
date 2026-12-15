@@ -516,6 +516,17 @@ class HRDocumentVersion(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class HRDocumentProvenance(Base):
+    """Immutable template attribution for versions created after V10.8.
+    Missing attribution on older versions is deliberately unknown.
+    """
+    __tablename__ = "hr_document_provenance"
+    version_id: Mapped[int] = mapped_column(ForeignKey("hr_document_versions.id"), primary_key=True)
+    template_id: Mapped[int] = mapped_column(ForeignKey("hr_document_templates.id"))
+    template_version: Mapped[int] = mapped_column(Integer)
+    template_sha256: Mapped[str] = mapped_column(String(64))
+
+
 class HRDocumentEvent(Base):
     __tablename__ = "hr_document_events"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
