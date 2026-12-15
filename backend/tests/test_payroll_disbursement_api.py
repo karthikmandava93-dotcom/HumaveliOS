@@ -134,4 +134,49 @@ def test_disbursement_api(tmp_path):
         db.query(PayrollDisbursementGrant).filter_by(user_id=ids["auditor"]).one().revoked_at=datetime.utcnow()
         db.commit()
     assert a.get(pay).status_code==403
+    # A second worker remains unpaid; use a fresh period for a true two-row batch.
+    period2=post(m,"/payroll/periods",{"year":2027,"month":1})
+    run2=post(m,proc+"/runs",{"period_id":period2["id"],"expected_revision":0})
+    approval2=post(m,gov+"/submit",{"run_id":run2["id"],"expected_revision":1})
+    d2=gov+"/approvals/"+str(approval2["id"])+"/decision"
+    post(c,d2,{"expected_version":1,"action":"Review"},200)
+    post(c,d2,{"expected_version":2,"action":"Approve"},200)
+    post(f,d2,{"expected_version":3,"action":"Finalize"},200)
+    with SessionLocal() as db:
+        seal2=db.query(PayrollFinalization).filter_by(run_id=run2["id"]).one().id
+        entries=db.query(PayrollEntry).filter_by(run_id=run2["id"]).order_by(PayrollEntry.id).all()
+        assert len(entries)==2
+        batch=[{"finalization_id":seal2,"entry_id":e.id,"amount":format(e.net,".2f"),"method":"BankTransfer","reference":"BATCH-"+str(i)} for i,e in enumerate(entries)]
+    bulk=pay+"/bulk"
+    post(c,bulk,{"records":batch},403)
+    post(m,bulk,{"records":[]},422)
+    post(m,bulk,{"records":batch*26},422)
+    post(m,bulk,{"records":[batch[0],{**batch[1],"reference":batch[0]["reference"].lower()}]},409)
+    post(m,bulk,{"records":[batch[0],{**batch[1],"entry_id":batch[0]["entry_id"]}]},409)
+    post(m,bulk,{"records":[batch[0],{**batch[1],"finalization_id":seal["id"]}]},422)
+    error=post(m,bulk,{"records":[batch[0],{**batch[1],"amount":"0"}]},422)
+    assert error["detail"]["row"]==2
+    with SessionLocal() as db:
+        assert db.query(PayrollDisbursement).count()==2
+        assert db.query(PayrollDisbursementEvent).count()==5
+    observed=[]
+    def fail_second(mapper,connection,target):
+        if target.action=="DISBURSEMENT_RECORDED":
+            observed.append(True)
+            if len(observed)==2:raise RuntimeError("synthetic second batch audit failure")
+    event.listen(AuditLog,"before_insert",fail_second)
+    try:
+        with pytest.raises(RuntimeError,match="synthetic second batch audit failure"):
+            m.post(bulk,json={"records":batch})
+    finally:event.remove(AuditLog,"before_insert",fail_second)
+    assert len(observed)==2
+    with SessionLocal() as db:
+        assert db.query(PayrollDisbursement).count()==2
+        assert db.query(PayrollDisbursementEvent).count()==5
+    saved=post(m,bulk,{"records":batch})
+    assert saved["count"]==2 and all(v["status"]=="Pending" for v in saved["records"])
+    post(m,bulk,{"records":batch},409)
+    with SessionLocal() as db:
+        assert db.query(PayrollDisbursement).count()==4
+        assert db.query(PayrollDisbursementEvent).count()==7
     for client in clients.values():client.close()
