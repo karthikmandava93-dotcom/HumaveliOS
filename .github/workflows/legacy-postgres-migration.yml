@@ -84,3 +84,19 @@ jobs:
           rm /tmp/humavelios_operations_test.payslip.checksum /tmp/humavelios_restore_test.payslip.checksum /tmp/humavelios_operations_test.payslip.valid /tmp/humavelios_restore_test.payslip.valid
           rm /tmp/humavelios_operations_test.salary.checksum /tmp/humavelios_restore_test.salary.checksum
           rm /tmp/operations.dump /tmp/humavelios_operations_test.checksum /tmp/humavelios_restore_test.checksum
+      - name: Export verified synthetic payslip for visual review
+        env:
+          PGPASSWORD: synthetic_ci_only
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/payslip-review"
+          psql -h 127.0.0.1 -U migration_test -d humavelios_restore_test -Atc "SELECT encode(pdf_bytes,'hex') FROM payroll_payslips WHERE encode(sha256(pdf_bytes),'hex') = sha256 ORDER BY id LIMIT 1" | python -c 'import sys; from pathlib import Path; data=bytes.fromhex(sys.stdin.read()); assert data.startswith(b"%PDF-"); Path(sys.argv[1]).write_bytes(data)' "$RUNNER_TEMP/payslip-review/synthetic-payslip.pdf"
+          psql -h 127.0.0.1 -U migration_test -d humavelios_restore_test -Atc "SELECT sha256 FROM payroll_payslips WHERE encode(sha256(pdf_bytes),'hex') = sha256 ORDER BY id LIMIT 1" > "$RUNNER_TEMP/payslip-review/expected-sha256.txt"
+          python -c 'import hashlib,sys; from pathlib import Path; p=Path(sys.argv[1]); assert hashlib.sha256((p/"synthetic-payslip.pdf").read_bytes()).hexdigest()==(p/"expected-sha256.txt").read_text().strip()' "$RUNNER_TEMP/payslip-review"
+      - name: Retain synthetic payslip review evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-payslip-postgres-${{ matrix.postgres }}
+          path: ${{ runner.temp }}/payslip-review/
+          if-no-files-found: error
+          retention-days: 7
