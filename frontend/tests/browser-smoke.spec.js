@@ -323,3 +323,40 @@ for(const width of [375,768,1100,1440,1920]){
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
   });
 }
+
+test('V10.3 HR assignment, resolution and confidential comment controls',async({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  await loginFixture(page,'hr');
+  let row={id:81,title:'Synthetic helpdesk case',description:'Synthetic details',category:'Documentation',priority:'High',status:'Submitted',version:1,assigned_to:null,sla:{state:'due_soon',due_at:'2026-12-16T00:00:00Z',escalation_required:true}};
+  let notes=[];
+  await page.route('**/api/hr-operations/**',async route=>{
+    const req=route.request(),url=new URL(req.url()),p=url.pathname;
+    if(p.endsWith('/summary'))return route.fulfill({json:{total:1,by_status:{[row.status]:1},scope:'all'}});
+    if(p.endsWith('/intelligence'))return route.fulfill({json:{counts:{active:1,unassigned:1,breached:0,due_soon:1,escalations:1}}});
+    if(p.endsWith('/assignees'))return route.fulfill({json:[{id:5,email:'synthetic-hr@example.com'}]});
+    if(p.endsWith('/comments')){
+      if(req.method()==='POST'){notes.unshift({id:notes.length+1,...req.postDataJSON(),mine:true});row.version++;return route.fulfill({status:201,json:{version:row.version}})}
+      return route.fulfill({json:notes});
+    }
+    if(p.endsWith('/requests'))return route.fulfill({json:url.searchParams.get('search')==='absent'?[]:[row]});
+    if(req.method()==='PATCH'){row={...row,...req.postDataJSON(),version:row.version+1};return route.fulfill({json:row})}
+    return route.fulfill({json:{...row,events:[{version:row.version,status:row.status,created_at:'2026-12-15T00:00:00Z'}]}});
+  });
+  await page.goto(base+'/app/hr-operations');
+  await page.getByRole('button',{name:/Synthetic helpdesk case/}).click();
+  const panel=page.getByRole('region',{name:'Request details'});
+  await panel.getByLabel('Assign to HR').selectOption('5');
+  await panel.getByRole('button',{name:'Assign request'}).click();
+  await panel.getByRole('button',{name:'In Progress',exact:true}).click();
+  await panel.getByLabel('Comment',{exact:true}).fill('Synthetic HR note');
+  await panel.getByLabel('Visibility').selectOption('internal');
+  await panel.getByRole('button',{name:'Post comment'}).click();
+  await expect(panel.getByText('Synthetic HR note')).toBeVisible();
+  await panel.getByRole('button',{name:'Resolved',exact:true}).click();
+  await panel.getByRole('button',{name:'Closed',exact:true}).click();
+  await expect(panel.getByRole('button',{name:'Post comment'})).toHaveCount(0);
+  await panel.getByRole('button',{name:'Close details'}).click();
+  await page.getByLabel('Search requests').fill('absent');
+  await page.getByRole('button',{name:'Apply filters'}).click();
+  await expect(page.getByText('No requests in your scope.')).toBeVisible();
+});
