@@ -77,3 +77,45 @@ def test_operations_scope_lifecycle_and_atomic_audit(tmp_path):
         assert db.query(HROperationRequest).count()==1
         assert db.query(HROperationEvent).filter_by(request_id=rid).count()==5
         assert db.query(AuditLog).filter_by(module="HR Operations",target_id=str(rid)).count()==5
+
+    # V10.3 confidentiality and SLA regression with an independent request.
+    from models import HRRequestComment
+    from datetime import timedelta
+    assert emp.get(base+"/assignees").status_code==403
+    assert hr.get(base+"/assignees").json()==[{"id":ids["hr"],"email":"ops-hr@example.com"}]
+    second=emp.post(base+"/requests",json={**payload,"title":"Urgent synthetic case","priority":"High"})
+    assert second.status_code==201,second.text
+    second_id=second.json()["id"]
+    url=base+"/requests/"+str(second_id)
+    assert second.json()["sla"]["escalation_required"] is True
+    assert emp.post(url+"/comments",json={"body":"Forbidden","visibility":"internal","expected_version":1}).status_code==403
+    assert other.get(url+"/comments").status_code==404
+    assert other.post(url+"/comments",json={"body":"Forbidden","expected_version":1}).status_code==404
+    assert hr.post(url+"/comments",json={"body":"Private synthetic note","visibility":"internal","expected_version":1}).status_code==201
+    assert emp.get(url+"/comments").json()==[]
+    assert all(e["action"]!="INTERNAL_COMMENT" for e in emp.get(url).json()["events"])
+    assert hr.get(url+"/comments").json()[0]["body"]=="Private synthetic note"
+    assert emp.post(url+"/comments",json={"body":"Stale","expected_version":1}).status_code==409
+    assert emp.post(url+"/comments",json={"body":"Public synthetic reply","expected_version":2}).status_code==201
+    assert [c["body"] for c in emp.get(url+"/comments").json()]==["Public synthetic reply"]
+    assert len(hr.get(url+"/comments").json())==2
+    assert other.get(base+"/requests?search=Urgent").json()==[]
+    assert [r["id"] for r in hr.get(base+"/requests?search=Urgent&priority=High&status=Submitted").json()]==[second_id]
+    assert hr.get(base+"/requests?search=%25").json()==[]
+    with SessionLocal() as db:
+        row=db.get(HROperationRequest,second_id)
+        row.created_at=datetime.utcnow()-timedelta(hours=25)
+        db.commit()
+    assert hr.get(url).json()["sla"]["state"]=="breached"
+    assert hr.get(base+"/intelligence").json()["counts"]["breached"]==1
+    assert other.get(base+"/intelligence").json()["counts"]["active"]==0
+    event.listen(AuditLog,"before_insert",fail_audit)
+    try:
+        with pytest.raises(RuntimeError,match="synthetic audit failure"):
+            hr.post(url+"/comments",json={"body":"Rollback","expected_version":3})
+    finally:
+        event.remove(AuditLog,"before_insert",fail_audit)
+    assert hr.get(url).json()["version"]==3
+    with SessionLocal() as db:
+        assert db.query(HRRequestComment).filter_by(request_id=second_id).count()==2
+        assert db.query(HROperationEvent).filter_by(request_id=second_id).count()==3
