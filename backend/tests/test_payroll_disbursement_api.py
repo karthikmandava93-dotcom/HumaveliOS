@@ -6,8 +6,8 @@ from hashlib import sha256
 from io import BytesIO
 import pytest
 
-def test_disbursement_api(tmp_path):
-    os.environ["HUMAVELIOS_RELEASE_DISBURSEMENTS"]="1"
+def test_disbursement_api(tmp_path, monkeypatch):
+    monkeypatch.setenv("HUMAVELIOS_RELEASE_DISBURSEMENTS", "1")
     os.environ["DATABASE_URL"]="sqlite:///"+(tmp_path/"disbursement-api.db").as_posix()
     for key in ("PEOPLEOS_ADMIN_EMAIL","PEOPLEOS_ADMIN_PASSWORD","PEOPLEOS_MFA_TOTP_SECRET"):os.environ.pop(key,None)
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
@@ -196,4 +196,34 @@ def test_disbursement_api(tmp_path):
     assert c.get(history).status_code==403
     assert [v["action"] for v in m.get(history).json()]==["Paid","Recorded","Failed","Processing","Recorded"]
     assert m.get(pay+"/finalizations/"+str(seal2)+"/entries/"+str(eid)+"/history").status_code==404
+    # Personal payment visibility: only the linked worker's verified paid evidence.
+    personal=o.get(pay+"/mine")
+    assert personal.status_code==200,personal.text
+    assert personal.headers["cache-control"]=="no-store"
+    assert len(personal.json())==1
+    assert personal.json()[0]=={"id":retry["id"],"year":2026,"month":12,
+        "amount":"25000.09","currency":"INR","status":"Paid",
+        "payment_date":paid["payment_date"],"method":"BankTransfer"}
+    assert x.get(pay+"/mine").json()==[] and u.get(pay+"/mine").json()==[]
+    assert m.get(pay+"/mine").status_code==403
+    assert TestClient(app).get(pay+"/mine").status_code==401
+    # Disabled by default, including for previously authorized staff and workers.
+    monkeypatch.delenv("HUMAVELIOS_RELEASE_DISBURSEMENTS")
+    assert m.get("/payroll/release-availability").json()=={"disbursements":False}
+    assert TestClient(app).get("/payroll/release-availability").status_code==401
+    for client in (m,c,o):
+        for endpoint in (pay,pay+"/access",pay+"/mine",pay+"/finalizations",
+                         pay+"/finalizations/"+str(seal["id"])+"/entries",reconciliation,history):
+            assert client.get(endpoint).status_code==403
+    post(m,pay,{**body,"reference":"DISABLED"},403)
+    post(m,bulk,{"records":batch},403)
+    post(c,rp,{"expected_version":2,"action":"Failed"},403)
+    assert m.get("/payroll/periods").status_code==200
+    assert o.get(root).status_code==200
+    with SessionLocal() as db:
+        assert db.query(PayrollDisbursement).count()==4
+        assert db.query(PayrollDisbursementEvent).count()==7
+    monkeypatch.setenv("HUMAVELIOS_RELEASE_DISBURSEMENTS","1")
+    assert m.get("/payroll/release-availability").json()=={"disbursements":True}
+    assert len(o.get(pay+"/mine").json())==1
     for client in clients.values():client.close()
