@@ -288,6 +288,62 @@ def test_postgres_operations(tmp_path):
         assert db.query(PayrollApprovalEvent).count()==4
     a2.close();admin2.close()
     print("V11.5 PostgreSQL concurrent governance, independent finalization and atomic rollback verified")
+    # V11.6: exercise real sealed payroll and populated PDF restoration.
+    from models import PayrollPayslip, PayrollPayslipPublication, PayrollPayslipEvent
+    from hashlib import sha256
+    from io import BytesIO
+    from pypdf import PdfReader
+    ps="/payroll/payslips"
+    with SessionLocal() as db:
+        seal_id=db.query(PayrollFinalization).one().id
+        for name in ("author","reviewer","admin"):
+            db.add(PayrollAccessGrant(user_id=ids[name],capability="payslip.read",granted_by=ids["admin"]))
+        db.commit()
+    payload={"finalization_id":seal_id,"employee_id":worker}
+    assert x.get(ps).json()==[]
+    def fail_payslip(action,callback):
+        observed=[]
+        def fail(mapper,connection,target):
+            if target.action==action:
+                observed.append(True);raise RuntimeError("synthetic PG payslip rollback")
+        event.listen(AuditLog,"before_insert",fail)
+        try:
+            with pytest.raises(RuntimeError,match="synthetic PG payslip rollback"):callback()
+        finally:event.remove(AuditLog,"before_insert",fail)
+        assert observed==[True]
+    fail_payslip("PAYSLIP_GENERATED",lambda:a.post(ps+"/generate",json=payload))
+    with SessionLocal() as db:
+        assert db.query(PayrollPayslip).count()==0
+        assert db.query(PayrollPayslipEvent).count()==0
+    a3=login("author")
+    assert race(ps+"/generate",payload,a,a3)==[201,409]
+    slip=a.get(ps).json()[0];sp=ps+"/"+str(slip["id"])
+    assert slip["status"]=="Generated" and not slip["can_publish"]
+    assert x.get(sp+"/pdf").status_code==404
+    assert o.get(sp+"/pdf").status_code==404
+    assert a.post(sp+"/publish").status_code==403
+    preview=a.get(sp+"/pdf");assert preview.status_code==200
+    pdf_bytes=preview.content
+    assert sha256(pdf_bytes).hexdigest()==slip["sha256"]
+    body=" ".join(p.extract_text() for p in PdfReader(BytesIO(pdf_bytes)).pages)
+    assert "25000.09" in body and "QA-other" in body and "Not proof of payment" in body
+    fail_payslip("PAYSLIP_PUBLISHED",lambda:admin.post(sp+"/publish"))
+    with SessionLocal() as db:assert db.query(PayrollPayslipPublication).count()==0
+    assert x.get(sp+"/pdf").status_code==404
+    admin3=login("admin")
+    assert race(sp+"/publish",{},admin,admin3)==[200,409]
+    assert x.get(sp+"/pdf").content==pdf_bytes
+    assert [v["id"] for v in x.get(ps).json()]==[slip["id"]]
+    assert o.get(sp+"/pdf").status_code==404
+    assert x.get(sp+"/history").status_code==403
+    assert [v["action"] for v in admin.get(sp+"/history").json()]==["Downloaded","Published","Downloaded","Generated"]
+    with SessionLocal() as db:
+        row=db.query(PayrollPayslip).one()
+        assert row.pdf_bytes==pdf_bytes and row.sha256==slip["sha256"]
+        assert db.query(PayrollPayslipPublication).count()==1
+        assert db.query(PayrollPayslipEvent).count()==4
+    a3.close();admin3.close()
+    print("V11.6 PostgreSQL concurrent payslip generation, publication, rollback, ownership and PDF integrity verified")
     # Prove repeatable-read behavior with a concurrent commit on a separate connection.
     with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
         with conn.begin():
