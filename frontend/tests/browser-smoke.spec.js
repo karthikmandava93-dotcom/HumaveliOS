@@ -239,3 +239,60 @@ test('Recruitment V6 direct manager access denied',async({page})=>{
   await page.goto(base+'/app/recruitment');
   await expect(page.getByRole('heading',{name:'Access restricted'})).toBeVisible();
 });
+
+
+const v71Goal={id:701,employee_id:1,employee_name:'Synthetic employee with a long name',employee_code:'SYN-EMP-00001',title:'Synthetic performance goal',description:'Synthetic goal description',category:'Operations',cycle:'2026',priority:'High',status:'Not Started',progress:100,created_at:'2026-11-20T00:00:00',updated_at:'2026-11-21T00:00:00',due_date:'2026-01-01T00:00:00'};
+async function goalsFixture(page,role) {
+  await loginFixture(page,role);
+  await page.route('**/api/goals**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    const payload=path.endsWith('/summary')?{total_goals:1,in_progress_goals:0,under_review_goals:0,completed_goals:0,average_progress:100,overdue_goals:1}:path.endsWith('/intelligence')?{departments:[{department:'Operations',total:1,completed:0,overdue:1,due_soon:0,average_progress:100}]}:path.endsWith('/alignment')?{objectives:[],key_results:[]}:path.endsWith('/history')?[]:[v71Goal];
+    return route.fulfill({json:payload});
+  });
+  await page.route('**/api/employees/search',route=>route.fulfill({json:employeeFixture.slice(0,1)}));
+}
+for(const width of [375,768,1100,1440,1920]){
+  test('Performance V7.1 responsive portfolio and Goal 360 '+width,async({page})=>{
+    await page.setViewportSize({width,height:900});
+    await goalsFixture(page,'hr');
+    await page.goto(base+'/app/goals');
+    await expect(page.getByRole('heading',{name:'Performance & Goals',exact:true})).toBeVisible();
+    await expect(page.locator('.goals-kpis .app-kpi-card')).toHaveCount(5);
+    const cards=await page.locator('.goals-kpis .app-kpi-card').evaluateAll(nodes=>nodes.map(n=>({top:n.getBoundingClientRect().top,left:n.getBoundingClientRect().left,right:n.getBoundingClientRect().right})));
+    if(width>=1100) expect(new Set(cards.map(c=>Math.round(c.top))).size).toBe(1);
+    expect(cards.every(c=>c.left>=0&&c.right<=width+1)).toBeTruthy();
+    await expect(page.getByText('1 goal record have inconsistent status and progress.',{exact:false})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Synthetic performance goal',exact:true})).toBeVisible();
+    expect(await page.locator('.goals-portfolio').evaluate(el=>el.scrollWidth<=el.clientWidth+2)).toBeTruthy();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+    await expect(page.getByRole('button',{name:'Archive Synthetic performance goal',exact:true})).toBeVisible();
+    await page.getByRole('button',{name:'Synthetic performance goal',exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:'Goal details'});
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText('GOAL 360',{exact:true})).toBeVisible();
+    await expect(dialog.getByText('Status and progress differ. Review before saving.')).toBeVisible();
+    await expect(dialog.getByRole('button',{name:'Save Status'})).toBeVisible();
+    const rect=await dialog.boundingBox();
+    expect(rect.x>=0&&rect.x+rect.width<=width+1).toBeTruthy();
+    await dialog.getByRole('button',{name:'Close goal details'}).click();
+    await page.getByRole('button',{name:'Alignment',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Objective alignment'})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Create objective'})).toBeVisible();
+  });
+}
+for(const role of ['employee','manager','admin']){
+  test('Performance V7.1 role controls '+role,async({page})=>{
+    await goalsFixture(page,role);
+    await page.goto(base+'/app/goals');
+    await expect(page.getByRole('button',{name:'Synthetic performance goal',exact:true})).toBeVisible();
+    await expect(page.getByRole('button',{name:'New Goal',exact:true})).toHaveCount(role==='employee'?0:1);
+    await expect(page.getByRole('button',{name:'Archive Synthetic performance goal',exact:true})).toHaveCount(role==='employee'?0:1);
+    await page.getByRole('button',{name:'Synthetic performance goal',exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:'Goal details'});
+    await expect(dialog.getByRole('button',{name:'Save Status'})).toHaveCount(role==='admin'?1:0);
+    await dialog.getByRole('button',{name:'Close goal details'}).click();
+    await page.getByRole('button',{name:'Alignment',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Objective alignment'})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Create objective'})).toHaveCount(role==='admin'?1:0);
+  });
+}
