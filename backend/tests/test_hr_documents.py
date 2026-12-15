@@ -47,7 +47,14 @@ def test_document_lifecycle(tmp_path):
     assert o.get(path).status_code==404
     assert o.get(path+"/pdf").status_code==404
     assert o.get(root).json()==[]
-    assert a.get(path+"/pdf").content.startswith(b"%PDF-")
+    from io import BytesIO
+    from pypdf import PdfReader
+    draft_response=a.get(path+"/pdf")
+    assert draft_response.status_code==200
+    assert draft_response.content.startswith(b"%PDF-")
+    draft_reader=PdfReader(BytesIO(draft_response.content))
+    assert all("DRAFT / NOT ISSUED" in page.extract_text() for page in draft_reader.pages)
+    assert "Synthetic owner" in draft_reader.pages[0].extract_text()
     assert a.post(path+"/issue",json={"expected_version":1,"reason":"Self approval"}).status_code==403
     assert a.post(path+"/revise",json={**payload,"employee_id":ids["other"],"expected_version":1}).status_code==400
     rev=a.post(path+"/revise",json={**payload,"template_id":t2.json()["id"],"expected_version":1})
@@ -75,6 +82,13 @@ def test_document_lifecycle(tmp_path):
     assert result.status_code==200 and result.content.startswith(b"%PDF-")
     assert "no-store" in result.headers["cache-control"]
     assert sha256(result.content).hexdigest()==detail["versions"][0]["sha256"]
+    issued_reader=PdfReader(BytesIO(result.content))
+    issued_text="\n".join(page.extract_text() for page in issued_reader.pages)
+    assert "Experience Certificate" in issued_text
+    assert "Synthetic owner" in issued_text
+    assert "Synthetic Company" in issued_text
+    assert "Revised wording." in issued_text
+    assert "DRAFT / NOT ISSUED" not in issued_text
     assert a.post(path+"/revise",json={**payload,"expected_version":2}).status_code==409
     assert b.post(path+"/revoke",json={"expected_version":2,"reason":"Withdrawn"}).status_code==200
     assert o.get(path+"/pdf").status_code==404 and o.get(root).json()==[]
@@ -84,3 +98,21 @@ def test_document_lifecycle(tmp_path):
         assert db.query(HRDocument).count()==1
         assert db.query(HRDocumentEvent).filter_by(action="ISSUED").count()==1
         assert db.query(HRDocumentEvent).filter_by(action="REVOKED").count()==1
+
+
+    # Multi-page pagination and literal-text rendering independently parsed.
+    from hr_documents_router import pdf
+    long_body="\n".join(f"Section {n:03d}: Synthetic employee & company <terms>." for n in range(1,181))
+    for title in ("DRAFT / NOT ISSUED","Experience Certificate"):
+        reader=PdfReader(BytesIO(pdf(title,long_body)))
+        assert len(reader.pages)>=3
+        all_text="\n".join(page.extract_text() for page in reader.pages)
+        for n in range(1,181):
+            assert f"Section {n:03d}:" in all_text
+        assert "& company <terms>" in all_text
+        for index,page in enumerate(reader.pages,1):
+            text=page.extract_text()
+            assert f"Page {index}" in text
+            assert ("DRAFT / NOT ISSUED" in text)==(title=="DRAFT / NOT ISSUED")
+            assert abs(float(page.mediabox.width)-595.28)<1
+            assert abs(float(page.mediabox.height)-841.89)<1
