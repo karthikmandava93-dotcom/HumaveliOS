@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, Briefcase, CheckCircle2, Plus, Trash2, Upload } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
+import '../../styles/recruitment-v6.css';
 
 
 const STAGES = ['Applied', 'Screening', 'Interview', 'Offer', 'Hired', 'Rejected', 'Withdrawn'];
@@ -288,7 +289,7 @@ export function RecruitmentPage() {
       ) : view === 'Pipeline' || view === 'Interviews' ? (
         <div className="ats-board">
           {(view==='Interviews'?['Interview']:STAGES).map(stage=><section key={stage} className="ats-column"><h3>{stage} <small>{candidates.filter(c=>c.stage===stage).length}</small></h3>
-            {candidates.filter(c=>c.stage===stage).map(c=><article className="ats-candidate" key={c.id}><button className="ats-name" onClick={()=>setSelected(c)}>{c.full_name}</button><span>{c.role}</span><small>{c.department} · {c.recruiter || 'Unassigned'}</small>{c.interview_date && <small>Interview: {c.interview_date}</small>}<select aria-label={'Stage for '+c.full_name} className="form-select" value={c.stage} onChange={e=>handleStageChange(c,e.target.value)}>{STAGES.map(s=><option key={s}>{s}</option>)}</select></article>)}
+            {candidates.filter(c=>c.stage===stage).map(c=><article className="ats-candidate" key={c.id}><button className="ats-name" onClick={()=>setSelected(c)}>{c.full_name}</button><span>{c.role}</span><small>{c.department} · {c.recruiter || 'Unassigned'}</small>{c.interview_date && <small>Interview: {c.interview_date}</small>}<select aria-label={'Stage for '+c.full_name} className="form-select" value={c.stage} disabled={archived} onChange={e=>handleStageChange(c,e.target.value)}>{STAGES.map(s=><option key={s}>{s}</option>)}</select></article>)}
           </section>)}
         </div>
       ) : (
