@@ -581,3 +581,69 @@ class HRWorkEvent(Base):
     action: Mapped[str] = mapped_column(String(32))
     reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class HROffboardingCase(Base):
+    __tablename__ = "hr_offboarding_cases"
+    __table_args__ = (
+        UniqueConstraint("employee_id", "active_slot", name="uq_hr_exit_active_slot"),
+        CheckConstraint("status IN ('Open','Review','Completed','Cancelled')", name="ck_hr_exit_status"),
+        CheckConstraint("(status IN ('Open','Review') AND active_slot = 1 AND active_slot IS NOT NULL) OR (status IN ('Completed','Cancelled') AND active_slot IS NULL)", name="ck_hr_exit_slot"),
+        CheckConstraint("version >= 1", name="ck_hr_exit_version"),
+        CheckConstraint("last_day >= notice_date", name="ck_hr_exit_dates"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
+    active_slot: Mapped[int | None] = mapped_column(Integer, nullable=True, default=1)
+    status: Mapped[str] = mapped_column(String(20), default="Open", index=True)
+    separation_type: Mapped[str] = mapped_column(String(30))
+    notice_date: Mapped[datetime] = mapped_column(DateTime)
+    last_day: Mapped[datetime] = mapped_column(DateTime, index=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    submitted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class HROffboardingClearance(Base):
+    __tablename__ = "hr_offboarding_clearances"
+    __table_args__ = (
+        UniqueConstraint("case_id", "category", name="uq_hr_exit_clearance"),
+        CheckConstraint("status IN ('Pending','Confirmed','Not Applicable')", name="ck_hr_exit_clearance"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    case_id: Mapped[int] = mapped_column(ForeignKey("hr_offboarding_cases.id"), index=True)
+    category: Mapped[str] = mapped_column(String(40))
+    department: Mapped[str] = mapped_column(String(40))
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="Pending")
+    evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class HROffboardingFeedback(Base):
+    __tablename__ = "hr_offboarding_feedback"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    case_id: Mapped[int] = mapped_column(ForeignKey("hr_offboarding_cases.id"), index=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class HROffboardingDocument(Base):
+    __tablename__ = "hr_offboarding_documents"
+    __table_args__ = (UniqueConstraint("case_id", "document_id", name="uq_hr_exit_document"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    case_id: Mapped[int] = mapped_column(ForeignKey("hr_offboarding_cases.id"), index=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("hr_documents.id"))
+    document_version: Mapped[int] = mapped_column(Integer)
+
+
+class HROffboardingEvent(Base):
+    __tablename__ = "hr_offboarding_events"
+    __table_args__ = (UniqueConstraint("case_id", "version", name="uq_hr_exit_event"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    case_id: Mapped[int] = mapped_column(ForeignKey("hr_offboarding_cases.id"), index=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    version: Mapped[int] = mapped_column(Integer)
+    action: Mapped[str] = mapped_column(String(40))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
