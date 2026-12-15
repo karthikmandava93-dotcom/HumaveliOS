@@ -235,6 +235,32 @@ def test_upgrade_preserves_legacy_records_and_enables_friction(tmp_path):
     assert new_plan.status_code == 200
     assert new_plan.json()["tasks"]
     assert client.post("/onboarding/generate",json={"employee_id":unrelated_id}).status_code == 409
+    # Recruitment V6: preserve records and restrict candidate mutations to HR.
+    candidate = client.get("/candidates?department=Operations&role=Analyst&source=Synthetic").json()[0]
+    cid = candidate["id"]
+    assert client.get("/candidates?department=Other").json() == []
+    for denied_client in (manager_client, admin_client, employee_client):
+        assert denied_client.get("/candidates").status_code == 403
+        assert denied_client.patch(f"/candidates/{cid}/stage?stage=Screening").status_code == 403
+        assert denied_client.delete(f"/candidates/{cid}").status_code == 403
+        assert denied_client.post(f"/candidates/{cid}/restore").status_code == 403
+    assert TestClient(app).get("/candidates").status_code == 401
+    assert client.patch(f"/candidates/{cid}/stage?stage=Invalid").status_code == 400
+    moved = client.patch(f"/candidates/{cid}/stage?stage=Screening")
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["email"] == candidate["email"]
+    assert client.put(f"/candidates/{cid}?expected_updated_at=2000-01-01T00:00:00",json=candidate).status_code == 409
+    assert client.delete(f"/candidates/{cid}").status_code == 200
+    assert client.get("/candidates").json() == []
+    assert client.get("/recruitment/summary").json()["total_candidates"] == 0
+    assert client.get("/candidates?archived=true").json()[0]["id"] == cid
+    assert client.patch(f"/candidates/{cid}/stage?stage=Offer").status_code == 404
+    assert client.delete(f"/candidates/{cid}").status_code == 404
+    restored = client.post(f"/candidates/{cid}/restore")
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["stage"] == "Screening"
+    assert restored.json()["email"] == candidate["email"]
+    assert client.get("/candidates?archived=true").json() == []
     manager_client.close()
     admin_client.close()
     client.close()
