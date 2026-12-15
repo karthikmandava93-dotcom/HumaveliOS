@@ -887,3 +887,37 @@ class PayrollFinalization(Base):
     finalized_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     snapshot_digest: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+# V11.6: immutable document bytes and separate one-time publication.
+class PayrollPayslip(Base):
+    __tablename__ = "payroll_payslips"
+    __table_args__ = (
+        UniqueConstraint("finalization_id","employee_id",name="uq_payslip_finalization_employee"),
+        CheckConstraint("length(sha256)=64 AND length(snapshot_digest)=64",name="ck_payslip_digest"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    finalization_id: Mapped[int] = mapped_column(ForeignKey("payroll_finalizations.id"), index=True)
+    entry_id: Mapped[int] = mapped_column(ForeignKey("payroll_entries.id"), unique=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
+    pdf_bytes: Mapped[bytes] = mapped_column(LargeBinary)
+    sha256: Mapped[str] = mapped_column(String(64))
+    snapshot_digest: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+class PayrollPayslipPublication(Base):
+    __tablename__ = "payroll_payslip_publications"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    payslip_id: Mapped[int] = mapped_column(ForeignKey("payroll_payslips.id"), unique=True)
+    published_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+class PayrollPayslipEvent(Base):
+    __tablename__ = "payroll_payslip_events"
+    __table_args__ = (CheckConstraint("action IN ('Generated','Published','Downloaded')",name="ck_payslip_event_action"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    payslip_id: Mapped[int] = mapped_column(ForeignKey("payroll_payslips.id"), index=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    action: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
