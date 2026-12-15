@@ -1043,7 +1043,7 @@ for(const width of [375,768,1440]){
     await panel.getByRole('button',{name:'Record selected payments (2)',exact:true}).click();
     await panel.getByRole('button',{name:'Confirm action'}).click();
     await expect(panel.getByText('Payment evidence recorded.',{exact:true})).toBeVisible();
-    await expect(panel.getByText('Pending',{exact:true})).toHaveCount(2);
+    await expect(panel.locator('.governance-status').filter({hasText:/^Pending$/})).toHaveCount(2);
     await expect(panel.getByRole('button',{name:'Mark Paid'})).toHaveCount(0);
     expect(posts).toBe(1);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
@@ -1074,7 +1074,7 @@ test('V11.7 independent payment verification',async({page})=>{
   await panel.getByLabel('External payment date').fill('2026-12-15');
   await panel.getByRole('button',{name:'Confirm action'}).click();
   await expect(panel.getByText('Payment decision recorded.',{exact:true})).toBeVisible();
-  await expect(panel.getByText('Paid',{exact:true})).toBeVisible();
+  await expect(panel.locator('.governance-status').filter({hasText:/^Paid$/})).toBeVisible();
   await expect(panel.getByRole('button',{name:'Mark Paid'})).toHaveCount(0);
   await expect(panel.getByRole('checkbox')).toHaveCount(0);
 });
