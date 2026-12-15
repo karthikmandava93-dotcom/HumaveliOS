@@ -179,4 +179,20 @@ def test_disbursement_api(tmp_path):
     with SessionLocal() as db:
         assert db.query(PayrollDisbursement).count()==4
         assert db.query(PayrollDisbursementEvent).count()==7
+    with SessionLocal() as db:
+        db.add(PayrollDisbursementGrant(user_id=ids["maker"],capability="disbursement.reconcile",granted_by=ids["admin"]))
+        db.commit()
+    reconciliation=pay+"/finalizations/"+str(seal["id"])+"/reconciliation"
+    assert c.get(reconciliation).status_code==403
+    report=m.get(reconciliation)
+    assert report.status_code==200,report.text
+    data=report.json()
+    assert data["payable"]=="50000.18" and data["verified_paid"]=="25000.09" and data["outstanding"]=="25000.09"
+    assert data["statuses"]["Paid"]["count"]==1 and data["statuses"]["Unrecorded"]["count"]==1
+    report2=m.get(pay+"/finalizations/"+str(seal2)+"/reconciliation").json()
+    assert report2["verified_paid"]=="0.00" and report2["statuses"]["Pending"]["count"]==2
+    history=pay+"/finalizations/"+str(seal["id"])+"/entries/"+str(eid)+"/history"
+    assert c.get(history).status_code==403
+    assert [v["action"] for v in m.get(history).json()]==["Paid","Recorded","Failed","Processing","Recorded"]
+    assert m.get(pay+"/finalizations/"+str(seal2)+"/entries/"+str(eid)+"/history").status_code==404
     for client in clients.values():client.close()
