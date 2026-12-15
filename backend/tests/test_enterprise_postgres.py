@@ -1,0 +1,112 @@
+"""Disposable PostgreSQL only: concurrent API decisions and rollback across HR Operations."""
+import os,sys,base64
+from pathlib import Path
+from datetime import datetime,timedelta,date,timezone
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+import pytest
+from sqlalchemy.engine import make_url
+
+def test_postgres_operations(tmp_path):
+    url=os.getenv("HUMAVELIOS_OPERATIONS_TEST_URL")
+    if not url:pytest.skip("Dedicated PostgreSQL CI service required")
+    parsed=make_url(url)
+    assert parsed.get_backend_name()=="postgresql" and parsed.host in ("127.0.0.1","localhost","::1")
+    assert parsed.database=="humavelios_operations_test"
+    os.environ["DATABASE_URL"]=url
+    for key in ("PEOPLEOS_ADMIN_EMAIL","PEOPLEOS_ADMIN_PASSWORD","PEOPLEOS_MFA_TOTP_SECRET"):os.environ.pop(key,None)
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+    from sqlalchemy import create_engine,inspect,event,select
+    probe=create_engine(url)
+    assert not inspect(probe).get_table_names(),"Requires fresh disposable database"
+    probe.dispose()
+    from main import app,hash_password
+    from database import SessionLocal,engine
+    from models import User,Employee,UserEmployeeLink,AuditLog,HRWorkEvent,HROffboardingEvent,HROperationEvent,HRDocumentEvent,HROperationRequest
+    from fastapi.testclient import TestClient
+    ids={};emps={};password="Synthetic!Enterprise9";salt=b"synthetic-enterprise"
+    with SessionLocal() as db:
+        for name,role in (("author","hr"),("reviewer","hr"),("owner","employee"),("other","employee"),("manager","manager"),("admin","admin")):
+            u=User(email=name+"-qa@example.com",role=role,password_hash=hash_password(password,salt),password_salt=base64.urlsafe_b64encode(salt).decode(),is_active=True)
+            e=Employee(employee_id="QA-"+name,full_name="Synthetic "+name,email=u.email,department="Operations",designation="Analyst",employment_type="Full-Time",date_of_joining=datetime.utcnow()-timedelta(days=365))
+            db.add_all([u,e]);db.flush();ids[name]=u.id;emps[name]=e.id;db.add(UserEmployeeLink(user_id=u.id,employee_id=e.id))
+        db.commit()
+    def login(name):
+        c=TestClient(app)
+        res=c.post("/auth/login",json={"email":name+"-qa@example.com","password":password})
+        assert res.status_code==200,res.text
+        return c
+    a,b,o,x,m,admin=[login(n) for n in ("author","reviewer","owner","other","manager","admin")]
+    def post(c,path,body,expected=200):
+        res=c.post(path,json=body);assert res.status_code==expected,res.text
+        return res.json()
+    def race(path,body,client1,client2,method="post"):
+        barrier=Barrier(2)
+        def run(c):
+            barrier.wait(timeout=10)
+            return getattr(c,method)(path,json=body).status_code
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f=pool.submit(run,client1);g=pool.submit(run,client2)
+            return sorted([f.result(timeout=30),g.result(timeout=30)])
+    root="/hr-operations/requests"
+    h=post(o,root,{"title":"Synthetic request","description":"PRIVATE_HELP","category":"General","priority":"High"},201)
+    hp=root+"/"+str(h["id"])
+    assert race(hp,{"expected_version":1,"status":"Assigned","assigned_to":ids["reviewer"]},a,b,"patch")==[200,409]
+    post(a,hp+"/comments",{"expected_version":2,"body":"PRIVATE_NOTE","visibility":"internal"},201)
+    assert "PRIVATE_NOTE" not in o.get(hp+"/comments").text
+    assert "INTERNAL_COMMENT" not in o.get(hp).text
+    # Duplicate case creation protected by database uniqueness, even without application pre-check.
+    exitroot="/hr-offboarding/cases"
+    ep={"employee_id":emps["owner"],"separation_type":"Resignation","notice_date":(date.today()-timedelta(days=30)).isoformat(),"last_day":date.today().isoformat()}
+    assert race(exitroot,ep,a,b)==[201,409]
+    case=a.get(exitroot).json()[0];cp=exitroot+"/"+str(case["id"])
+    post(o,cp+"/feedback",{"expected_version":1,"body":"PRIVATE_EXIT"})
+    assert "PRIVATE_EXIT" not in o.get(cp).text
+    for item in a.get(cp).json()["clearances"]:
+        post(a,cp+"/clearances/"+str(item["id"])+"/confirm",{"expected_version":a.get(cp).json()["version"],"status":"Confirmed","evidence":"Synthetic attestation"})
+    for title in ("Relieving Letter","Experience Certificate"):
+        t=post(a,"/hr-documents/templates",{"name":title,"body":"$employee_name worked with $organization."},201)
+        d=post(a,"/hr-documents",{"employee_id":emps["owner"],"template_id":t["id"],"organization":"Synthetic Company"},201)
+        dp="/hr-documents/"+str(d["id"])
+        assert a.post(dp+"/issue",json={"expected_version":1,"reason":"Self"}).status_code==403
+        # Two sessions of the same independent reviewer must not issue twice.
+        b2=login("reviewer")
+        assert race(dp+"/issue",{"expected_version":1,"reason":"Reviewed"},b,b2)==[200,409]
+        b2.close()
+        post(a,cp+"/documents",{"expected_version":a.get(cp).json()["version"],"document_id":d["id"]})
+    wr="/hr-work/items"
+    w=post(a,"/hr-work/workflows",{"name":"Synthetic approval","approver_ids":[ids["reviewer"]]},201)
+    item=post(a,wr,{"title":"Synthetic approval","description":"PRIVATE_WORK","kind":"Approval","employee_id":emps["owner"],"workflow_id":w["id"],"due_at":(datetime.now(timezone.utc)+timedelta(days=1)).isoformat()},201)
+    wp=wr+"/"+str(item["id"])
+    b2=login("reviewer")
+    assert race(wp+"/decision",{"expected_version":1,"action":"Approve","reason":"Reviewed"},b,b2)==[200,409]
+    for c in (x,m,admin):
+        for path in (hp,cp,wp,dp):assert c.get(path).status_code==404
+        analytics=c.get("/hr-operations-intelligence").json()
+        assert analytics["helpdesk"]["total"]==0 and analytics["work"]["total"]==0 and analytics["offboarding"]["total"]==0
+    analytics=a.get("/hr-operations-intelligence").json()
+    assert analytics["offboarding"]["ready"]==1 and analytics["work"]["approval_turnaround"]["samples"]==1
+    assert "PRIVATE_" not in str(analytics)
+    post(a,cp+"/decision",{"expected_version":a.get(cp).json()["version"],"action":"Submit"})
+    v=a.get(cp).json()["version"]
+    def fail(*args):raise RuntimeError("synthetic rollback")
+    event.listen(AuditLog,"before_insert",fail)
+    try:
+        with pytest.raises(RuntimeError,match="synthetic rollback"):
+            b.post(cp+"/decision",json={"expected_version":v,"action":"Complete"})
+    finally:event.remove(AuditLog,"before_insert",fail)
+    assert a.get(cp).json()["version"]==v and a.get(cp).json()["status"]=="Review"
+    assert race(cp+"/decision",{"expected_version":v,"action":"Complete"},b,b2)==[200,409]
+    with SessionLocal() as db:
+        assert db.query(HROperationEvent).filter_by(request_id=h["id"],action="TRANSITION").count()==1
+        assert db.query(HRWorkEvent).filter_by(item_id=item["id"],action="APPROVE").count()==1
+        assert db.query(HROffboardingEvent).filter_by(case_id=case["id"],action="COMPLETE").count()==1
+        assert db.query(HRDocumentEvent).filter_by(document_id=d["id"],action="ISSUED").count()==1
+    # Prove repeatable-read behavior with a concurrent commit on a separate connection.
+    with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        with conn.begin():
+            before=conn.execute(select(HROperationRequest.status).where(HROperationRequest.id==h["id"])).scalar_one()
+            with SessionLocal() as writer:
+                row=writer.get(HROperationRequest,h["id"]);row.status="In Progress";writer.commit()
+            assert conn.execute(select(HROperationRequest.status).where(HROperationRequest.id==h["id"])).scalar_one()==before
+    for c in (a,b,b2,o,x,m,admin):c.close()
