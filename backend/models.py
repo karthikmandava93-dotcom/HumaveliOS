@@ -843,3 +843,47 @@ class PayrollRunEvent(Base):
     action: Mapped[str] = mapped_column(String(32))
     target_id: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+# V11.5 governance is separate from immutable calculation snapshots.
+class PayrollApproval(Base):
+    __tablename__ = "payroll_approvals"
+    __table_args__ = (
+        UniqueConstraint("run_id",name="uq_payroll_approval_run"),
+        UniqueConstraint("period_id","active_slot",name="uq_payroll_approval_active"),
+        CheckConstraint("status IN ('Submitted','UnderReview','Rejected','Approved','Finalized')",name="ck_payroll_approval_status"),
+        CheckConstraint("version >= 1",name="ck_payroll_approval_version"),
+        CheckConstraint("(status='Rejected' AND active_slot IS NULL) OR (status<>'Rejected' AND active_slot=1 AND active_slot IS NOT NULL)",name="ck_payroll_approval_slot"),
+        CheckConstraint("reviewer_id IS NULL OR reviewer_id <> submitted_by",name="ck_payroll_approval_independent"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("payroll_runs.id"), index=True)
+    period_id: Mapped[int] = mapped_column(ForeignKey("payroll_periods.id"), index=True)
+    active_slot: Mapped[int | None] = mapped_column(Integer, nullable=True, default=1)
+    status: Mapped[str] = mapped_column(String(20))
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    submitted_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    reviewer_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    snapshot_digest: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+class PayrollApprovalEvent(Base):
+    __tablename__ = "payroll_approval_events"
+    __table_args__ = (UniqueConstraint("approval_id","version",name="uq_payroll_approval_event_version"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    approval_id: Mapped[int] = mapped_column(ForeignKey("payroll_approvals.id"), index=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    version: Mapped[int] = mapped_column(Integer)
+    action: Mapped[str] = mapped_column(String(24))
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+class PayrollFinalization(Base):
+    __tablename__ = "payroll_finalizations"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    approval_id: Mapped[int] = mapped_column(ForeignKey("payroll_approvals.id"), unique=True)
+    period_id: Mapped[int] = mapped_column(ForeignKey("payroll_periods.id"), unique=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("payroll_runs.id"), unique=True)
+    finalized_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    snapshot_digest: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
