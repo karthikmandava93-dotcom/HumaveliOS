@@ -26,7 +26,7 @@ def test_operations_intelligence(tmp_path):
             db.add(h);db.flush()
             if status=="Resolved":
                 db.add(HROperationEvent(request_id=h.id,actor_id=ids["hr"],version=2,action="TRANSITION",previous_status="In Progress",status="Resolved",created_at=h.created_at+timedelta(hours=hours)))
-        a=HRWorkItem(title="Synthetic approval",description="PRIVATE_TEXT",kind="Approval",priority="High",employee_id=emps["owner"],owner_id=ids["hr"],created_by=ids["hr"],status="Approved",created_at=now-timedelta(days=2),due_at=now)
+        a=HRWorkItem(title="Synthetic approval",description="PRIVATE_TEXT",kind="Approval",priority="High",employee_id=emps["owner"],owner_id=ids["hr"],created_by=ids["hr"],status="Approved",version=3,created_at=now-timedelta(days=2),due_at=now)
         db.add(a);db.flush()
         for v,h in [(2,5),(3,10)]:db.add(HRWorkEvent(item_id=a.id,actor_id=ids["hr"],version=v,action="APPROVE",created_at=a.created_at+timedelta(hours=h)))
         pre=HRWorkItem(title="Synthetic prerequisite",description="PRIVATE_TEXT",kind="Task",priority="Medium",employee_id=emps["owner"],owner_id=ids["owner"],created_by=ids["hr"],status="Rejected",created_at=now-timedelta(days=1),due_at=now)
@@ -49,6 +49,41 @@ def test_operations_intelligence(tmp_path):
             scoped=result(name,role);assert scoped["helpdesk"]["total"]==0 and scoped["offboarding"]["active"]==0 and scoped["work"]["total"]==0
             assert scoped["helpdesk"]["sla_percent"] is None and scoped["work"]["approval_turnaround"]["samples"]==0
             assert scoped["recommendations"]==[]
+        # Period edges: exact start and now included, earlier and future excluded.
+        for delta in (-1,0,1,7*86400,7*86400+1):
+            at=now-timedelta(days=7)+timedelta(seconds=delta)
+            h=HROperationRequest(employee_id=emps["owner"],created_by=ids["owner"],category="General",title="Boundary",description="PRIVATE_TEXT",priority="High",status="Resolved",created_at=at-timedelta(hours=1))
+            db.add(h);db.flush()
+            db.add(HROperationEvent(request_id=h.id,actor_id=ids["hr"],version=2,action="TRANSITION",previous_status="In Progress",status="Resolved",created_at=at))
+        db.commit()
+        assert result("hr","hr",7)["helpdesk"]["first_resolutions"]==5
+        assert result("hr","hr",30)["helpdesk"]["first_resolutions"]==6
+        # Terminal item missing its final event must not use intermediate approval.
+        a.version=4;db.commit()
+        assert result("hr","hr")["work"]["approval_turnaround"]=={"mean_hours":None,"samples":0}
+        a.version=3;db.commit()
+        assert result("hr","hr")["owners"]==[{"owner_id":ids["owner"],"open_items":1}]
+        # Confirm readiness uses valid linked document versions and excludes revoked documents.
+        from models import HRDocument,HRDocumentTemplate,HROffboardingDocument
+        from hr_offboarding_router import CHECKLIST
+        for category,department in CHECKLIST.items():
+            c=db.query(HROffboardingClearance).filter_by(case_id=o.id,category=category).first()
+            if not c:
+                c=HROffboardingClearance(case_id=o.id,category=category,department=department)
+                db.add(c)
+            c.status="Confirmed"
+        for title in ("Relieving Letter","Experience Certificate"):
+            t=HRDocumentTemplate(name=title,version=1,body="PRIVATE_TEXT",created_by=ids["hr"])
+            db.add(t);db.flush()
+            d=HRDocument(employee_id=emps["owner"],template_id=t.id,title=title,status="Issued",version=1,created_by=ids["hr"])
+            db.add(d);db.flush();db.add(HROffboardingDocument(case_id=o.id,document_id=d.id,document_version=1))
+        db.commit()
+        assert result("hr","hr")["offboarding"]["ready"]==1
+        assert result("owner","employee")["documents"]["issued"]==2
+        d.status="Revoked";db.commit()
+        assert result("hr","hr")["offboarding"]["ready"]==0
+        assert result("owner","employee")["documents"]["issued"]==1
+        assert result("owner","employee")["documents"]["revoked"] is None
     client=TestClient(app)
     assert client.get("/hr-operations-intelligence").status_code==401
     res=client.post("/auth/login",json={"email":"owner-intel@example.com","password":password});assert res.status_code==200,res.text
