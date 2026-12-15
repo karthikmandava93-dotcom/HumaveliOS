@@ -33,6 +33,7 @@ const EmployeesPage = lazy(() => import('./pages/app/EmployeesPage').then(module
 const OnboardingPage = lazy(() => import('./pages/app/OnboardingPage').then(module => ({ default: module.OnboardingPage })));
 const RecruitmentPage = lazy(() => import('./pages/app/RecruitmentPage').then(module => ({ default: module.RecruitmentPage })));
 const GoalsPage = lazy(() => import('./pages/app/GoalsPage').then(module => ({ default: module.GoalsPage })));
+const HROperationsPage = lazy(() => import('./pages/app/HROperationsPage').then(module => ({ default: module.HROperationsPage })));
 const AnalyticsPage = lazy(() => import('./pages/app/AnalyticsPage').then(module => ({ default: module.AnalyticsPage })));
 const AdminPage = lazy(() => import('./pages/app/AdminPage').then(module => ({ default: module.AdminPage })));
 
@@ -113,6 +114,7 @@ export function App() {
               <Route path="onboarding" element={<WorkspaceRoute Page={OnboardingPage} />} />
               <Route path="recruitment" element={<WorkspaceRoute Page={RecruitmentPage} />} />
               <Route path="goals" element={<WorkspaceRoute Page={GoalsPage} />} />
+              <Route path="hr-operations" element={<WorkspaceRoute Page={HROperationsPage} />} />
               <Route path="analytics" element={<WorkspaceRoute Page={AnalyticsPage} />} />
               <Route path="admin" element={<WorkspaceRoute Page={AdminPage} />} />
             </Route>
