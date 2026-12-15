@@ -1,0 +1,60 @@
+import { useEffect, useState } from 'react';
+import { apiRequest } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
+import '../../styles/payroll.css';
+
+export function PayrollPage() {
+  const { user } = useAuth();
+  const [access,setAccess]=useState(null);
+  const [periods,setPeriods]=useState([]);
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(true);
+  const [saving,setSaving]=useState(false);
+  const [revision,setRevision]=useState(0);
+  const [year,setYear]=useState(String(new Date().getFullYear()));
+  const [month,setMonth]=useState(String(new Date().getMonth()+1));
+  useEffect(()=>{
+    const controller=new AbortController();
+    setBusy(true);setError('');setAccess(null);setPeriods([]);
+    async function load(){
+      try{
+        const grants=await apiRequest('/payroll/access',{signal:controller.signal});
+        if(!grants || !Array.isArray(grants.capabilities))throw new Error('Payroll access response unavailable.');
+        const rows=grants.capabilities.includes('period.read')?await apiRequest('/payroll/periods',{signal:controller.signal}):[];
+        if(!controller.signal.aborted){setAccess(grants);setPeriods(rows);}
+      }catch(e){if(!controller.signal.aborted)setError(e.message||'Unable to load payroll.');}
+      finally{if(!controller.signal.aborted)setBusy(false);}
+    }
+    load();return ()=>controller.abort();
+  },[revision,user?.email,user?.role]);
+  const canRead=access?.capabilities.includes('period.read');
+  const canManage=access?.capabilities.includes('period.manage')&&canRead;
+  async function mutate(path,body){
+    setSaving(true);setError('');
+    try{await apiRequest(path,{method:'POST',body});setRevision(v=>v+1);}
+    catch(e){setError(e.message||'Payroll operation failed.');}
+    finally{setSaving(false);}
+  }
+  return <section className="payroll-foundation">
+    <header className="app-page-header payroll-header">
+      <div><span className="module-header-kicker">COMPENSATION INTELLIGENCE</span><h1 className="app-page-title">Payroll &amp; Compensation</h1><p>Secure payroll periods and accountable access.</p></div>
+    </header>
+    <div className="surface-card payroll-panel">
+      <div className="payroll-heading"><h2>Payroll foundation</h2><button type="button" className="btn btn-secondary" disabled={busy||saving} onClick={()=>setRevision(v=>v+1)}>Refresh</button></div>
+      {busy&&<p role="status">Loading payroll access…</p>}
+      {error&&<p role="alert">{error}</p>}
+      {!busy&&access&&!canRead&&<div><h3>Restricted payroll access</h3><p>Payroll period access requires explicit authorization. Salary processing and personal payslips are not available in this phase.</p></div>}
+      {!busy&&canRead&&<>
+        <div className="payroll-kpis"><div><small>Listed periods</small><strong>{periods.length}</strong></div><div><small>Open periods</small><strong>{periods.filter(p=>p.status==='Open').length}</strong></div><div><small>Locked periods</small><strong>{periods.filter(p=>p.status==='Locked').length}</strong></div></div>
+        <h3>Payroll periods</h3>
+        {canManage&&<form className="payroll-form" onSubmit={e=>{e.preventDefault();mutate('/payroll/periods',{year:Number(year),month:Number(month),currency:'INR'});}}>
+          <label>Year<input className="form-input" type="number" min="2000" max="2100" required value={year} onChange={e=>setYear(e.target.value)}/></label>
+          <label>Month<select className="form-select" value={month} onChange={e=>setMonth(e.target.value)}>{Array.from({length:12},(_,i)=><option key={i} value={i+1}>{new Intl.DateTimeFormat('en-IN',{month:'long',timeZone:'UTC'}).format(new Date(Date.UTC(2026,i,1)))}</option>)}</select></label>
+          <button className="btn btn-primary" disabled={saving} type="submit">Create period</button>
+        </form>}
+        {periods.length===0?<p>No payroll periods available.</p>:<ul className="payroll-list">{periods.map(p=><li key={p.id}><div><strong>{p.year} / {String(p.month).padStart(2,'0')}</strong><small>{p.currency} · {p.status}</small></div>{canManage&&p.status==='Open'&&<button type="button" className="btn btn-secondary" disabled={saving} onClick={()=>{if(window.confirm('Lock this period? Locking is irreversible in this phase and requires an independent reviewer.'))mutate('/payroll/periods/'+p.id+'/lock',{expected_version:p.version});}}>Lock period</button>}</li>)}</ul>}
+      </>}
+    </div>
+    <div className="surface-card payroll-panel"><h2>Foundation scope</h2><p>Salary structures, payroll calculations, approvals and payslips will be introduced in later phases. Locking a period does not calculate or pay salaries.</p></div>
+  </section>;
+}
