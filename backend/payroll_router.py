@@ -116,6 +116,9 @@ def lock_period(period_id: int, payload: PeriodLock, request: Request, response:
         raise HTTPException(409,"Period changed or locked")
     if row.created_by == user.id:
         raise HTTPException(403,"Independent period reviewer required")
+    from models import PayrollApproval
+    if db.query(PayrollApproval).filter_by(period_id=row.id,active_slot=1).first():
+        raise HTTPException(409,"Payroll governance must resolve the active submission")
     row.status="Locked"
     row.version += 1
     record(db,user,row,"PERIOD_LOCKED")
