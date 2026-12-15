@@ -449,3 +449,28 @@ for(const width of [375,1440]){
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
   });
 }
+
+for(const width of [375,1440]){
+  test('V10.7 scoped measured intelligence '+width,async({page})=>{
+    await page.setViewportSize({width,height:900});
+    await loginFixture(page,'employee');
+    await page.route('**/api/hr-operations/**',async route=>{
+      const p=new URL(route.request().url()).pathname;
+      return route.fulfill({json:p.endsWith('/summary')?{total:0,by_status:{},scope:'own'}:p.endsWith('/intelligence')?{counts:{active:0,unassigned:0,breached:0,due_soon:0,escalations:0}}:[]});
+    });
+    await page.route('**/api/hr-operations-intelligence?**',async route=>{
+      const days=Number(new URL(route.request().url()).searchParams.get('days'));
+      return route.fulfill({json:{as_of:'2026-12-15T12:00:00Z',period_days:days,scope:'authorized_records',helpdesk:{active:1,overdue:0,due_soon:1,unassigned:0,sla_percent:null,within_sla:0,first_resolutions:0,resolution:{mean_hours:null,samples:0}},work:{active:1,pending_approvals:0,blocked:0,overdue:0,due_soon:1,approval_turnaround:{mean_hours:null,samples:0}},documents:{issued:1,drafts:null,revoked:null},offboarding:{active:0,ready:0,not_ready:0,awaiting_review:0,last_day_reached_not_ready:0},recommendations:[],departments:[],owners:[],limitations:['Synthetic measurement definitions']}})
+    });
+    await page.goto(base+'/app/hr-operations');
+    await page.getByRole('button',{name:'Operations Intelligence',exact:true}).click();
+    const panel=page.getByRole('region',{name:'Operations Intelligence'});
+    await expect(panel.getByText('Authorized records only',{exact:false})).toBeVisible();
+    await expect(panel.getByText('Not measured',{exact:true})).toHaveCount(3);
+    await expect(panel.getByRole('heading',{name:'Department workload'})).toHaveCount(0);
+    await expect(panel.getByRole('heading',{name:'Friction Radar and Business Impact'})).toHaveCount(0);
+    await panel.getByLabel('Event measurement period').selectOption('7');
+    await expect(panel.getByText('7-day event measurements',{exact:false})).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  });
+}
