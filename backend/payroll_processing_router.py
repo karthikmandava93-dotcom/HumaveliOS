@@ -42,6 +42,10 @@ def period(db,id,write=False):
     p=db.get(PayrollPeriod,id)
     if not p:raise HTTPException(404,"Payroll period unavailable")
     if write and p.status!="Open":raise HTTPException(409,"Payroll period locked")
+    if write:
+        from models import PayrollApproval
+        if db.query(PayrollApproval).filter_by(period_id=p.id,active_slot=1).first():
+            raise HTTPException(409,"Payroll is under governance review")
     return p
 
 def record(db,user,p,action,target):
