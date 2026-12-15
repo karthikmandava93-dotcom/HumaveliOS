@@ -492,3 +492,46 @@ test('V10.7 HR Radar and Impact context stays separate',async({page})=>{
   await expect(panel.getByText('Recorded radar events',{exact:true})).toBeVisible();
   await expect(panel.getByText('Existing detector and impact results, separate cohort; not added to operations totals.')).toBeVisible();
 });
+
+for(const width of [375,768,1100,1440,1920]){
+  test('V10.8 five-panel keyboard navigation and layout '+width,async({page})=>{
+    await page.setViewportSize({width,height:900});
+    await loginFixture(page,'hr');
+    await page.route('**/api/hr-operations/**',async route=>{
+      const p=new URL(route.request().url()).pathname;
+      return route.fulfill({json:p.endsWith('/summary')?{total:0,by_status:{},scope:'all'}:p.endsWith('/intelligence')?{counts:{}}:[]});
+    });
+    await page.route('**/api/hr-documents**',route=>route.fulfill({json:[]}));
+    await page.route('**/api/hr-work/**',route=>route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/summary')?{total:0,counts:{},by_status:{},scope:'all'}:[]}));
+    await page.route('**/api/hr-offboarding/**',route=>route.fulfill({json:[]}));
+    await page.route('**/api/hr-operations-intelligence?**',route=>route.fulfill({json:{as_of:'2026-12-15T12:00:00Z',period_days:30,scope:'organization',helpdesk:{active:0,overdue:0,due_soon:0,unassigned:0,sla_percent:null,within_sla:0,first_resolutions:0,resolution:{mean_hours:null,samples:0}},work:{active:0,pending_approvals:0,blocked:0,overdue:0,due_soon:0,approval_turnaround:{mean_hours:null,samples:0}},documents:{issued:0,drafts:0,revoked:0},offboarding:{active:0,ready:0,not_ready:0,awaiting_review:0,last_day_reached_not_ready:0},recommendations:[],departments:[],owners:[],limitations:[]}}));
+    await page.goto(base+'/app/hr-operations');
+    const nav=page.getByRole('navigation',{name:'HR Operations sections'});
+    for(const name of ['Helpdesk','Document Centre','Approvals & Tasks','Offboarding','Operations Intelligence']){
+      const button=nav.getByRole('button',{name,exact:true});
+      await button.focus();
+      await expect(button).toBeFocused();
+      await button.press('Enter');
+      await expect(button).toHaveAttribute('aria-pressed','true');
+      await expect(page.getByText('Loading workspace…',{exact:true})).toHaveCount(0);
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+    }
+    await expect(page.getByRole('region',{name:'Operations Intelligence'})).toBeVisible();
+  });
+}
+test('V10.8 intelligence API failure and recovery',async({page})=>{
+  await loginFixture(page,'employee');
+  await page.route('**/api/hr-operations/**',route=>route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/summary')?{total:0,by_status:{},scope:'own'}:[]}));
+  let attempts=0;
+  await page.route('**/api/hr-operations-intelligence?**',route=>{
+    if(++attempts===1)return route.fulfill({status:503,json:{detail:'Temporary synthetic failure'}});
+    return route.fulfill({json:{as_of:'2026-12-15T12:00:00Z',period_days:30,scope:'authorized_records',helpdesk:{active:0,overdue:0,due_soon:0,unassigned:0,sla_percent:null,within_sla:0,first_resolutions:0,resolution:{mean_hours:null,samples:0}},work:{active:0,pending_approvals:0,blocked:0,overdue:0,due_soon:0,approval_turnaround:{mean_hours:null,samples:0}},documents:{issued:0},offboarding:{active:0,ready:0,not_ready:0,awaiting_review:0,last_day_reached_not_ready:0},recommendations:[],departments:[],owners:[],limitations:[]}});
+  });
+  await page.goto(base+'/app/hr-operations');
+  await page.getByRole('button',{name:'Operations Intelligence',exact:true}).click();
+  const panel=page.getByRole('region',{name:'Operations Intelligence'});
+  await expect(panel.getByRole('alert')).toContainText('Temporary synthetic failure');
+  await panel.getByRole('button',{name:'Refresh intelligence'}).click();
+  await expect(panel.getByText('Authorized records only',{exact:false})).toBeVisible();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+});
