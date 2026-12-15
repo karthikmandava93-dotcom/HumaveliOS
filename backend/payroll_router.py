@@ -4,6 +4,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from database import get_db
 from models import User, Employee, UserEmployeeLink, PayrollAccessGrant, PayrollPeriod, PayrollEvent, AuditLog
@@ -34,6 +35,16 @@ def capabilities(db, user):
 def require(db, user, capability):
     if capability not in capabilities(db, user):
         raise HTTPException(403, "Payroll capability required")
+
+def serialize_payroll_write(db):
+    # Transaction-scoped global lock coordinates period finalization and salary revisions.
+    # SQLite uses its database-wide write reservation before any domain reads.
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(77110302)"))
+    elif db.get_bind().dialect.name == "sqlite":
+        db.execute(text("BEGIN IMMEDIATE"))
+    else:
+        raise HTTPException(503,"Unsupported payroll write database")
 
 def private(response):
     response.headers["Cache-Control"] = "no-store"
@@ -79,6 +90,7 @@ def periods(request: Request, response: Response, db: Session = Depends(get_db))
 @router.post("/periods", status_code=201)
 def create_period(payload: PeriodCreate, request: Request, response: Response, db: Session = Depends(get_db)):
     private(response)
+    serialize_payroll_write(db)
     user=identity(request,db)
     require(db,user,"period.manage")
     row=PayrollPeriod(**payload.model_dump(),created_by=user.id)
@@ -94,6 +106,7 @@ def create_period(payload: PeriodCreate, request: Request, response: Response, d
 @router.post("/periods/{period_id}/lock")
 def lock_period(period_id: int, payload: PeriodLock, request: Request, response: Response, db: Session = Depends(get_db)):
     private(response)
+    serialize_payroll_write(db)
     user=identity(request,db)
     require(db,user,"period.manage")
     row=db.query(PayrollPeriod).filter_by(id=period_id).with_for_update().first()
