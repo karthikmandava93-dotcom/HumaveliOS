@@ -50,8 +50,10 @@ def get_case(db,p,own,id,lock=False):
     row=(q.with_for_update() if lock else q).first()
     if not row:raise HTTPException(404,"Case unavailable")
     return row
-def check(row,payload,states=("Open",)):
-    if row.version!=payload.expected_version or row.status not in states:raise HTTPException(409,"Case changed or not editable")
+def visible_version(db,p,row):
+    return row.version if p.role=="hr" else row.version-db.query(HROffboardingEvent).filter_by(case_id=row.id,action="FEEDBACK_RECORDED").count()
+def check(row,payload,states=("Open",),db=None,p=None):
+    if (visible_version(db,p,row) if p is not None else row.version)!=payload.expected_version or row.status not in states:raise HTTPException(409,"Case changed or not editable")
 def record(db,p,row,action,created=False):
     if not created:row.version+=1
     db.add(HROffboardingEvent(case_id=row.id,actor_id=p.user_id,version=row.version,action=action))
@@ -69,7 +71,8 @@ def ready(db,row):
 def shape(db,p,own,row):
     # An explicitly assigned clearance owner sees only their own checklist, not the separation type.
     full=p.role=="hr" or own==row.employee_id
-    result={k:getattr(row,k) for k in ("id","employee_id","status","version")}
+    result={k:getattr(row,k) for k in ("id","employee_id","status")}
+    result["version"]=visible_version(db,p,row)
     if full:
         result.update(notice_date=row.notice_date.date(),last_day=row.last_day.date(),notice_days=(row.last_day-row.notice_date).days,days_remaining=(row.last_day.date()-date.today()).days)
     if p.role=="hr":result.update(separation_type=row.separation_type,ready=ready(db,row),created_by=row.created_by,submitted_by=row.submitted_by)
@@ -124,7 +127,7 @@ def assign(id:int,cid:int,payload:Assign,request:Request,db:Session=Depends(get_
     return shape(db,p,None,row)
 @router.post("/cases/{id}/clearances/{cid}/confirm")
 def confirm(id:int,cid:int,payload:Clearance,request:Request,db:Session=Depends(get_db)):
-    p,own=principal(request,db);row=get_case(db,p,own,id,True);check(row,payload)
+    p,own=principal(request,db);row=get_case(db,p,own,id,True);check(row,payload,db=db,p=p)
     c=get_clearance(db,row,cid)
     if p.role!="hr" and (p.user_id!=c.owner_id or p.role not in ("manager","admin")):raise HTTPException(403,"Clearance owner required")
     if c.status!="Pending":raise HTTPException(409,"Clearance already decided")
@@ -133,10 +136,10 @@ def confirm(id:int,cid:int,payload:Clearance,request:Request,db:Session=Depends(
     return shape(db,p,own,row)
 @router.post("/cases/{id}/feedback")
 def feedback(id:int,payload:Feedback,request:Request,db:Session=Depends(get_db)):
-    p,own=principal(request,db);row=get_case(db,p,own,id,True);check(row,payload)
+    p,own=principal(request,db);row=get_case(db,p,own,id,True);check(row,payload,db=db,p=p)
     if p.role!="hr" and own!=row.employee_id:raise HTTPException(403,"Feedback access denied")
     db.add(HROffboardingFeedback(case_id=id,actor_id=p.user_id,body=payload.body));record(db,p,row,"FEEDBACK_RECORDED")
-    return {"version":row.version}
+    return {"version":visible_version(db,p,row)}
 @router.post("/cases/{id}/documents")
 def link(id:int,payload:Link,request:Request,db:Session=Depends(get_db)):
     p=hr(request,db);row=get_case(db,p,None,id,True);check(row,payload)
