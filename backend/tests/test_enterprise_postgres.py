@@ -170,6 +170,66 @@ def test_postgres_operations(tmp_path):
         assert db.query(SalaryStructureVersion).count()==2
         assert db.query(CompensationEvent).count()==6
     print("V11.3 PostgreSQL compensation concurrency and exact amounts verified")
+    # V11.4: process a populated period using the certified compensation data.
+    from models import PayrollRun, PayrollEntry, PayrollEntryLine, PayrollRunEvent, PayrollAdjustment
+    with SessionLocal() as db:
+        for name in ("author","reviewer"):
+            db.add(PayrollAccessGrant(user_id=ids[name],capability="run.prepare",granted_by=ids["admin"]))
+        db.commit()
+    processing="/payroll/processing"
+    # The previous owner was offboarded; use a separate active synthetic employee.
+    worker=emps["other"]
+    post(a,salary+"/employees/"+str(worker)+"/history",{"structure_id":v2["id"],"effective_from":after.isoformat()},201)
+    pp=post(a,"/payroll/periods",{"year":after.year,"month":after.month},201)
+    pid=pp["id"]
+    adj={"period_id":pid,"employee_id":worker,"reference":"BONUS_PG","category":"Bonus","amount":"0.03"}
+    assert race(processing+"/adjustments",adj,a,b)==[201,409]
+    adj_id=a.get(processing+"/periods/"+str(pid)+"/adjustments").json()[0]["id"]
+    calc={"period_id":pid,"expected_revision":0}
+    assert race(processing+"/runs",calc,a,b)==[201,409]
+    run1=a.get(processing+"/runs").json()[0]
+    path1=processing+"/runs/"+str(run1["id"])+"/entries"
+    saved=a.get(path1).json()
+    entry=next(e for e in saved if e["employee_id"]==worker)
+    assert entry["net"]=="25000.12"
+    linepath=path1+"/"+str(entry["id"])+"/lines"
+    old_lines=a.get(linepath).json()
+    assert any(l["source"]=="Adjustment" and l["amount"]=="0.03" for l in old_lines)
+    assert o.get(path1).status_code==403
+    assert race(processing+"/adjustments/"+str(adj_id)+"/void",{},a,b)==[200,409]
+    next_calc={**calc,"expected_revision":1}
+    def fail_run(mapper,connection,target):
+        if target.action=="PAYROLL_RUN_CALCULATED":raise RuntimeError("synthetic payroll rollback")
+    event.listen(AuditLog,"before_insert",fail_run)
+    try:
+        with pytest.raises(RuntimeError,match="synthetic payroll rollback"):a.post(processing+"/runs",json=next_calc)
+    finally:event.remove(AuditLog,"before_insert",fail_run)
+    assert len(a.get(processing+"/runs").json())==1
+    run2=post(a,processing+"/runs",next_calc,201)
+    assert run2["revision"]==2
+    path2=processing+"/runs/"+str(run2["id"])+"/entries"
+    assert next(e for e in a.get(path2).json() if e["employee_id"]==worker)["net"]=="25000.09"
+    assert a.get(path1).json()==saved and a.get(linepath).json()==old_lines
+    # Race a new calculation against a real independent period lock.
+    gate=Barrier(2)
+    def calc_race():
+        gate.wait(timeout=10)
+        return a.post(processing+"/runs",json={**calc,"expected_revision":2}).status_code
+    def lock_race():
+        gate.wait(timeout=10)
+        return b.post("/payroll/periods/"+str(pid)+"/lock",json={"expected_version":1}).status_code
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fc=pool.submit(calc_race);fl=pool.submit(lock_race)
+        result=fc.result(timeout=30);assert fl.result(timeout=30)==200
+        assert result in (201,409)
+    assert a.post(processing+"/runs",json={**calc,"expected_revision":3 if result==201 else 2}).status_code==409
+    with SessionLocal() as db:
+        count=3 if result==201 else 2
+        assert db.query(PayrollRun).count()==count
+        assert db.query(PayrollAdjustment).count()==1
+        assert db.query(PayrollRunEvent).count()==count+2
+        assert db.query(PayrollEntry).count()>0 and db.query(PayrollEntryLine).count()>0
+    print("V11.4 PostgreSQL payroll race, rollback, exact amounts and snapshot preservation verified")
     # Prove repeatable-read behavior with a concurrent commit on a separate connection.
     with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
         with conn.begin():
