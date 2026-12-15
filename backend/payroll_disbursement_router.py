@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from database import get_db
 from models import PayrollDisbursement, PayrollDisbursementEvent, PayrollDisbursementGrant, PayrollFinalization, PayrollEntry, PayrollRun, PayrollPeriod, AuditLog
-from payroll_router import identity, private, serialize_payroll_write
+from payroll_router import identity, private, own_employee, serialize_payroll_write
 from payroll_disbursement_service import validate_payment_evidence
 from compensation_router import Payload, Money
 from payroll_payslip_router import final_snapshot
@@ -72,6 +72,34 @@ def save(db, user, row, action):
 def access(request: Request, response: Response, db: Session=Depends(get_db)):
     private(response)
     return {"capabilities": sorted(grants(db, identity(request, db)))}
+
+@router.get("/mine")
+def my_payments(request: Request, response: Response, db: Session=Depends(get_db),
+                offset: int=Query(0, ge=0), limit: int=Query(50, ge=1, le=100)):
+    private(response)
+    user = identity(request, db)
+    if user.role != "employee":
+        raise HTTPException(403, "Personal payment access only")
+    employee_id = own_employee(db, user)
+    if employee_id is None:
+        return []
+    # Only independently verified, internally consistent paid evidence is published.
+    rows = db.query(PayrollDisbursement, PayrollEntry, PayrollFinalization, PayrollPeriod).join(
+        PayrollEntry, PayrollEntry.id == PayrollDisbursement.entry_id).join(
+        PayrollFinalization, PayrollFinalization.id == PayrollDisbursement.finalization_id).join(
+        PayrollPeriod, PayrollPeriod.id == PayrollFinalization.period_id).filter(
+        PayrollEntry.employee_id == employee_id, PayrollEntry.run_id == PayrollFinalization.run_id,
+        PayrollDisbursement.status == "Paid", PayrollDisbursement.active_slot == 1,
+        PayrollDisbursement.amount == PayrollEntry.net).order_by(
+        PayrollPeriod.year.desc(), PayrollPeriod.month.desc(), PayrollDisbursement.id.desc()).offset(offset).limit(limit).all()
+    result = []
+    for record, entry, seal, period in rows:
+        validate_payment_evidence(db, seal.id, entry.id, record.amount)
+        result.append({"id": record.id, "year": period.year, "month": period.month,
+            "amount": format(record.amount, ".2f"), "currency": record.currency,
+            "status": "Paid", "payment_date": record.payment_date.isoformat(),
+            "method": record.method})
+    return result
 
 @router.get("/finalizations")
 def finalizations(request: Request, response: Response, db: Session=Depends(get_db),
