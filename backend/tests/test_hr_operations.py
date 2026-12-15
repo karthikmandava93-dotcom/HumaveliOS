@@ -119,3 +119,35 @@ def test_operations_scope_lifecycle_and_atomic_audit(tmp_path):
     with SessionLocal() as db:
         assert db.query(HRRequestComment).filter_by(request_id=second_id).count()==2
         assert db.query(HROperationEvent).filter_by(request_id=second_id).count()==3
+
+
+    # Fixed-clock unit boundaries for all priorities, independent of wall-clock drift.
+    from hr_operations_router import sla
+    from types import SimpleNamespace
+    fixed=datetime(2026,12,15,12,0,0)
+    for priority,hours in {"High":24,"Medium":72,"Low":120}.items():
+        for remaining,expected in [(12*3600+1,"on_track"),(12*3600,"due_soon"),(1,"due_soon"),(0,"breached"),(-1,"breached")]:
+            sample=SimpleNamespace(priority=priority,status="Assigned",created_at=fixed-timedelta(hours=hours)+timedelta(seconds=remaining))
+            result=sla(sample,now=fixed)
+            assert result["state"]==expected,(priority,remaining,result)
+            assert result["escalation_required"]==(expected=="breached")
+            assert result["due_at"]==(fixed+timedelta(seconds=remaining)).isoformat()+"Z"
+        for status in ("Resolved","Closed","Cancelled"):
+            sample=SimpleNamespace(priority=priority,status=status,created_at=fixed-timedelta(hours=hours+1))
+            result=sla(sample,now=fixed)
+            assert result["state"]=="inactive"
+            assert result["hours_remaining"] is None
+            assert result["escalation_required"] is False
+        sample=SimpleNamespace(priority=priority,status="Submitted",created_at=fixed)
+        assert sla(sample,now=fixed)["escalation_required"]==(priority=="High")
+    # Verify SQL summary agrees with per-request SLA states using stable margins.
+    with SessionLocal() as db:
+        for priority,hours in {"High":24,"Medium":72,"Low":120}.items():
+            for remaining,status in [(13,"Assigned"),(11,"Assigned"),(-1,"Assigned"),(-1,"Resolved"),(-1,"Closed"),(-1,"Cancelled")]:
+                db.add(HROperationRequest(employee_id=emps["employee"],created_by=ids["employee"],assigned_to=ids["hr"],category="General",title="Synthetic SLA boundary",description="Test only",priority=priority,status=status,created_at=datetime.utcnow()-timedelta(hours=hours-remaining)))
+        db.commit()
+    rows=hr.get(base+"/requests?limit=100").json()
+    counts=hr.get(base+"/intelligence").json()["counts"]
+    assert counts["breached"]==sum(r["sla"]["state"]=="breached" for r in rows)==4
+    assert counts["due_soon"]==sum(r["sla"]["state"]=="due_soon" for r in rows)==3
+    assert counts["escalations"]==sum(r["sla"]["escalation_required"] for r in rows)==4
