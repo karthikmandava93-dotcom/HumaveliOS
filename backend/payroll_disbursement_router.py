@@ -110,6 +110,53 @@ def finalized_entries(seal_id: int, request: Request, response: Response, db: Se
             "can_record": "disbursement.prepare" in allowed and entry.net > 0 and (record is None or record.status == "Failed")})
     return result
 
+@router.get("/finalizations/{seal_id}/reconciliation")
+def reconciliation(seal_id: int, request: Request, response: Response, db: Session=Depends(get_db)):
+    authorize(request, response, db, "disbursement.reconcile")
+    run, period, _ = final_snapshot(db, db.get(PayrollFinalization, seal_id))
+    entries = db.query(PayrollEntry).filter_by(run_id=run.id).all()
+    records = db.query(PayrollDisbursement).join(PayrollEntry, PayrollEntry.id == PayrollDisbursement.entry_id).filter(
+        PayrollEntry.run_id == run.id).order_by(PayrollDisbursement.attempt.desc()).all()
+    latest = {}
+    for record in records:
+        latest.setdefault(record.entry_id, record)
+    buckets = {name: {"count": 0, "amount": Decimal("0")} for name in
+        ("Paid", "Pending", "Processing", "Failed", "Unrecorded", "NoPaymentDue", "Mismatch")}
+    payable = Decimal("0")
+    for entry in entries:
+        due = max(entry.net, Decimal("0"))
+        payable += due
+        record = latest.get(entry.id)
+        if record and (record.finalization_id != seal_id or record.amount != entry.net or due == 0):
+            status = "Mismatch"
+        elif due == 0:
+            status = "NoPaymentDue"
+        else:
+            status = record.status if record else "Unrecorded"
+        buckets[status]["count"] += 1
+        buckets[status]["amount"] += due
+    paid = buckets["Paid"]["amount"]
+    return {"finalization_id": seal_id, "currency": period.currency, "employee_count": len(entries),
+        "payable": format(payable, ".2f"), "verified_paid": format(paid, ".2f"),
+        "outstanding": format(payable - paid, ".2f"),
+        "statuses": {k: {"count": v["count"], "amount": format(v["amount"], ".2f")} for k, v in buckets.items()},
+        "basis": "Recorded external payment evidence; not bank confirmation"}
+
+@router.get("/finalizations/{seal_id}/entries/{entry_id}/history")
+def payment_history(seal_id: int, entry_id: int, request: Request, response: Response,
+                    db: Session=Depends(get_db), offset: int=Query(0, ge=0), limit: int=Query(50, ge=1, le=100)):
+    authorize(request, response, db, "disbursement.reconcile")
+    run, _, _ = final_snapshot(db, db.get(PayrollFinalization, seal_id))
+    if not db.query(PayrollEntry).filter_by(id=entry_id, run_id=run.id).first():
+        raise HTTPException(404, "Finalized payroll entry unavailable")
+    rows = db.query(PayrollDisbursementEvent, PayrollDisbursement).join(
+        PayrollDisbursement, PayrollDisbursement.id == PayrollDisbursementEvent.disbursement_id).filter(
+        PayrollDisbursement.entry_id == entry_id, PayrollDisbursement.finalization_id == seal_id).order_by(
+        PayrollDisbursementEvent.id.desc()).offset(offset).limit(limit).all()
+    return [{"attempt": record.attempt, "reference": record.reference, "action": event.action,
+        "version": event.version, "actor_id": event.actor_id, "created_at": event.created_at.isoformat()}
+        for event, record in rows]
+
 @router.get("")
 def listing(request: Request, response: Response, db: Session=Depends(get_db),
             offset: int=Query(0, ge=0), limit: int=Query(50, ge=1, le=100)):
