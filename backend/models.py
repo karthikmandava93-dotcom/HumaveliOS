@@ -525,3 +525,59 @@ class HRDocumentEvent(Base):
     action: Mapped[str] = mapped_column(String(30))
     reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class HRApprovalWorkflow(Base):
+    __tablename__ = "hr_approval_workflows"
+    __table_args__ = (UniqueConstraint("name", "version", name="uq_hr_workflow_version"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    version: Mapped[int] = mapped_column(Integer)
+    approver_ids: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class HRWorkItem(Base):
+    __tablename__ = "hr_work_items"
+    __table_args__ = (
+        CheckConstraint("kind IN ('Approval','Task')", name="ck_hr_work_kind"),
+        CheckConstraint("status IN ('Pending','In Progress','Approved','Rejected','Completed','Cancelled')", name="ck_hr_work_status"),
+        CheckConstraint("priority IN ('Low','Medium','High')", name="ck_hr_work_priority"),
+        CheckConstraint("version >= 1 AND step >= 0", name="ck_hr_work_version"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(String(10))
+    status: Mapped[str] = mapped_column(String(20), default="Pending", index=True)
+    priority: Mapped[str] = mapped_column(String(10))
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    workflow_id: Mapped[int | None] = mapped_column(ForeignKey("hr_approval_workflows.id"), nullable=True)
+    step: Mapped[int] = mapped_column(Integer, default=0)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    due_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class HRWorkDependency(Base):
+    __tablename__ = "hr_work_dependencies"
+    __table_args__ = (UniqueConstraint("item_id", "prerequisite_id", name="uq_hr_work_dependency"),
+                      CheckConstraint("item_id != prerequisite_id", name="ck_hr_work_no_self"))
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("hr_work_items.id"), index=True)
+    prerequisite_id: Mapped[int] = mapped_column(ForeignKey("hr_work_items.id"))
+
+
+class HRWorkEvent(Base):
+    __tablename__ = "hr_work_events"
+    __table_args__ = (UniqueConstraint("item_id", "version", name="uq_hr_work_event_version"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("hr_work_items.id"), index=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    version: Mapped[int] = mapped_column(Integer)
+    action: Mapped[str] = mapped_column(String(32))
+    reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
