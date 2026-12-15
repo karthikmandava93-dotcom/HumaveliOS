@@ -1,0 +1,40 @@
+import { test, expect } from '@playwright/test';
+const base='http://127.0.0.1:5173';
+async function login(request,role){
+  const res=await request.post(base+'/api/auth/login',{data:{email:'synthetic-'+role+'@example.com',password:'Synthetic!CI-Only9'}});
+  expect(res.status()).toBe(200);
+  return (await res.json()).access_token;
+}
+test('real recruitment lifecycle through Vite proxy and FastAPI',async({page,request})=>{
+  const token=await login(request,'hr');
+  const headers={Authorization:'Bearer '+token};
+  const payload={candidate_id:'INTEGRATION-001',full_name:'Integration candidate',email:'integration@example.com',role:'Analyst',department:'Operations',source:'Direct',stage:'Applied',applied_date:'2026-12-01',notes:'Preserve this note'};
+  const created=await request.post(base+'/api/candidates',{headers,data:payload});
+  expect(created.status()).toBe(201);
+  const c=await created.json();
+  await page.addInitScript(t=>sessionStorage.setItem('humavelios_access_token',t),token);
+  await page.goto(base+'/app/recruitment');
+  await expect(page.getByRole('button',{name:'Integration candidate',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Pipeline',exact:true}).click();
+  await page.getByRole('button',{name:'Integration candidate',exact:true}).click();
+  await expect(page.getByText('Preserve this note')).toBeVisible();
+  await page.getByRole('button',{name:'Close',exact:true}).click();
+  await page.getByLabel('Stage for Integration candidate').selectOption('Screening');
+  await expect(page.getByText('Moved Integration candidate to Screening.')).toBeVisible();
+  await page.getByRole('button',{name:'Table',exact:true}).click();
+  page.once('dialog',d=>d.accept());
+  await page.getByTitle('Archive',{exact:true}).click();
+  await expect(page.getByText('No candidates recorded')).toBeVisible();
+  await page.getByRole('button',{name:'Archived candidates'}).click();
+  await page.getByRole('button',{name:'Restore',exact:true}).click();
+  await expect(page.getByText('No candidates recorded')).toBeVisible();
+  const list=await (await request.get(base+'/api/candidates?department=Operations',{headers})).json();
+  expect(list.find(x=>x.id===c.id)).toMatchObject({stage:'Screening',notes:'Preserve this note',email:payload.email});
+  const dup=await request.post(base+'/api/candidates/import',{headers,data:[payload]});
+  expect(dup.status()).toBe(200);
+  expect(await dup.json()).toMatchObject({imported:0,failed:1});
+  const summary=await (await request.get(base+'/api/recruitment/summary',{headers})).json();
+  expect(summary.total_candidates).toBe(1);
+  const manager=await login(request,'manager');
+  expect((await request.get(base+'/api/candidates',{headers:{Authorization:'Bearer '+manager}})).status()).toBe(403);
+});
