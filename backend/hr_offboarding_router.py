@@ -42,6 +42,7 @@ def scope(db,p,own):
     q=db.query(HROffboardingCase)
     if p.role=="hr":return q
     assigned=db.query(HROffboardingClearance.case_id).filter_by(owner_id=p.user_id)
+    if p.role not in ("manager","admin"):assigned=assigned.filter(False)
     from sqlalchemy import or_
     return q.filter(or_(HROffboardingCase.employee_id==own,HROffboardingCase.id.in_(assigned))) if own else q.filter(HROffboardingCase.id.in_(assigned))
 def get_case(db,p,own,id,lock=False):
@@ -59,7 +60,7 @@ def record(db,p,row,action,created=False):
 def clearances(db,row):
     return db.query(HROffboardingClearance).filter_by(case_id=row.id).order_by(HROffboardingClearance.id).all()
 def documents(db,row):
-    return db.query(HROffboardingDocument,HRDocument).join(HRDocument,HRDocument.id==HROffboardingDocument.document_id).filter(HROffboardingDocument.case_id==row.id).all()
+    return db.query(HROffboardingDocument,HRDocument).join(HRDocument,HRDocument.id==HROffboardingDocument.document_id).filter(HROffboardingDocument.case_id==row.id).populate_existing().all()
 def ready(db,row):
     cs=clearances(db,row)
     if {c.category for c in cs}!=set(CHECKLIST) or any(c.status=="Pending" for c in cs):return False
@@ -102,7 +103,7 @@ def detail(id:int,request:Request,db:Session=Depends(get_db)):
     p,own=principal(request,db);row=get_case(db,p,own,id)
     cs=clearances(db,row)
     if p.role!="hr" and own!=row.employee_id:cs=[c for c in cs if c.owner_id==p.user_id]
-    data={**shape(db,p,own,row),"clearances":[{"id":c.id,"category":c.category,"department":c.department,"status":c.status,"owner_id":c.owner_id,"can_confirm":row.status=="Open" and (p.role=="hr" or (p.user_id==c.owner_id and p.role in ("manager","admin"))),**({"evidence":c.evidence} if p.role=="hr" or c.owner_id==p.user_id else {})} for c in cs]}
+    data={**shape(db,p,own,row),"clearances":[{"id":c.id,"category":c.category,"department":c.department,"status":c.status,"owner_id":c.owner_id,"can_confirm":row.status=="Open" and c.status=="Pending" and (p.role=="hr" or (p.user_id==c.owner_id and p.role in ("manager","admin"))),**({"evidence":c.evidence} if p.role=="hr" or c.owner_id==p.user_id else {})} for c in cs]}
     if p.role=="hr":
         data["feedback"]=[{"id":f.id,"body":f.body,"created_at":f.created_at} for f in db.query(HROffboardingFeedback).filter_by(case_id=id).order_by(HROffboardingFeedback.id).all()]
         data["documents"]=[{"id":d.id,"title":d.title,"status":d.status,"version":link.document_version} for link,d in documents(db,row)]
@@ -139,7 +140,7 @@ def feedback(id:int,payload:Feedback,request:Request,db:Session=Depends(get_db))
 @router.post("/cases/{id}/documents")
 def link(id:int,payload:Link,request:Request,db:Session=Depends(get_db)):
     p=hr(request,db);row=get_case(db,p,None,id,True);check(row,payload)
-    d=db.query(HRDocument).filter(HRDocument.id==payload.document_id,HRDocument.employee_id==row.employee_id,HRDocument.status=="Issued",HRDocument.title.in_(REQUIRED_DOCS)).first()
+    d=db.query(HRDocument).filter(HRDocument.id==payload.document_id,HRDocument.employee_id==row.employee_id,HRDocument.status=="Issued",HRDocument.title.in_(REQUIRED_DOCS)).with_for_update().first()
     if not d:raise HTTPException(422,"Issued exit document for this employee required")
     if db.query(HROffboardingDocument).filter_by(case_id=id,document_id=d.id).first():raise HTTPException(409,"Already linked")
     db.add(HROffboardingDocument(case_id=id,document_id=d.id,document_version=d.version));record(db,p,row,"DOCUMENT_LINKED")
