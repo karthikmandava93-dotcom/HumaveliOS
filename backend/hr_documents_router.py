@@ -65,6 +65,7 @@ def event(db,p,d,action,reason=None):
     audit(db,p,"HR_DOCUMENT_"+action,d.id)
 
 def pdf(title,body):
+    draft = title == "DRAFT / NOT ISSUED"
     buf=BytesIO()
     styles=getSampleStyleSheet()
     styles["Title"].textColor=colors.HexColor("#063F35")
@@ -74,7 +75,19 @@ def pdf(title,body):
     for line in body.splitlines():
         story.append(Paragraph(escape(line) or "&#160;",styles["BodyText"]))
         story.append(Spacer(1,5))
-    SimpleDocTemplate(buf,pagesize=A4,title=title,author="HumaveliOS",leftMargin=54,rightMargin=54,topMargin=54,bottomMargin=54).build(story)
+    def page_marks(canvas, doc):
+        canvas.saveState()
+        width,height=A4
+        if draft:
+            canvas.setFillColor(colors.HexColor("#9B2525"))
+            canvas.setFont("Helvetica-Bold",10)
+            canvas.drawCentredString(width/2,height-30,"DRAFT / NOT ISSUED")
+            canvas.drawCentredString(width/2,32,"DRAFT / NOT ISSUED")
+        canvas.setFillColor(colors.HexColor("#40564F"))
+        canvas.setFont("Helvetica",9)
+        canvas.drawRightString(width-54,20,f"Page {doc.page}")
+        canvas.restoreState()
+    SimpleDocTemplate(buf,pagesize=A4,title=title,author="HumaveliOS",leftMargin=54,rightMargin=54,topMargin=64,bottomMargin=64).build(story,onFirstPage=page_marks,onLaterPages=page_marks)
     return buf.getvalue()
 
 def render(db,payload):
