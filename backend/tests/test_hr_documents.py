@@ -1,0 +1,86 @@
+"""Synthetic document lifecycle, scope and rollback tests; never a live database."""
+import os
+import sys
+from pathlib import Path
+from datetime import datetime
+import base64
+import pytest
+
+def test_document_lifecycle(tmp_path):
+    os.environ["DATABASE_URL"]="sqlite:///"+(tmp_path/"documents.db").as_posix()
+    for key in ("PEOPLEOS_ADMIN_EMAIL","PEOPLEOS_ADMIN_PASSWORD","PEOPLEOS_MFA_TOTP_SECRET"):
+        os.environ.pop(key,None)
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+    from main import app,hash_password
+    from database import SessionLocal
+    from models import User,Employee,UserEmployeeLink,HRDocument,HRDocumentVersion,HRDocumentEvent,AuditLog
+    from fastapi.testclient import TestClient
+    from sqlalchemy import event
+    from hashlib import sha256
+    password="Synthetic!Documents9"
+    salt=b"synthetic-doc-01"
+    ids={}
+    with SessionLocal() as db:
+        for name,role in (("author","hr"),("reviewer","hr"),("owner","employee"),("other","employee"),("admin","admin"),("manager","manager")):
+            u=User(email=f"doc-{name}@example.com",role=role,password_hash=hash_password(password,salt),password_salt=base64.urlsafe_b64encode(salt).decode(),is_active=True)
+            e=Employee(employee_id=f"DOC-{name}",full_name=f"Synthetic {name}",email=u.email,department="Operations",designation="Analyst",employment_type="Full-Time",date_of_joining=datetime.utcnow())
+            db.add_all([u,e]);db.flush();ids[name]=e.id;db.add(UserEmployeeLink(user_id=u.id,employee_id=e.id))
+        db.commit()
+    clients={}
+    for name in ids:
+        c=TestClient(app);res=c.post("/auth/login",json={"email":f"doc-{name}@example.com","password":password})
+        assert res.status_code==200,res.text
+        clients[name]=c
+    a,b,o,x,admin,m=[clients[n] for n in ("author","reviewer","owner","other","admin","manager")]
+    root="/hr-documents"
+    template={"name":"Experience Certificate","body":"This certifies $employee_name worked with $organization.\n$additional_terms"}
+    assert TestClient(app).get(root).status_code==401
+    assert o.post(root+"/templates",json=template).status_code==403
+    assert a.post(root+"/templates",json={**template,"body":"$employee_name $organization $password"}).status_code==422
+    t=a.post(root+"/templates",json=template);assert t.status_code==201,t.text
+    t2=a.post(root+"/templates",json={**template,"body":template["body"]+"\nRevised wording."});assert t2.status_code==201
+    assert t2.json()["version"]==2
+    payload={"employee_id":ids["owner"],"template_id":t.json()["id"],"organization":"Synthetic Company","additional_terms":"Approved terms"}
+    assert o.post(root,json=payload).status_code==403
+    d=a.post(root,json=payload);assert d.status_code==201,d.text
+    path=root+"/"+str(d.json()["id"])
+    assert o.get(path).status_code==404
+    assert o.get(path+"/pdf").status_code==404
+    assert o.get(root).json()==[]
+    assert a.get(path+"/pdf").content.startswith(b"%PDF-")
+    assert a.post(path+"/issue",json={"expected_version":1,"reason":"Self approval"}).status_code==403
+    assert a.post(path+"/revise",json={**payload,"employee_id":ids["other"],"expected_version":1}).status_code==400
+    rev=a.post(path+"/revise",json={**payload,"template_id":t2.json()["id"],"expected_version":1})
+    assert rev.status_code==200,rev.text
+    assert rev.json()["version"]==2
+    assert b.post(path+"/issue",json={"expected_version":1,"reason":"Stale"}).status_code==409
+    def fail(*args):raise RuntimeError("synthetic audit failure")
+    event.listen(AuditLog,"before_insert",fail)
+    try:
+        with pytest.raises(RuntimeError,match="synthetic audit failure"):
+            b.post(path+"/issue",json={"expected_version":2,"reason":"Reviewed"})
+    finally:event.remove(AuditLog,"before_insert",fail)
+    assert a.get(path).json()["status"]=="Draft"
+    assert all(e["action"]!="ISSUED" for e in a.get(path).json()["events"])
+    issued=b.post(path+"/issue",json={"expected_version":2,"reason":"Reviewed"})
+    assert issued.status_code==200,issued.text
+    for c in (x,admin,m):
+        assert c.get(path).status_code==404
+        assert c.get(path+"/pdf").status_code==404
+    detail=o.get(path).json()
+    assert len(detail["versions"])==1 and detail["versions"][0]["version"]==2
+    assert "rendered_body" not in detail["versions"][0] and detail["events"]==[]
+    assert o.get(path+"/pdf?version=1").status_code==404
+    result=o.get(path+"/pdf")
+    assert result.status_code==200 and result.content.startswith(b"%PDF-")
+    assert "no-store" in result.headers["cache-control"]
+    assert sha256(result.content).hexdigest()==detail["versions"][0]["sha256"]
+    assert a.post(path+"/revise",json={**payload,"expected_version":2}).status_code==409
+    assert b.post(path+"/revoke",json={"expected_version":2,"reason":"Withdrawn"}).status_code==200
+    assert o.get(path+"/pdf").status_code==404 and o.get(root).json()==[]
+    assert a.get(path+"/pdf").status_code==409
+    with SessionLocal() as db:
+        assert db.query(HRDocumentVersion).count()==2
+        assert db.query(HRDocument).count()==1
+        assert db.query(HRDocumentEvent).filter_by(action="ISSUED").count()==1
+        assert db.query(HRDocumentEvent).filter_by(action="REVOKED").count()==1
