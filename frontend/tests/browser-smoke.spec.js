@@ -632,3 +632,75 @@ for(const role of ['hr','admin','manager','employee']){
     await expect(page.getByRole('button',{name:'Create period'})).toHaveCount(0);
   });
 }
+
+
+// V11.3: fixed monthly salary configuration and permission isolation.
+for(const width of [375,768,1440]){
+  test('V11.3 compensation workspace '+width,async({page})=>{
+    await page.setViewportSize({width,height:900});
+    await loginFixture(page,'hr');
+    const components=[{id:1,code:'BASIC',name:'Basic',kind:'Earning'},{id:2,code:'DED',name:'Deduction',kind:'Deduction'}];
+    let structures=[],history=[];
+    const preview={monthly_gross:'25000.11',monthly_deductions:'0.02',monthly_employer_contributions:'0.00',estimated_monthly_net:'25000.09',annual_configured_ctc:'300001.32'};
+    await page.route('**/api/payroll/**',async route=>{
+      const path=new URL(route.request().url()).pathname;
+      if(path.endsWith('/access'))return route.fulfill({json:{capabilities:['compensation.read','compensation.manage'],own_employee_id:1}});
+      if(path.endsWith('/components'))return route.fulfill({json:components});
+      if(path.endsWith('/structures')){
+        if(route.request().method()==='POST'){
+          const body=route.request().postDataJSON();
+          expect(body.lines).toEqual([{component_id:1,amount:'25000.11'},{component_id:2,amount:'0.02'}]);
+          expect(body.expected_version).toBe(0);
+          structures=[{id:1,code:body.code,name:body.name,version:1,lines:body.lines.map(l=>({...components.find(c=>c.id===l.component_id),component_id:l.component_id,amount:l.amount})),preview}];
+          return route.fulfill({status:201,json:structures[0]});
+        }
+        return route.fulfill({json:structures});
+      }
+      if(path.endsWith('/employees'))return route.fulfill({json:[{id:7,name:'Synthetic employee',employee_id:'EMP-7'}]});
+      if(path.endsWith('/employees/7/history')){
+        if(route.request().method()==='POST'){
+          const body=route.request().postDataJSON();
+          expect(body).toEqual({structure_id:1,effective_from:'2027-01-01'});
+          history=[{id:1,effective_from:body.effective_from,effective_until_exclusive:null,structure:structures[0]}];
+          return route.fulfill({status:201,json:history});
+        }
+        return route.fulfill({json:history});
+      }
+      return route.fulfill({status:404,json:{detail:'Unexpected path'}});
+    });
+    await page.goto(base+'/app/payroll');
+    await expect(page.getByRole('heading',{name:'Salary structures & compensation'})).toBeVisible();
+    await page.getByLabel('Structure code',{exact:true}).fill('MONTHLY');
+    await page.getByLabel('Structure name',{exact:true}).fill('Monthly');
+    await page.getByLabel('Salary component 1',{exact:true}).selectOption('1');
+    await page.getByLabel('Monthly amount 1',{exact:true}).fill('25000.11');
+    await page.getByRole('button',{name:'Add salary line'}).click();
+    await page.getByLabel('Salary component 2',{exact:true}).selectOption('2');
+    await page.getByLabel('Monthly amount 2',{exact:true}).fill('0.02');
+    await expect(page.getByText('₹25000.09',{exact:true})).toBeVisible();
+    await page.getByRole('button',{name:'Publish structure'}).click();
+    await expect(page.getByText('Salary structure published.')).toBeVisible();
+    await page.getByLabel('Employee',{exact:true}).selectOption('7');
+    await page.getByLabel('Assignment structure',{exact:true}).selectOption('1');
+    await page.getByLabel('Effective from',{exact:true}).fill('2027-01-01');
+    await page.getByRole('button',{name:'Assign compensation'}).click();
+    await expect(page.getByText('Effective 2027-01-01 · No subsequent revision')).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBeTruthy();
+  });
+}
+test('V11.3 compensation read only',async({page})=>{
+  await loginFixture(page,'hr');
+  await page.route('**/api/payroll/**',route=>route.fulfill({json:route.request().url().endsWith('/access')?{capabilities:['compensation.read'],own_employee_id:null}:[]}));
+  await page.goto(base+'/app/payroll');
+  await expect(page.getByRole('heading',{name:'Salary structures & compensation'})).toBeVisible();
+  await expect(page.getByText('No salary components configured.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Create component'})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Publish structure'})).toHaveCount(0);
+});
+test('V11.3 compensation denied API',async({page})=>{
+  await loginFixture(page,'hr');
+  await page.route('**/api/payroll/**',route=>route.request().url().endsWith('/access')?route.fulfill({json:{capabilities:['compensation.read'],own_employee_id:null}}):route.fulfill({status:403,json:{detail:'Payroll capability required'}}));
+  await page.goto(base+'/app/payroll');
+  await expect(page.getByRole('heading',{name:'Compensation access restricted'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Publish structure'})).toHaveCount(0);
+});
