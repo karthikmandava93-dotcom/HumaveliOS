@@ -474,3 +474,21 @@ for(const width of [375,1440]){
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
   });
 }
+
+test('V10.7 HR Radar and Impact context stays separate',async({page})=>{
+  await loginFixture(page,'hr');
+  await page.route('**/api/hr-operations/**',async route=>{
+    const p=new URL(route.request().url()).pathname;
+    return route.fulfill({json:p.endsWith('/summary')?{total:0,by_status:{},scope:'all'}:p.endsWith('/intelligence')?{counts:{}}:[]});
+  });
+  await page.route('**/api/hr-operations-intelligence?**',async route=>route.fulfill({json:{as_of:'2026-12-15T12:00:00Z',period_days:30,scope:'organization',helpdesk:{active:1,overdue:0,due_soon:0,unassigned:0,sla_percent:50,within_sla:1,first_resolutions:2,resolution:{mean_hours:24.5,samples:2}},work:{active:1,pending_approvals:0,blocked:1,overdue:0,due_soon:0,approval_turnaround:{mean_hours:10,samples:1}},documents:{issued:2,drafts:1,revoked:0},offboarding:{active:1,ready:1,not_ready:0,awaiting_review:0,last_day_reached_not_ready:0},recommendations:[],departments:[{department:'Finance',helpdesk:1,work:1,offboarding:1}],owners:[{owner_id:1,open_items:1}],limitations:[]}}));
+  await page.goto(base+'/app/hr-operations');
+  await page.getByRole('button',{name:'Operations Intelligence',exact:true}).click();
+  const panel=page.getByRole('region',{name:'Operations Intelligence'});
+  await expect(panel.getByText('50%',{exact:true})).toBeVisible();
+  await expect(panel.getByText('10 h',{exact:true})).toBeVisible();
+  await expect(panel.getByText('Finance',{exact:true})).toBeVisible();
+  await expect(panel.getByText('Active radar findings',{exact:true})).toBeVisible();
+  await expect(panel.getByText('Recorded radar events',{exact:true})).toBeVisible();
+  await expect(panel.getByText('Existing detector and impact results, separate cohort; not added to operations totals.')).toBeVisible();
+});
