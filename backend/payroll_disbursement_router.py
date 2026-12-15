@@ -8,10 +8,11 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from database import get_db
-from models import PayrollDisbursement, PayrollDisbursementEvent, PayrollDisbursementGrant, AuditLog
+from models import PayrollDisbursement, PayrollDisbursementEvent, PayrollDisbursementGrant, PayrollFinalization, PayrollEntry, PayrollRun, PayrollPeriod, AuditLog
 from payroll_router import identity, private, serialize_payroll_write
 from payroll_disbursement_service import validate_payment_evidence
 from compensation_router import Payload, Money
+from payroll_payslip_router import final_snapshot
 
 router = APIRouter(prefix="/payroll/disbursements", tags=["Payroll disbursements"])
 Reference = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,119}$")]
@@ -71,6 +72,43 @@ def save(db, user, row, action):
 def access(request: Request, response: Response, db: Session=Depends(get_db)):
     private(response)
     return {"capabilities": sorted(grants(db, identity(request, db)))}
+
+@router.get("/finalizations")
+def finalizations(request: Request, response: Response, db: Session=Depends(get_db),
+                  offset: int=Query(0, ge=0), limit: int=Query(50, ge=1, le=100)):
+    authorize(request, response, db)
+    rows = db.query(PayrollFinalization, PayrollPeriod, PayrollRun).join(
+        PayrollPeriod, PayrollPeriod.id == PayrollFinalization.period_id).join(
+        PayrollRun, PayrollRun.id == PayrollFinalization.run_id).order_by(
+        PayrollFinalization.id.desc()).offset(offset).limit(limit).all()
+    return [{"id": seal.id, "year": period.year, "month": period.month, "revision": run.revision}
+            for seal, period, run in rows]
+
+@router.get("/finalizations/{seal_id}/entries")
+def finalized_entries(seal_id: int, request: Request, response: Response, db: Session=Depends(get_db),
+                      offset: int=Query(0, ge=0), limit: int=Query(50, ge=1, le=100)):
+    user = authorize(request, response, db)
+    run, period, _ = final_snapshot(db, db.get(PayrollFinalization, seal_id))
+    entries = db.query(PayrollEntry).filter_by(run_id=run.id).order_by(PayrollEntry.id).offset(offset).limit(limit).all()
+    ids = [entry.id for entry in entries]
+    records = db.query(PayrollDisbursement).filter(PayrollDisbursement.entry_id.in_(ids)).order_by(
+        PayrollDisbursement.attempt.desc()).all() if ids else []
+    latest = {}
+    for record in records:
+        latest.setdefault(record.entry_id, record)
+    allowed = grants(db, user)
+    result = []
+    for entry in entries:
+        record = latest.get(entry.id)
+        actions = []
+        if record and "disbursement.approve" in allowed and record.created_by != user.id and record.reviewed_by in (None, user.id):
+            actions = {"Pending": ["Processing", "Paid", "Failed"], "Processing": ["Paid", "Failed"]}.get(record.status, [])
+        result.append({"entry_id": entry.id, "employee_code": entry.employee_code, "employee_name": entry.employee_name,
+            "net": format(entry.net, ".2f"), "currency": period.currency,
+            "status": record.status if record else "Unrecorded",
+            "record": shape(record) if record else None, "allowed_actions": actions,
+            "can_record": "disbursement.prepare" in allowed and entry.net > 0 and (record is None or record.status == "Failed")})
+    return result
 
 @router.get("")
 def listing(request: Request, response: Response, db: Session=Depends(get_db),
