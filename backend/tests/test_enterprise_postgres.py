@@ -344,6 +344,8 @@ def test_postgres_operations(tmp_path):
         assert db.query(PayrollPayslipEvent).count()==4
     a3.close();admin3.close()
     print("V11.6 PostgreSQL concurrent payslip generation, publication, rollback, ownership and PDF integrity verified")
+    import os as release_os
+    release_os.environ["HUMAVELIOS_RELEASE_DISBURSEMENTS"]="1"
     # V11.7: competing external payment evidence and independent review.
     from models import PayrollDisbursement, PayrollDisbursementGrant, PayrollDisbursementEvent
     pay="/payroll/disbursements"

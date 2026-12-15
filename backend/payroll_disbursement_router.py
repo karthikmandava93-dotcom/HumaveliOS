@@ -1,5 +1,6 @@
 """External payment evidence only. No transfer or bank integration."""
 from datetime import date, datetime, timezone
+import os
 from decimal import Decimal
 from typing import Literal, Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, Query
@@ -14,7 +15,23 @@ from payroll_disbursement_service import validate_payment_evidence
 from compensation_router import Payload, Money
 from payroll_payslip_router import final_snapshot
 
-router = APIRouter(prefix="/payroll/disbursements", tags=["Payroll disbursements"])
+def release_enabled():
+    return os.environ.get("HUMAVELIOS_RELEASE_DISBURSEMENTS") == "1"
+
+def require_release(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    if not release_enabled():
+        raise HTTPException(403, "Disbursement features are coming soon")
+
+router = APIRouter(prefix="/payroll/disbursements", tags=["Payroll disbursements"], dependencies=[Depends(require_release)])
+release_router = APIRouter(prefix="/payroll", tags=["Payroll release availability"])
+
+@release_router.get("/release-availability")
+def release_availability(request: Request, response: Response, db: Session=Depends(get_db)):
+    private(response)
+    identity(request, db)
+    return {"disbursements": release_enabled()}
+
 Reference = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,119}$")]
 
 class Record(Payload):

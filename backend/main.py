@@ -365,8 +365,9 @@ from payroll_governance_router import router as payroll_governance_router
 app.include_router(payroll_governance_router)
 from payroll_payslip_router import router as payroll_payslip_router
 app.include_router(payroll_payslip_router)
-from payroll_disbursement_router import router as payroll_disbursement_router
+from payroll_disbursement_router import router as payroll_disbursement_router, release_router as payroll_release_router
 app.include_router(payroll_disbursement_router)
+app.include_router(payroll_release_router)
 
 
 # ============================================================

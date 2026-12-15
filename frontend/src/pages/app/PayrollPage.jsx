@@ -24,9 +24,22 @@ function MyPayments(){
   return <section className="surface-card payroll-panel" aria-label="My Payments"><div className="payroll-heading"><h2>My Payments</h2><button type="button" className="btn btn-secondary" disabled={!ready} onClick={()=>setRevision(v=>v+1)}>Refresh my payments</button></div><p>Your independently verified external salary payment records. Not a bank confirmation.</p>{!ready?<p role="status">Loading payments…</p>:result.error?<p role="alert">{result.error}</p>:<>{!rows.length?<p>No verified payments available.</p>:<ul className="payroll-list">{rows.map(row=><li key={row.id}><div><strong>{row.year} / {String(row.month).padStart(2,'0')}</strong><small>{row.currency} {row.amount} · {row.method}</small></div><div><strong>{row.status}</strong><small>Payment date: {row.payment_date}</small></div></li>)}</ul>}<div className="payroll-heading"><button type="button" className="btn btn-secondary" disabled={offset===0} onClick={()=>setOffset(v=>v-50)}>Previous personal payments</button><button type="button" className="btn btn-secondary" disabled={rows.length<50} onClick={()=>setOffset(v=>v+50)}>Next personal payments</button></div></>}</section>;
 }
 
+function UpcomingPayroll({employee}){
+  const features=employee?[['My Payments','Personal verified salary payment history.']]:[
+    ['Disbursement Centre','External salary payment recording, bulk processing and independent verification.'],
+    ['Reconciliation Intelligence','Period-wide settlement, outstanding balances, payment exceptions and audit history.'],
+    ['Statutory Payroll','PF, ESI, TDS and statutory reporting.'],
+    ['Advanced Payroll Processing','Off-cycle payroll, arrears, reimbursements and final settlement.'],
+    ['Bank Settlement Integration','Automated settlement reconciliation and payment integrations.']
+  ];
+  return <section className="surface-card payroll-panel" aria-label="Upcoming payroll capabilities"><div className="governance-banner"><div><small>PRODUCT ROADMAP</small><h2>Upcoming payroll capabilities</h2><p>Advanced capabilities planned for future releases.</p></div></div><ul className="payroll-list">{features.map(([name,description])=><li key={name}><div><strong>{name}</strong><small>{description}</small></div><span className="governance-status">Coming Soon</span></li>)}</ul></section>;
+}
+
 export function PayrollPage() {
   const { user } = useAuth();
   const [access,setAccess]=useState(null);
+  const [release,setRelease]=useState(null);
+  const releaseKey=JSON.stringify([user?.email,user?.role]);
   const [periods,setPeriods]=useState([]);
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(true);
@@ -43,12 +56,14 @@ export function PayrollPage() {
         const grants=await apiRequest('/payroll/access',{signal:controller.signal});
         if(!grants || !Array.isArray(grants.capabilities))throw new Error('Payroll access response unavailable.');
         const rows=grants.capabilities.includes('period.read')?await apiRequest('/payroll/periods',{signal:controller.signal}):[];
-        if(!controller.signal.aborted){setAccess(grants);setPeriods(rows);}
+        const availability=await apiRequest('/payroll/release-availability',{signal:controller.signal}).catch(()=>null);
+        if(!controller.signal.aborted){setAccess(grants);setPeriods(rows);setRelease({key:releaseKey,enabled:availability?.disbursements===true});}
       }catch(e){if(!controller.signal.aborted)setError(e.message||'Unable to load payroll.');}
       finally{if(!controller.signal.aborted)setBusy(false);}
     }
     load();return ()=>controller.abort();
-  },[revision,user?.email,user?.role]);
+  },[revision,user?.email,user?.role,releaseKey]);
+  const paymentReleased=release?.key===releaseKey&&release.enabled===true;
   const personalPayslips=user?.role==='employee'&&access?.own_employee_id!=null;
   const staffPayslips=['hr','admin'].includes(user?.role)&&['period.read','compensation.read','payslip.read'].every(c=>access?.capabilities.includes(c));
   const canRead=access?.capabilities.includes('period.read');
@@ -83,8 +98,9 @@ export function PayrollPage() {
     {!busy&&["period.read","compensation.read"].every(c=>access?.capabilities.includes(c))&&["run.prepare","run.approve","run.finalize","audit.read"].some(c=>access?.capabilities.includes(c))&&<PayrollApprovalPanel key={'governance:'+(user?.email||'')} canAudit={access.capabilities.includes("audit.read")} onChanged={result=>{setProcessingRevision(v=>v+1);if(result?.status==="Finalized")setPeriods(rows=>rows.map(p=>p.id===result.run.period_id?{...p,status:"Locked",version:p.version+1}:p));}}/>}
     {!busy&&access?.capabilities.includes("compensation.read")&&<CompensationPanel key={'compensation:'+(user?.email||'')} canManage={access.capabilities.includes("compensation.manage")}/>}
     {!busy&&(personalPayslips||staffPayslips)&&<PayslipPanel key={'payslips:'+(user?.role||'')+':'+(user?.email||'')+':'+(access?.own_employee_id??'staff')} employee={personalPayslips} canGenerate={staffPayslips&&access.capabilities.includes('run.prepare')} canAudit={staffPayslips&&access.capabilities.includes('audit.read')} sourceRevision={processingRevision}/>}
-    {!busy&&personalPayslips&&<MyPayments key={'my-payments:'+user.email+':'+access.own_employee_id+':'+revision}/>}
-    {!busy&&['hr','admin'].includes(user?.role)&&<DisbursementPanel key={'disbursement:'+user.role+':'+user.email+':'+revision} sourceRevision={processingRevision}/>}
-    <div className="surface-card payroll-panel"><h2>Foundation scope</h2><p>Salary structures are available to explicitly authorized accounts. Estimated payroll calculations are available to authorized preparers. Independent approvals and finalization are available to explicitly authorized accounts. Published salary statements are available to verified employees and authorized payroll staff. Authorized payment staff can record and independently review external payment evidence. Locking a period does not calculate or pay salaries.</p></div>
+    {!busy&&paymentReleased&&personalPayslips&&<MyPayments key={'my-payments:'+user.email+':'+access.own_employee_id+':'+revision}/>}
+    {!busy&&paymentReleased&&['hr','admin'].includes(user?.role)&&<DisbursementPanel key={'disbursement:'+user.role+':'+user.email+':'+revision} sourceRevision={processingRevision}/>}
+    {!busy&&!paymentReleased&&(personalPayslips||['hr','admin'].includes(user?.role))&&<UpcomingPayroll employee={personalPayslips}/>}
+    <div className="surface-card payroll-panel"><h2>Foundation scope</h2><p>Salary structures are available to explicitly authorized accounts. Estimated payroll calculations are available to authorized preparers. Independent approvals and finalization are available to explicitly authorized accounts. Published salary statements are available to verified employees and authorized payroll staff. Advanced payment evidence capabilities are planned for release. Locking a period does not calculate or pay salaries.</p></div>
   </section>;
 }

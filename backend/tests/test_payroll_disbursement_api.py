@@ -7,6 +7,7 @@ from io import BytesIO
 import pytest
 
 def test_disbursement_api(tmp_path):
+    os.environ["HUMAVELIOS_RELEASE_DISBURSEMENTS"]="1"
     os.environ["DATABASE_URL"]="sqlite:///"+(tmp_path/"disbursement-api.db").as_posix()
     for key in ("PEOPLEOS_ADMIN_EMAIL","PEOPLEOS_ADMIN_PASSWORD","PEOPLEOS_MFA_TOTP_SECRET"):os.environ.pop(key,None)
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]))

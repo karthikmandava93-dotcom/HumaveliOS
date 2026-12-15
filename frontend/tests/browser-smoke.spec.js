@@ -246,6 +246,7 @@ async function goalsFixture(page,role) {
   await loginFixture(page,role);
   await page.route('**/api/goals**',route=>{
     const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/payroll/release-availability'))return route.fulfill({json:{disbursements:false}});
     const payload=path.endsWith('/summary')?{total_goals:1,in_progress_goals:0,under_review_goals:0,completed_goals:0,average_progress:100,overdue_goals:1}:path.endsWith('/intelligence')?{departments:[{department:'Operations',total:1,completed:0,overdue:1,due_soon:0,average_progress:100}]}:path.endsWith('/alignment')?{objectives:[],key_results:[]}:path.endsWith('/history')?[]:[v71Goal];
     return route.fulfill({json:payload});
   });
@@ -305,6 +306,7 @@ for(const width of [375,768,1100,1440,1920]){
     let rows=[];
     await page.route('**/api/hr-operations/**',async route=>{
       const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/payroll/release-availability'))return route.fulfill({json:{disbursements:false}});
       if(route.request().method()==='POST'){
         rows=[{id:1,...route.request().postDataJSON(),status:'Submitted',version:1}];
         return route.fulfill({status:201,json:rows[0]});
@@ -591,6 +593,7 @@ for(const width of [375,768,1100,1440,1920]){
     let rows=[];
     await page.route('**/api/payroll/**',async route=>{
       const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/payroll/release-availability'))return route.fulfill({json:{disbursements:false}});
       if(path.endsWith('/access'))return route.fulfill({json:{capabilities:['period.read','period.manage'],own_employee_id:1}});
       if(route.request().method()==='POST'){
         const body=route.request().postDataJSON();
@@ -644,6 +647,7 @@ for(const width of [375,768,1440]){
     const preview={monthly_gross:'25000.11',monthly_deductions:'0.02',monthly_employer_contributions:'0.00',estimated_monthly_net:'25000.09',annual_configured_ctc:'300001.32'};
     await page.route('**/api/payroll/**',async route=>{
       const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/payroll/release-availability'))return route.fulfill({json:{disbursements:false}});
       if(path.endsWith('/access'))return route.fulfill({json:{capabilities:['compensation.read','compensation.manage'],own_employee_id:1}});
       if(path.endsWith('/components'))return route.fulfill({json:components});
       if(path.endsWith('/structures')){
@@ -717,6 +721,7 @@ for(const width of [375,768,1440]){
     const row={id:21,employee_id:7,employee_code:'RUN-7',employee_name:'Synthetic worker',status:'Calculated',issue:null,gross:'10000.13',deductions:'0.01',employer:'100.02',net:'10000.12'};
     await page.route('**/api/payroll/**',async route=>{
       const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/payroll/release-availability'))return route.fulfill({json:{disbursements:false}});
       const method=route.request().method();
       if(path.endsWith('/access'))return route.fulfill({json:{capabilities:['period.read','compensation.read','compensation.manage','run.prepare'],own_employee_id:null}});
       if(path.endsWith('/processing/periods'))return route.fulfill({json:[period]});
@@ -764,6 +769,7 @@ test('V11.4 processing requires explicit run grant',async({page})=>{
   await loginFixture(page,'hr');
   await page.route('**/api/payroll/**',route=>{
     const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/payroll/release-availability'))return route.fulfill({json:{disbursements:false}});
     if(path.endsWith('/access'))return route.fulfill({json:{capabilities:['period.read','compensation.read'],own_employee_id:null}});
     if(path.includes('/processing/'))throw Error('Processing API called without run.prepare');
     return route.fulfill({json:[]});
@@ -776,6 +782,7 @@ test('V11.4 locked period disables calculation and adjustments',async({page})=>{
   await loginFixture(page,'hr');
   await page.route('**/api/payroll/**',route=>{
     const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/payroll/release-availability'))return route.fulfill({json:{disbursements:false}});
     if(path.endsWith('/access'))return route.fulfill({json:{capabilities:['period.read','compensation.read','compensation.manage','run.prepare'],own_employee_id:null}});
     if(path.endsWith('/processing/periods'))return route.fulfill({json:[{id:8,year:2026,month:12,status:'Locked',latest_revision:1}]});
     return route.fulfill({json:[]});
@@ -797,6 +804,7 @@ for(const width of [375,768,1440]){
     const entries=[{employee_id:7,employee_code:'GOV-7',employee_name:'Synthetic worker',status:'Calculated',net:'25000.09',lines:[{name:'Basic',kind:'Earning',source:'Structure',amount:'25000.11'}]}];
     await page.route('**/api/payroll/**',async route=>{
       const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/payroll/release-availability'))return route.fulfill({json:{disbursements:false}});
       if(path.endsWith('/access'))return route.fulfill({json:{capabilities:['period.read','compensation.read','run.approve','audit.read'],own_employee_id:null}});
       if(path.endsWith('/governance/queue'))return route.fulfill({json:{available:[],approvals:[approval]}});
       if(path.endsWith('/approvals/21/entries'))return route.fulfill({json:entries});
@@ -847,6 +855,7 @@ test('V11.5 independent finalization workspace',async({page})=>{
   let approval={id:21,status:'Approved',version:3,run,allowed_actions:['Finalize']};
   await page.route('**/api/payroll/**',route=>{
     const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/payroll/release-availability'))return route.fulfill({json:{disbursements:false}});
     if(path.endsWith('/access'))return route.fulfill({json:{capabilities:['period.read','compensation.read','run.finalize'],own_employee_id:null}});
     if(path.endsWith('/governance/queue'))return route.fulfill({json:{available:[],approvals:[approval]}});
     if(path.endsWith('/approvals/21/entries'))return route.fulfill({json:[{employee_id:7,employee_code:'GOV-7',employee_name:'Synthetic worker',status:'Calculated',net:'25000.09',lines:[]}]});
@@ -878,6 +887,7 @@ test('V11.5 governance requires explicit permission',async({page})=>{
   await loginFixture(page,'hr');
   await page.route('**/api/payroll/**',route=>{
     const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/payroll/release-availability'))return route.fulfill({json:{disbursements:false}});
     if(path.endsWith('/access'))return route.fulfill({json:{capabilities:['period.read','compensation.read'],own_employee_id:null}});
     if(path.includes('/governance/'))throw Error('Governance API requested without permission');
     return route.fulfill({json:[]});
@@ -897,6 +907,7 @@ for(const width of [375,768,1440]){
     let slips=[],generated=false,posts=0;
     await page.route('**/api/payroll/**',route=>{
       const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/payroll/release-availability'))return route.fulfill({json:{disbursements:false}});
       if(path.endsWith('/access'))return route.fulfill({json:{capabilities:['period.read','compensation.read','payslip.read','run.prepare'],own_employee_id:null}});
       if(path.endsWith('/governance/queue'))return route.fulfill({json:{available:[],approvals:[]}});
       if(path.endsWith('/payslips/finalizations'))return route.fulfill({json:[{id:12,year:2026,month:12,revision:2}]});
@@ -933,6 +944,7 @@ test('V11.6 independent publication and confidential history',async({page})=>{
   let slip={...slipFixture,can_publish:true};
   await page.route('**/api/payroll/**',route=>{
     const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/payroll/release-availability'))return route.fulfill({json:{disbursements:false}});
     if(path.endsWith('/access'))return route.fulfill({json:{capabilities:['period.read','compensation.read','payslip.read','run.finalize','audit.read'],own_employee_id:null}});
     if(path.endsWith('/governance/queue'))return route.fulfill({json:{available:[],approvals:[]}});
     if(path.endsWith('/payslips/31/publish')){
@@ -958,6 +970,7 @@ test('V11.6 employee published statement download',async({page})=>{
   await loginFixture(page,'employee');
   await page.route('**/api/payroll/**',route=>{
     const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/payroll/release-availability'))return route.fulfill({json:{disbursements:false}});
     if(path.endsWith('/access'))return route.fulfill({json:{capabilities:[],own_employee_id:7}});
     if(path.endsWith('/payslips/31/pdf')){
       expect(route.request().headers()['authorization']).toBe('Bearer synthetic-test-only');
@@ -981,6 +994,7 @@ test('V11.6 unlinked employee has no payslip access',async({page})=>{
   await loginFixture(page,'employee');
   await page.route('**/api/payroll/**',route=>{
     const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/payroll/release-availability'))return route.fulfill({json:{disbursements:false}});
     if(path.endsWith('/access'))return route.fulfill({json:{capabilities:[],own_employee_id:null}});
     if(path.includes('/payslips'))throw Error('Unlinked employee requested payslips');
     return route.fulfill({json:[]});
@@ -1000,6 +1014,7 @@ for(const width of [375,768,1440]){
     let rows=[paymentFixture(7,'Synthetic worker A'),paymentFixture(8,'Synthetic worker B')],posts=0;
     await page.route('**/api/payroll/**',route=>{
       const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/payroll/release-availability'))return route.fulfill({json:{disbursements:true}});
       if(path.endsWith('/disbursements/access'))return route.fulfill({json:{capabilities:['disbursement.read','disbursement.prepare']}});
       if(path.endsWith('/payroll/access'))return route.fulfill({json:{capabilities:[],own_employee_id:null}});
       if(path.endsWith('/disbursements/finalizations'))return route.fulfill({json:[{id:12,year:2026,month:12,revision:2}]});
@@ -1039,6 +1054,7 @@ test('V11.7 independent payment verification',async({page})=>{
   let row={...paymentFixture(7,'Synthetic worker'),status:'Processing',can_record:false,allowed_actions:['Paid','Failed'],record:{id:31,attempt:1,version:2,reference:'SYN-A',payment_date:null}};
   await page.route('**/api/payroll/**',route=>{
     const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/payroll/release-availability'))return route.fulfill({json:{disbursements:true}});
     if(path.endsWith('/disbursements/access'))return route.fulfill({json:{capabilities:['disbursement.read','disbursement.approve']}});
     if(path.endsWith('/payroll/access'))return route.fulfill({json:{capabilities:[],own_employee_id:null}});
     if(path.endsWith('/disbursements/finalizations'))return route.fulfill({json:[{id:12,year:2026,month:12,revision:2}]});
@@ -1067,6 +1083,7 @@ test('V11.7 no payment register without explicit grants',async({page})=>{
   let checked=false;
   await page.route('**/api/payroll/**',route=>{
     const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/payroll/release-availability'))return route.fulfill({json:{disbursements:true}});
     if(path.endsWith('/disbursements/access')){checked=true;return route.fulfill({json:{capabilities:[]}});}
     if(path.includes('/disbursements/'))throw Error('Unauthorized payment register request');
     if(path.endsWith('/payroll/access'))return route.fulfill({json:{capabilities:[],own_employee_id:null}});
