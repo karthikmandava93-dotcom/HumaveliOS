@@ -886,3 +886,106 @@ test('V11.5 governance requires explicit permission',async({page})=>{
   await expect(page.getByRole('heading',{name:'Salary structures & compensation'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Payroll Approval Centre'})).toHaveCount(0);
 });
+
+
+// V11.6 synthetic salary statement acceptance. Backend ownership is independently tested.
+const slipFixture={id:31,employee_id:7,employee_code:'PS-7',employee_name:'Synthetic worker',year:2026,month:12,currency:'INR',status:'Generated',sha256:'a'.repeat(64),can_publish:false};
+for(const width of [375,768,1440]){
+  test('V11.6 finalized payslip generation '+width,async({page})=>{
+    await page.setViewportSize({width,height:900});
+    await loginFixture(page,'hr');
+    let slips=[],generated=false,posts=0;
+    await page.route('**/api/payroll/**',route=>{
+      const path=new URL(route.request().url()).pathname;
+      if(path.endsWith('/access'))return route.fulfill({json:{capabilities:['period.read','compensation.read','payslip.read','run.prepare'],own_employee_id:null}});
+      if(path.endsWith('/governance/queue'))return route.fulfill({json:{available:[],approvals:[]}});
+      if(path.endsWith('/payslips/finalizations'))return route.fulfill({json:[{id:12,year:2026,month:12,revision:2}]});
+      if(path.endsWith('/finalizations/12/employees'))return route.fulfill({json:[{employee_id:7,employee_code:'PS-7',employee_name:'Synthetic worker',generated}]});
+      if(path.endsWith('/payslips/generate')){
+        expect(route.request().method()).toBe('POST');
+        expect(route.request().postDataJSON()).toEqual({finalization_id:12,employee_id:7});
+        posts++;generated=true;slips=[slipFixture];return route.fulfill({status:201,json:slipFixture});
+      }
+      if(path.endsWith('/payslips'))return route.fulfill({json:slips});
+      return route.fulfill({json:[]});
+    });
+    await page.goto(base+'/app/payroll');
+    const panel=page.getByRole('region',{name:'Payslip Centre',exact:true});
+    await panel.getByLabel('Finalized payroll',{exact:true}).selectOption('12');
+    await panel.getByLabel('Statement employee',{exact:true}).selectOption('7');
+    await panel.getByRole('button',{name:'Generate payslip',exact:true}).click();
+    await expect(panel.getByRole('region',{name:'Confirm salary statement action'})).toBeVisible();
+    await panel.getByRole('button',{name:'Cancel action'}).click();
+    expect(posts).toBe(0);
+    await panel.getByRole('button',{name:'Generate payslip',exact:true}).click();
+    await panel.getByRole('button',{name:'Confirm action'}).click();
+    await expect(panel.getByText('Salary statement generated.',{exact:true})).toBeVisible();
+    await expect(panel.getByText('PS-7 · Synthetic worker',{exact:true})).toBeVisible();
+    await expect(panel.getByRole('button',{name:'Publish payslip'})).toHaveCount(0);
+    await expect(panel.getByRole('button',{name:'Generate payslip',exact:true})).toBeDisabled();
+    await expect(panel).toHaveCount(1);
+    expect(posts).toBe(1);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBeTruthy();
+  });
+}
+test('V11.6 independent publication and confidential history',async({page})=>{
+  await loginFixture(page,'hr');
+  let slip={...slipFixture,can_publish:true};
+  await page.route('**/api/payroll/**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/access'))return route.fulfill({json:{capabilities:['period.read','compensation.read','payslip.read','run.finalize','audit.read'],own_employee_id:null}});
+    if(path.endsWith('/governance/queue'))return route.fulfill({json:{available:[],approvals:[]}});
+    if(path.endsWith('/payslips/31/publish')){
+      expect(route.request().method()).toBe('POST');slip={...slip,status:'Published',can_publish:false};return route.fulfill({json:slip});
+    }
+    if(path.endsWith('/payslips/31/history'))return route.fulfill({json:[{action:'Published',actor_id:11,created_at:'2026-12-15T09:00:00'}]});
+    if(path.endsWith('/payslips'))return route.fulfill({json:[slip]});
+    return route.fulfill({json:[]});
+  });
+  await page.goto(base+'/app/payroll');
+  const panel=page.getByRole('region',{name:'Payslip Centre',exact:true});
+  await expect(panel.getByRole('button',{name:'Generate payslip'})).toHaveCount(0);
+  await panel.getByRole('button',{name:'Publish payslip'}).click();
+  await expect(panel.getByRole('region',{name:'Confirm salary statement action'})).toBeVisible();
+  await panel.getByRole('button',{name:'Confirm action'}).click();
+  await expect(panel.getByText('Salary statement published.',{exact:true})).toBeVisible();
+  await expect(panel.getByRole('button',{name:'Publish payslip'})).toHaveCount(0);
+  await panel.getByRole('button',{name:'View audit history'}).click();
+  await expect(panel.getByText('Actor #11 · 2026-12-15T09:00:00',{exact:true})).toBeVisible();
+  await expect(panel).toHaveCount(1);
+});
+test('V11.6 employee published statement download',async({page})=>{
+  await loginFixture(page,'employee');
+  await page.route('**/api/payroll/**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/access'))return route.fulfill({json:{capabilities:[],own_employee_id:7}});
+    if(path.endsWith('/payslips/31/pdf')){
+      expect(route.request().headers()['authorization']).toBe('Bearer synthetic-test-only');
+      return route.fulfill({contentType:'application/pdf',body:'%PDF-1.4\nSynthetic fixture\n%%EOF'});
+    }
+    if(path.endsWith('/payslips'))return route.fulfill({json:[{...slipFixture,status:'Published'}]});
+    throw Error('Unexpected employee payroll API '+path);
+  });
+  await page.goto(base+'/app/payroll');
+  const panel=page.getByRole('region',{name:'My Payslips',exact:true});
+  await expect(panel.getByRole('heading',{name:'My Payslips'})).toBeVisible();
+  await expect(panel.getByRole('button',{name:'Generate payslip'})).toHaveCount(0);
+  await expect(panel.getByRole('button',{name:'Publish payslip'})).toHaveCount(0);
+  await expect(panel.getByRole('button',{name:'View audit history'})).toHaveCount(0);
+  const download=page.waitForEvent('download');
+  await panel.getByRole('button',{name:'Download PDF'}).click();
+  expect((await download).suggestedFilename()).toBe('payslip-31.pdf');
+  await expect(panel.getByText('Salary statement downloaded.',{exact:true})).toBeVisible();
+});
+test('V11.6 unlinked employee has no payslip access',async({page})=>{
+  await loginFixture(page,'employee');
+  await page.route('**/api/payroll/**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/access'))return route.fulfill({json:{capabilities:[],own_employee_id:null}});
+    if(path.includes('/payslips'))throw Error('Unlinked employee requested payslips');
+    return route.fulfill({json:[]});
+  });
+  await page.goto(base+'/app/payroll');
+  await expect(page.getByRole('heading',{name:'Restricted payroll access'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'My Payslips'})).toHaveCount(0);
+});
