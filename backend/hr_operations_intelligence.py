@@ -4,6 +4,7 @@ from collections import Counter
 from fastapi import APIRouter,Depends,Query,Request,Response
 from sqlalchemy import func,or_
 from sqlalchemy.orm import Session
+from database import engine
 from database import get_db
 from hr_operations_router import principal,scope as help_scope,SLA_HOURS,TERMINAL as HELP_TERMINAL
 from hr_documents_router import scoped as doc_scope
@@ -79,6 +80,13 @@ def build(db,p,own,now,days):
     return {"as_of":now.isoformat()+"Z","period_days":days,"scope":"organization" if p.role=="hr" else "authorized_records","helpdesk":helpdesk,"documents":docs,"work":work,"offboarding":offboarding,"departments":departments,"owners":owners,"recommendations":[{"module":m,"count":n,"evidence":e,"recommendation":a,"classification":"rule_based_recommendation"} for m,n,e,a in rules if n],"limitations":["Current inventory counts are not period totals. Event period endpoints are inclusive in UTC. Period applies to recorded first resolutions and final approval/rejection durations only.","SLA compliance measures first recorded resolution against creation-based calendar-hour SLA, not reopened cycles. Zero samples produce null.","Approval turnaround measures creation to recorded final approval or rejection, not individual review steps or working hours.","Offboarding readiness uses current clearance and issued-document status; it does not verify external payments or access changes.","Counts are per record; categories can overlap. Workloads count records, not hours or productivity. No savings or ROI estimated.","Non-HR offboarding analytics are own employee record only; assignment-only clearance cases are excluded."]}
 @router.get("")
 def intelligence(request:Request,response:Response,days:int=Query(30,ge=7,le=90),db:Session=Depends(get_db)):
-    p,own=principal(request,db)
     response.headers["Cache-Control"]="private, no-store"
+    # Dedicated transaction: authorization and all aggregate reads share one snapshot.
+    # Do not change isolation on the request session after it has started a transaction.
+    if engine.dialect.name=="postgresql":
+        with engine.connect().execution_options(isolation_level="REPEATABLE READ") as connection:
+            with Session(bind=connection,autoflush=False) as snapshot:
+                p,own=principal(request,snapshot)
+                return build(snapshot,p,own,datetime.utcnow(),days)
+    p,own=principal(request,db)
     return build(db,p,own,datetime.utcnow(),days)
