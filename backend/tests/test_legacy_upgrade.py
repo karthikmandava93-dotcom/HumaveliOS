@@ -94,7 +94,7 @@ def test_upgrade_preserves_legacy_records_and_enables_friction(tmp_path):
         assert set(table.columns.keys()) <= {col["name"] for col in schema.get_columns(table.name)}, table.name
 
     assert schema.has_table("hr_requests") and schema.has_table("hr_request_events")
-    assert {"payroll_access_grants", "payroll_periods", "payroll_events", "salary_components", "salary_structure_versions", "salary_structure_lines", "employee_compensation", "compensation_events", "payroll_runs", "payroll_entries", "payroll_entry_lines", "payroll_adjustments", "payroll_run_events", "payroll_approvals", "payroll_approval_events", "payroll_finalizations"} <= set(before["new_tables_required"])
+    assert {"payroll_access_grants", "payroll_periods", "payroll_events", "salary_components", "salary_structure_versions", "salary_structure_lines", "employee_compensation", "compensation_events", "payroll_runs", "payroll_entries", "payroll_entry_lines", "payroll_adjustments", "payroll_run_events", "payroll_approvals", "payroll_approval_events", "payroll_finalizations", "payroll_payslips", "payroll_payslip_publications", "payroll_payslip_events"} <= set(before["new_tables_required"])
     for table, columns in (("salary_components", {"code"}), ("salary_structure_versions", {"code","version"}), ("salary_structure_lines", {"structure_id","component_id"}), ("employee_compensation", {"employee_id","effective_from"})):
         assert any(set(c["column_names"]) == columns for c in schema.get_unique_constraints(table)), table
     assert schema.get_check_constraints("salary_structure_lines")
@@ -109,9 +109,13 @@ def test_upgrade_preserves_legacy_records_and_enables_friction(tmp_path):
     for table, columns in (("payroll_approvals", {"run_id"}), ("payroll_approvals", {"period_id","active_slot"}), ("payroll_approval_events", {"approval_id","version"}), ("payroll_finalizations", {"period_id"}), ("payroll_finalizations", {"run_id"}), ("payroll_finalizations", {"approval_id"})):
         assert any(set(c["column_names"]) == columns for c in schema.get_unique_constraints(table)), table
     assert schema.get_check_constraints("payroll_approvals")
+    for table, columns in (("payroll_payslips", {"finalization_id","employee_id"}), ("payroll_payslips", {"entry_id"}), ("payroll_payslip_publications", {"payslip_id"})):
+        assert any(set(c["column_names"]) == columns for c in schema.get_unique_constraints(table)), table
+    assert schema.get_check_constraints("payroll_payslips")
+    assert schema.get_check_constraints("payroll_payslip_events")
     from sqlalchemy import text
     with engine.connect() as connection:
-        for table in ("payroll_access_grants","payroll_periods","payroll_events","salary_components","salary_structure_versions","salary_structure_lines","employee_compensation","compensation_events","payroll_runs","payroll_entries","payroll_entry_lines","payroll_adjustments","payroll_run_events","payroll_approvals","payroll_approval_events","payroll_finalizations"):
+        for table in ("payroll_access_grants","payroll_periods","payroll_events","salary_components","salary_structure_versions","salary_structure_lines","employee_compensation","compensation_events","payroll_runs","payroll_entries","payroll_entry_lines","payroll_adjustments","payroll_run_events","payroll_approvals","payroll_approval_events","payroll_finalizations","payroll_payslips","payroll_payslip_publications","payroll_payslip_events"):
             assert connection.execute(text("SELECT count(*) FROM "+table)).scalar_one()==0
 
     assert any(set(c["column_names"]) == {"request_id", "version"} for c in schema.get_unique_constraints("hr_request_events"))
