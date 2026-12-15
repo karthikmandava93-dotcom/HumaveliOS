@@ -261,6 +261,43 @@ def test_upgrade_preserves_legacy_records_and_enables_friction(tmp_path):
     assert restored.json()["stage"] == "Screening"
     assert restored.json()["email"] == candidate["email"]
     assert client.get("/candidates?archived=true").json() == []
+    # V7: scoped alignment and non-destructive goal lifecycle.
+    direct_goal = client.get("/goals").json()[0]
+    gid = direct_goal["id"]
+    cycle = direct_goal["cycle"]
+    obj = client.post("/goals/alignment/objectives", json={"title":"V7 synthetic objective","cycle":cycle})
+    assert obj.status_code == 201, obj.text
+    oid = obj.json()["id"]
+    payload = {"objective_id":oid,"goal_id":gid,"metric":"Completed tasks","target":10,"actual":2}
+    assert manager_client.post("/goals/alignment/objectives",json={"title":"Denied","cycle":cycle}).status_code == 403
+    assert employee_client.post("/goals/alignment/key-results",json=payload).status_code == 403
+    kr = client.post("/goals/alignment/key-results",json=payload)
+    assert kr.status_code == 201, kr.text
+    kid = kr.json()["id"]
+    assert client.post("/goals/alignment/key-results",json=payload).status_code == 409
+    result = next(k for k in client.get("/goals/alignment").json()["key_results"] if k["id"]==kid)
+    assert manager_client.patch(f"/goals/alignment/key-results/{kid}",json={"actual":3,"expected_updated_at":result["updated_at"]}).status_code == 200
+    assert client.patch(f"/goals/alignment/key-results/{kid}",json={"actual":4,"expected_updated_at":"2000-01-01T00:00:00"}).status_code == 409
+    outside = client.post("/goals",json={"employee_id":unrelated_id,"title":"Private unrelated goal","cycle":cycle})
+    assert outside.status_code == 201, outside.text
+    outside_id = outside.json()["id"]
+    private = client.post("/goals/alignment/objectives",json={"title":"Private unrelated objective","cycle":cycle}).json()["id"]
+    private_kr = client.post("/goals/alignment/key-results",json={**payload,"objective_id":private,"goal_id":outside_id})
+    assert private_kr.status_code == 201, private_kr.text
+    scoped_alignment = manager_client.get("/goals/alignment").json()
+    assert all(o["id"] != private for o in scoped_alignment["objectives"])
+    assert all(k["goal_id"] != outside_id for k in scoped_alignment["key_results"])
+    assert manager_client.delete(f"/goals/{outside_id}").status_code == 403
+    assert employee_client.delete(f"/goals/{gid}").status_code == 403
+    assert employee_client.get("/goals?archived=true").status_code == 403
+    assert manager_client.get("/goals/intelligence").status_code == 200
+    assert all(d["department"] != "Other" for d in manager_client.get("/goals/intelligence").json()["departments"])
+    assert client.delete(f"/goals/{gid}").status_code == 200
+    assert client.get(f"/goals/{gid}").status_code == 404
+    assert all(k["goal_id"] != gid for k in client.get("/goals/alignment").json()["key_results"])
+    assert any(g["id"] == gid for g in client.get("/goals?archived=true").json())
+    assert client.post(f"/goals/{gid}/restore").status_code == 200
+    assert any(k["goal_id"] == gid for k in client.get("/goals/alignment").json()["key_results"])
     manager_client.close()
     admin_client.close()
     client.close()
