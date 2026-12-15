@@ -511,6 +511,7 @@ for(const width of [375,768,1100,1440,1920]){
       const button=nav.getByRole('button',{name,exact:true});
       await button.focus();
       await expect(button).toBeFocused();
+      expect(await button.evaluate(el=>el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
       await button.press('Enter');
       await expect(button).toHaveAttribute('aria-pressed','true');
       await expect(page.getByText('Loading workspace…',{exact:true})).toHaveCount(0);
@@ -534,4 +535,24 @@ test('V10.8 intelligence API failure and recovery',async({page})=>{
   await panel.getByRole('button',{name:'Refresh intelligence'}).click();
   await expect(panel.getByText('Authorized records only',{exact:false})).toBeVisible();
   await expect(panel.getByRole('alert')).toHaveCount(0);
+});
+
+test('V10.8 HR document provenance and accessible form controls',async({page})=>{
+  await loginFixture(page,'hr');
+  await page.route('**/api/hr-operations/**',route=>route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/summary')?{total:0,by_status:{},scope:'all'}:[]}));
+  const doc={id:91,employee_id:1,template_id:2,title:'Experience Certificate',status:'Issued',version:2};
+  await page.route('**/api/hr-documents**',route=>{
+    const p=new URL(route.request().url()).pathname;
+    return route.fulfill({json:p.endsWith('/templates')?[]:p.endsWith('/91')?{...doc,versions:[{version:2,sha256:'synthetic',template_provenance:{template_id:2,template_version:2,template_sha256:'synthetic-template'}},{version:1,sha256:'synthetic',template_provenance:null}],events:[]}:[doc]});
+  });
+  await page.goto(base+'/app/hr-operations');
+  await page.getByRole('button',{name:'Document Centre',exact:true}).click();
+  await page.getByRole('button',{name:/Experience Certificate/}).click();
+  const detail=page.getByRole('region',{name:'Document details'});
+  await expect(detail.getByText('Historical template attribution unavailable')).toBeVisible();
+  await expect(detail.getByText('Template #2 · v2', {exact:false})).toBeVisible();
+  const reason=detail.getByLabel('Decision reason');
+  await reason.focus();
+  await expect(reason).toBeFocused();
+  expect(await reason.evaluate(el=>el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
 });
