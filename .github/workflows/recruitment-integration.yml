@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   isolated-recruitment:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
       DATABASE_URL: sqlite:////tmp/humavelios-recruitment-ci.sqlite
