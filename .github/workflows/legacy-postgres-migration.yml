@@ -46,3 +46,22 @@ jobs:
         env:
           HUMAVELIOS_OPERATIONS_TEST_URL: postgresql+psycopg2://migration_test:synthetic_ci_only@127.0.0.1:5432/humavelios_operations_test
         run: python -m pytest -q tests/test_enterprise_postgres.py
+      - name: Restore synthetic operations backup into fresh database
+        env:
+          PGPASSWORD: synthetic_ci_only
+        run: |
+          set -eu
+          pg_dump -h 127.0.0.1 -U migration_test -Fc humavelios_operations_test -f /tmp/operations.dump
+          createdb -h 127.0.0.1 -U migration_test humavelios_restore_test
+          pg_restore -h 127.0.0.1 -U migration_test --exit-on-error -d humavelios_restore_test /tmp/operations.dump
+          for table in employees users hr_requests hr_request_events hr_documents hr_document_versions hr_document_events hr_work_items hr_work_events hr_offboarding_cases hr_offboarding_events audit_logs; do
+            original=$(psql -h 127.0.0.1 -U migration_test -d humavelios_operations_test -Atc "SELECT count(*) FROM $table")
+            restored=$(psql -h 127.0.0.1 -U migration_test -d humavelios_restore_test -Atc "SELECT count(*) FROM $table")
+            test "$original" = "$restored"
+            echo "Restore count verified: $table $restored"
+          done
+          for db in humavelios_operations_test humavelios_restore_test; do
+            psql -h 127.0.0.1 -U migration_test -d "$db" -Atc "SELECT md5(string_agg(id::text || ':' || sha256 || ':' || md5(pdf_bytes), ',' ORDER BY id)) FROM hr_document_versions" > "/tmp/$db.checksum"
+          done
+          cmp /tmp/humavelios_operations_test.checksum /tmp/humavelios_restore_test.checksum
+          rm /tmp/operations.dump /tmp/humavelios_operations_test.checksum /tmp/humavelios_restore_test.checksum
