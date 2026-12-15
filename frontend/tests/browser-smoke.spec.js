@@ -296,3 +296,30 @@ for(const role of ['employee','manager','admin']){
     await expect(page.getByRole('button',{name:'Create objective'})).toHaveCount(role==='admin'?1:0);
   });
 }
+
+
+for(const width of [375,768,1100,1440,1920]){
+  test('HR Operations foundation '+width,async({page})=>{
+    await page.setViewportSize({width,height:900});
+    await loginFixture(page,'employee');
+    let rows=[];
+    await page.route('**/api/hr-operations/**',async route=>{
+      const path=new URL(route.request().url()).pathname;
+      if(route.request().method()==='POST'){
+        rows=[{id:1,...route.request().postDataJSON(),status:'Submitted',version:1}];
+        return route.fulfill({status:201,json:rows[0]});
+      }
+      return route.fulfill({json:path.endsWith('/summary')?{total:rows.length,by_status:{Submitted:rows.length},scope:'own'}:path.endsWith('/requests')?rows:{...rows[0],events:[{version:1,status:'Submitted',created_at:'2026-12-15T00:00:00Z'}]}});
+    });
+    await page.goto(base+'/app/hr-operations');
+    await expect(page.getByRole('heading',{name:'HR Operations',exact:true})).toBeVisible();
+    await expect(page.getByText('No requests in your scope.')).toBeVisible();
+    await page.getByLabel('Title',{exact:true}).fill('Synthetic operations request');
+    await page.getByLabel('Description',{exact:true}).fill('Synthetic request body');
+    await page.getByRole('button',{name:'Submit request'}).click();
+    await page.getByRole('button',{name:/Synthetic operations request/}).click();
+    await expect(page.getByRole('region',{name:'Request details'})).toBeVisible();
+    await expect(page.getByText('Synthetic request body')).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  });
+}
