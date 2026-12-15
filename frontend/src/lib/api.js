@@ -98,3 +98,16 @@ export async function downloadHRDocument(id,version){
   const url=URL.createObjectURL(await response.blob());
   const link=document.createElement('a');link.href=url;link.download='hr-document-'+id+'-v'+version+'.pdf';document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
+
+export async function downloadPayslip(id,signal){
+  if(!Number.isSafeInteger(id)||id<1)throw new Error('Invalid salary statement reference');
+  const token=getStoredToken();
+  const response=await fetch(API_BASE+'/payroll/payslips/'+id+'/pdf',{headers:{Accept:'application/pdf',...(token?{Authorization:'Bearer '+token}:{})},credentials:'same-origin',cache:'no-store',signal});
+  if(!response.ok)throw new ApiError('Salary statement download denied or unavailable',response.status,null);
+  if(!response.headers.get('content-type')?.startsWith('application/pdf'))throw new Error('Unexpected salary statement format');
+  const blob=await response.blob();
+  if(signal?.aborted)return;
+  const url=URL.createObjectURL(blob);
+  try{const link=document.createElement('a');link.href=url;link.download='payslip-'+id+'.pdf';document.body.appendChild(link);link.click();link.remove();}
+  finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}
+}
