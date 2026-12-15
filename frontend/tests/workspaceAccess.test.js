@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { canAccessWorkspace, WORKSPACE_ACCESS } from '../src/lib/workspaceAccess.js';
 
 const expected = {
-  admin: ['/', '/friction-radar', '/action-centre', '/impact', '/onboarding', '/goals', '/hr-operations', '/analytics', '/admin'],
-  hr: ['/', '/friction-radar', '/action-centre', '/impact', '/employees', '/onboarding', '/recruitment', '/goals', '/hr-operations', '/analytics'],
-  manager: ['/', '/friction-radar', '/action-centre', '/impact', '/employees', '/onboarding', '/goals', '/hr-operations', '/analytics'],
-  employee: ['/', '/onboarding', '/goals', '/hr-operations'],
+  admin: ['/', '/friction-radar', '/action-centre', '/impact', '/onboarding', '/goals', '/hr-operations', '/payroll', '/analytics', '/admin'],
+  hr: ['/', '/friction-radar', '/action-centre', '/impact', '/employees', '/onboarding', '/recruitment', '/goals', '/hr-operations', '/payroll', '/analytics'],
+  manager: ['/', '/friction-radar', '/action-centre', '/impact', '/employees', '/onboarding', '/goals', '/hr-operations', '/payroll', '/analytics'],
+  employee: ['/', '/onboarding', '/goals', '/hr-operations', '/payroll'],
 };
 for (const [role, routes] of Object.entries(expected)) {
   test(role + ' module access matrix', () => {
