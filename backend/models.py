@@ -411,3 +411,24 @@ class FrictionTaskDependency(Base):
     prerequisite_id: Mapped[int] = mapped_column(Integer, ForeignKey("onboarding_tasks.id", ondelete="CASCADE"), index=True)
     dependent_id: Mapped[int] = mapped_column(Integer, ForeignKey("onboarding_tasks.id", ondelete="CASCADE"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class PerformanceObjective(Base):
+    __tablename__ = "performance_objectives"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    cycle: Mapped[str] = mapped_column(String(100), index=True)
+    department: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("performance_objectives.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class PerformanceKeyResult(Base):
+    __tablename__ = "performance_key_results"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    objective_id: Mapped[int] = mapped_column(ForeignKey("performance_objectives.id"), index=True)
+    goal_id: Mapped[int] = mapped_column(ForeignKey("performance_goals.id"), unique=True)
+    metric: Mapped[str] = mapped_column(String(150))
+    target: Mapped[int] = mapped_column(Integer)
+    actual: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
