@@ -94,6 +94,16 @@ def test_upgrade_preserves_legacy_records_and_enables_friction(tmp_path):
         assert set(table.columns.keys()) <= {col["name"] for col in schema.get_columns(table.name)}, table.name
 
     assert schema.has_table("hr_requests") and schema.has_table("hr_request_events")
+    assert {"payroll_access_grants", "payroll_periods", "payroll_events"} <= set(before["new_tables_required"])
+    for table, columns in (("payroll_access_grants", {"user_id","capability"}), ("payroll_periods", {"year","month","currency"}), ("payroll_events", {"period_id","version"})):
+        assert schema.has_table(table)
+        assert any(set(c["column_names"]) == columns for c in schema.get_unique_constraints(table)), table
+    assert schema.get_check_constraints("payroll_periods")
+    from sqlalchemy import text
+    with engine.connect() as connection:
+        for table in ("payroll_access_grants","payroll_periods","payroll_events"):
+            assert connection.execute(text("SELECT count(*) FROM "+table)).scalar_one()==0
+
     assert any(set(c["column_names"]) == {"request_id", "version"} for c in schema.get_unique_constraints("hr_request_events"))
     from main import app
     from fastapi.testclient import TestClient
