@@ -84,10 +84,10 @@ def shape(db,p,row):
     actions=[]
     if row.status not in TERMINAL:
         if p.role=="hr":actions.append("Cancel")
-        if owner and p.user_id!=row.created_by and row.kind=="Approval":
+        if owner and p.role in ("hr","manager") and p.user_id!=row.created_by and row.kind=="Approval" and workflow and row.step<len(approvers(workflow)) and approvers(workflow)[row.step]==p.user_id:
             if not is_blocked:actions.append("Approve")
             actions.append("Reject")
-        if owner and row.kind=="Task" and not is_blocked:
+        if owner and row.kind=="Task" and not is_blocked and row.status in ("Pending","In Progress"):
             actions.append("Start" if row.status=="Pending" else "Complete")
     return {**{k:getattr(row,k) for k in ("id","title","description","kind","status","priority","employee_id","owner_id","workflow_id","step","version")},"due_at":row.due_at.isoformat()+"Z","timing":timing(row),"blocked":is_blocked,"actions":actions,"step_count":len(approvers(workflow)) if workflow else 0}
 
