@@ -351,6 +351,8 @@ from hr_documents_router import router as hr_documents_router
 app.include_router(hr_documents_router)
 from hr_work_router import router as hr_work_router
 app.include_router(hr_work_router)
+from hr_offboarding_router import router as hr_offboarding_router
+app.include_router(hr_offboarding_router)
 
 
 # ============================================================
