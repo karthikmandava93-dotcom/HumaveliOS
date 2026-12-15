@@ -420,3 +420,32 @@ for(const width of [375,1440]){
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
   });
 }
+
+for(const width of [375,1440]){
+  test('V10.6 employee offboarding scope '+width,async({page})=>{
+    await page.setViewportSize({width,height:900});
+    await loginFixture(page,'employee');
+    await page.route('**/api/hr-operations/**',async route=>{
+      const p=new URL(route.request().url()).pathname;
+      return route.fulfill({json:p.endsWith('/summary')?{total:0,by_status:{},scope:'own'}:p.endsWith('/intelligence')?{counts:{active:0,unassigned:0,breached:0,due_soon:0,escalations:0}}:[]});
+    });
+    let row={id:98,employee_id:1,status:'Open',version:1,notice_date:'2026-12-01',last_day:'2026-12-31',notice_days:30,days_remaining:16,clearances:[{id:1,category:'Asset return',department:'Administration',status:'Pending',can_confirm:false}]};
+    await page.route('**/api/hr-offboarding/**',async route=>{
+      const p=new URL(route.request().url()).pathname;
+      if(p.endsWith('/feedback')){row={...row,version:row.version+1};return route.fulfill({json:{version:row.version}})}
+      return route.fulfill({json:p.endsWith('/98')?row:[row]});
+    });
+    await page.goto(base+'/app/hr-operations');
+    await page.getByRole('button',{name:'Offboarding',exact:true}).click();
+    const panel=page.getByRole('region',{name:'Offboarding workspace'});
+    await panel.getByRole('button',{name:/Exit case #98/}).click();
+    const detail=page.getByRole('region',{name:'Exit case details'});
+    await expect(detail.getByText('Asset return',{exact:true})).toBeVisible();
+    await detail.getByLabel('Exit feedback').fill('Synthetic feedback');
+    await detail.getByRole('button',{name:'Record feedback'}).click();
+    await expect(detail.getByLabel('Exit feedback')).toHaveValue('');
+    await expect(detail.getByRole('button',{name:'Approve exit completion'})).toHaveCount(0);
+    await expect(panel.getByRole('heading',{name:'New separation case'})).toHaveCount(0);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  });
+}
