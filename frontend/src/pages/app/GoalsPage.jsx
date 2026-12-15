@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import '../../styles/goals-v7.css';
 
 const GOAL_STATUSES = [
   'Not Started',
@@ -75,6 +76,13 @@ export function GoalsPage() {
   const canEditGoal = ['admin', 'hr', 'manager'].includes(role);
 
   const [goals, setGoals] = useState([]);
+  const [view, setView] = useState('Overview');
+  const [archived, setArchived] = useState(false);
+  const [search, setSearch] = useState('');
+  const [cycle, setCycle] = useState('');
+  const [priority, setPriority] = useState('');
+  const [drafts, setDrafts] = useState({});
+  const [editing, setEditing] = useState(null);
   const [summary, setSummary] = useState(null);
   const [employees, setEmployees] = useState([]);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState('All');
@@ -89,7 +97,7 @@ export function GoalsPage() {
     title: '',
     description: '',
     category: 'General',
-    cycle: '2026',
+    cycle: String(new Date().getFullYear()),
     due_date: '',
     progress: 0,
     status: 'Not Started',
@@ -122,7 +130,12 @@ export function GoalsPage() {
         goalParams.set('employee_id', selectedEmployeeId);
       }
 
+      if (archived) goalParams.set('archived', 'true');
+      if (search.trim()) goalParams.set('search', search.trim());
+      if (cycle.trim()) goalParams.set('cycle', cycle.trim());
+      if (priority) goalParams.set('priority', priority);
       const summaryParams = new URLSearchParams();
+      if (cycle.trim()) summaryParams.set('cycle', cycle.trim());
       if (canCreate && selectedEmployeeId !== 'All') {
         summaryParams.set('employee_id', selectedEmployeeId);
       }
@@ -137,7 +150,8 @@ export function GoalsPage() {
       if (canCreate) reqs.push(apiRequest('/employees/search'));
 
       const [gList, gSum, empList] = await Promise.all(reqs);
-      setGoals(gList);
+      setGoals(Array.isArray(gList) ? gList : []);
+      setDrafts({});
       setSummary(gSum);
 
       if (empList) {
@@ -153,7 +167,7 @@ export function GoalsPage() {
     } finally {
       setLoading(false);
     }
-  }, [canCreate, selectedEmployeeId, statusFilter]);
+  }, [canCreate, selectedEmployeeId, statusFilter, archived, search, cycle, priority]);
 
   useEffect(() => {
     loadData();
@@ -198,8 +212,8 @@ export function GoalsPage() {
     setError('');
     setNotice('');
     try {
-      await apiRequest('/goals', {
-        method: 'POST',
+      await apiRequest(editing ? `/goals/${editing.id}?expected_updated_at=${encodeURIComponent(editing.updated_at)}` : '/goals', {
+        method: editing ? 'PUT' : 'POST',
         body: {
           employee_id: Number(form.employee_id),
           title: form.title,
@@ -221,7 +235,8 @@ export function GoalsPage() {
         progress: 0,
         status: 'Not Started',
       }));
-      setNotice('Goal created.');
+      setNotice(editing ? 'Goal updated.' : 'Goal created.');
+      setEditing(null);
       await loadData();
     } catch (err) {
       setError(err.message || 'Could not create goal.');
@@ -231,12 +246,12 @@ export function GoalsPage() {
   };
 
   const handleUpdateProgress = async (goal, nextProgress, nextStatus) => {
-    if (!canEditGoal) return;
+    if (!canEditGoal || archived) return;
     setError('');
     setNotice('');
     const resolvedStatus = nextProgress === 100 ? 'Completed' : nextStatus;
     try {
-      await apiRequest(`/goals/${goal.id}`, {
+      await apiRequest(`/goals/${goal.id}?expected_updated_at=${encodeURIComponent(goal.updated_at)}`, {
         method: 'PUT',
         body: { progress: nextProgress, status: resolvedStatus },
       });
@@ -249,7 +264,7 @@ export function GoalsPage() {
 
   const handleSaveStatus = async (e) => {
     e.preventDefault();
-    if (!isHrOrAdmin || !selectedGoal) return;
+    if (!isHrOrAdmin || !selectedGoal || archived) return;
     setStatusSaving(true);
     setModalError('');
     setError('');
@@ -273,15 +288,15 @@ export function GoalsPage() {
 
   const handleDelete = async (goal) => {
     if (!canCreate) return;
-    if (!window.confirm(`Delete goal "${goal.title}"?`)) return;
+    if (!archived && !window.confirm(`Archive goal "${goal.title}"?`)) return;
     setError('');
     setNotice('');
     try {
-      await apiRequest(`/goals/${goal.id}`, { method: 'DELETE' });
+      await apiRequest(`/goals/${goal.id}${archived ? '/restore' : ''}`, { method: archived ? 'POST' : 'DELETE' });
       if (selectedGoal?.id === goal.id) {
         closeGoalDetails();
       }
-      setNotice('Goal deleted.');
+      setNotice(archived ? 'Goal restored.' : 'Goal archived.');
       await loadData();
     } catch (err) {
       setError(err.message || 'Could not delete goal.');
@@ -299,8 +314,12 @@ export function GoalsPage() {
     return `Employee #${goal.employee_id}`;
   };
 
+  const openEdit = (g) => { setEditing(g); setForm({...g, employee_id:String(g.employee_id), description:g.description || '', due_date:formatDateValue(g.due_date, '')}); setModalOpen(true); };
+  const openNew = () => { setEditing(null); setForm({employee_id:String(employees[0]?.id || ''),title:'',description:'',category:'General',cycle:String(new Date().getFullYear()),due_date:'',progress:0,status:'Not Started',priority:'Medium'}); setModalOpen(true); };
+  const today = new Date().toISOString().slice(0,10);
+  const overdue = (g) => g.status !== 'Completed' && g.due_date && String(g.due_date).slice(0,10) < today;
   return (
-    <>
+    <div className="goals-v7">
       <div className="app-page-header">
         <div>
           <div className="module-header-kicker">Performance</div>
@@ -319,7 +338,7 @@ export function GoalsPage() {
             <span>Refresh</span>
           </button>
           {canCreate && employees.length > 0 && (
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => setModalOpen(true)}>
+            <button type="button" className="btn btn-primary btn-sm" onClick={openNew}>
               <Plus size={14} />
               <span>New Goal</span>
             </button>
@@ -369,7 +388,11 @@ export function GoalsPage() {
         </div>
       )}
 
+      <div className="goals-tabs" aria-label="Performance views">{['Overview','Goals','Board','Timeline','Analytics'].map(t=><button type="button" key={t} className={`btn btn-sm ${view===t?'btn-primary':'btn-secondary'}`} onClick={()=>setView(t)}>{t}</button>)}{canCreate && <button type="button" className="btn btn-secondary btn-sm" onClick={()=>{setArchived(!archived);setSelectedGoal(null);}}>{archived?'Active goals':'Archived goals'}</button>}</div>
       <div className="app-toolbar">
+        <input className="form-input" aria-label="Search goals" placeholder="Search goal title" value={search} onChange={e=>setSearch(e.target.value)}/>
+        <input className="form-input" aria-label="Filter by cycle" placeholder="Cycle" value={cycle} onChange={e=>setCycle(e.target.value)}/>
+        <select className="form-select" aria-label="Filter by priority" value={priority} onChange={e=>setPriority(e.target.value)}><option value="">All priorities</option>{GOAL_PRIORITIES.map(p=><option key={p}>{p}</option>)}</select>
         {canCreate && (
           <select
             className="form-select"
@@ -401,6 +424,10 @@ export function GoalsPage() {
         </select>
       </div>
 
+      {!loading && view==='Overview' && !archived && <div className="goals-insights surface-card"><h2>Deadline intelligence</h2><strong>{summary?.overdue_goals ?? goals.filter(overdue).length} overdue goals</strong><p>Review upcoming and overdue objectives before the next performance cycle.</p></div>}
+      {!loading && view==='Analytics' && <div className="goals-insights surface-card"><h2>Goal progress by status</h2>{GOAL_STATUSES.map(status=>{const list=goals.filter(g=>g.status===status);return <div key={status} className="goals-metric"><span>{status} · {list.length}</span><progress max="100" value={list.length?list.reduce((a,g)=>a+g.progress,0)/list.length:0}/></div>})}<small>Based on the displayed goals; not an employee performance rating.</small></div>}
+      {!loading && view==='Board' && <div className="goals-board">{GOAL_STATUSES.map(status=><section key={status} className="surface-card"><h3>{status}</h3>{goals.filter(g=>g.status===status).map(g=><button type="button" className="goals-board-card" key={g.id} onClick={()=>openGoalDetails(g)}><strong>{g.title}</strong><small>{resolveEmployeeLabel(g)} · {g.progress}%</small><progress max="100" value={g.progress}/></button>)}</section>)}</div>}
+      {!loading && view==='Timeline' && <div className="goals-insights surface-card"><h2>Goal deadlines</h2>{[...goals].filter(g=>g.due_date).sort((a,b)=>a.due_date.localeCompare(b.due_date)).map(g=><div className="goals-metric" key={g.id}><button className="btn btn-ghost" onClick={()=>openGoalDetails(g)}>{g.title}</button><span>{formatDateValue(g.due_date)} {overdue(g)?'· Overdue':''}</span></div>)}</div>}
       {loading ? (
         <div className="surface-card" style={{ padding: '2rem', color: 'var(--text-secondary)' }}>
           Loading {isEmployee ? 'your goals' : 'performance goals'}...
@@ -474,7 +501,7 @@ export function GoalsPage() {
                   </td>
 
                   <td>
-                    {isEmployee ? (
+                    {isEmployee || archived ? (
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', minWidth: 120 }}>
                         <div
                           style={{
@@ -505,25 +532,19 @@ export function GoalsPage() {
                           min={0}
                           max={100}
                           step={5}
-                          value={g.progress}
+                          value={drafts[g.id] ?? g.progress}
                           aria-label={`Progress for ${g.title}`}
-                          onChange={(e) =>
-                            handleUpdateProgress(
-                              g,
-                              Number(e.target.value),
-                              g.status === 'Not Started' ? 'In Progress' : g.status
-                            )
-                          }
+                          onChange={(e)=>setDrafts(prev=>({...prev,[g.id]:Number(e.target.value)}))}
                         />
                         <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.8rem', minWidth: 36 }}>
-                          {g.progress}%
-                        </span>
+                          {drafts[g.id] ?? g.progress}%
+                        </span>{drafts[g.id] !== undefined && <button className="btn btn-secondary btn-sm" onClick={()=>handleUpdateProgress(g,drafts[g.id],g.status==='Not Started'?'In Progress':g.status==='Completed' && drafts[g.id]<100?'In Progress':g.status)}>Save</button>}
                       </div>
                     )}
                   </td>
 
                   <td>
-                    {role === 'manager' ? (
+                    {role === 'manager' && !archived ? (
                       <select
                         className="form-select"
                         style={{ padding: '0.35rem 0.5rem', fontSize: '0.82rem', width: 'auto' }}
@@ -558,15 +579,16 @@ export function GoalsPage() {
                         {isHrOrAdmin ? <SlidersHorizontal size={13} /> : <Eye size={13} />}
                         <span>{isHrOrAdmin ? 'Manage Status' : 'View Details'}</span>
                       </button>
+                      {canCreate && !archived && <button className="btn btn-secondary btn-sm" onClick={()=>openEdit(g)}>Edit</button>}
                       {canCreate && (
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
                           onClick={() => handleDelete(g)}
-                          title="Delete goal"
-                          aria-label={`Delete ${g.title}`}
+                          title={archived?"Restore goal":"Archive goal"}
+                          aria-label={`${archived?"Restore":"Archive"} ${g.title}`}
                         >
-                          <Trash2 size={14} color="var(--status-danger)" />
+                          {archived ? "Restore" : <Trash2 size={14} color="var(--status-danger)" />}
                         </button>
                       )}
                     </div>
@@ -690,7 +712,7 @@ export function GoalsPage() {
               </div>
             </div>
 
-            {isHrOrAdmin && (
+            {isHrOrAdmin && !archived && (
               <form
                 onSubmit={handleSaveStatus}
                 style={{
@@ -776,7 +798,7 @@ export function GoalsPage() {
       {modalOpen && canCreate && (
         <div className="modal-backdrop" onClick={() => setModalOpen(false)}>
           <div className="modal-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Create goal">
-            <h2 style={{ fontSize: '1.3rem', marginBottom: '1rem' }}>Create Performance Goal</h2>
+            <h2 style={{ fontSize: '1.3rem', marginBottom: '1rem' }}>{editing?'Edit Performance Goal':'Create Performance Goal'}</h2>
             <form onSubmit={handleCreate} style={{ display: 'grid', gap: '0.9rem' }}>
               <div className="form-field">
                 <label className="form-label">Employee *</label>
@@ -857,13 +879,13 @@ export function GoalsPage() {
                   Cancel
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={saving}>
-                  {saving ? 'Creating...' : 'Create Goal'}
+                  {saving ? 'Saving...' : editing ? 'Save Goal' : 'Create Goal'}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }
