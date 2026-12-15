@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../../lib/api';
+import { PayslipPanel } from './PayslipPanel';
 import { PayrollApprovalPanel } from './PayrollApprovalPanel';
 import { PayrollProcessingPanel } from './PayrollProcessingPanel';
 import { CompensationPanel } from './CompensationPanel';
@@ -31,6 +32,8 @@ export function PayrollPage() {
     }
     load();return ()=>controller.abort();
   },[revision,user?.email,user?.role]);
+  const personalPayslips=user?.role==='employee'&&access?.own_employee_id!=null;
+  const staffPayslips=['hr','admin'].includes(user?.role)&&['period.read','compensation.read','payslip.read'].every(c=>access?.capabilities.includes(c));
   const canRead=access?.capabilities.includes('period.read');
   const canManage=access?.capabilities.includes('period.manage')&&canRead;
   async function mutate(path,body){
@@ -47,7 +50,7 @@ export function PayrollPage() {
       <div className="payroll-heading"><h2>Payroll foundation</h2><button type="button" className="btn btn-secondary" disabled={busy||saving} onClick={()=>setRevision(v=>v+1)}>Refresh</button></div>
       {busy&&<p role="status">Loading payroll access…</p>}
       {error&&<p role="alert">{error}</p>}
-      {!busy&&access&&!canRead&&!access.capabilities.includes('compensation.read')&&<div><h3>Restricted payroll access</h3><p>Payroll period access requires explicit authorization. Salary processing and personal payslips are not available in this phase.</p></div>}
+      {!busy&&access&&!personalPayslips&&!canRead&&!access.capabilities.includes('compensation.read')&&<div><h3>Restricted payroll access</h3><p>Payroll period access requires explicit authorization. Personal salary statements require a verified employee link.</p></div>}
       {!busy&&canRead&&<>
         <div className="payroll-kpis"><div><small>Listed periods</small><strong>{periods.length}</strong></div><div><small>Open periods</small><strong>{periods.filter(p=>p.status==='Open').length}</strong></div><div><small>Locked periods</small><strong>{periods.filter(p=>p.status==='Locked').length}</strong></div></div>
         <h3>Payroll periods</h3>
@@ -62,6 +65,7 @@ export function PayrollPage() {
     {!busy&&["period.read","compensation.read","run.prepare"].every(c=>access?.capabilities.includes(c))&&<PayrollProcessingPanel key={'processing:'+(user?.email||'')+':'+processingRevision} canAdjust={access.capabilities.includes("compensation.manage")}/>}
     {!busy&&["period.read","compensation.read"].every(c=>access?.capabilities.includes(c))&&["run.prepare","run.approve","run.finalize","audit.read"].some(c=>access?.capabilities.includes(c))&&<PayrollApprovalPanel key={'governance:'+(user?.email||'')} canAudit={access.capabilities.includes("audit.read")} onChanged={result=>{setProcessingRevision(v=>v+1);if(result?.status==="Finalized")setPeriods(rows=>rows.map(p=>p.id===result.run.period_id?{...p,status:"Locked",version:p.version+1}:p));}}/>}
     {!busy&&access?.capabilities.includes("compensation.read")&&<CompensationPanel key={'compensation:'+(user?.email||'')} canManage={access.capabilities.includes("compensation.manage")}/>}
-    <div className="surface-card payroll-panel"><h2>Foundation scope</h2><p>Salary structures are available to explicitly authorized accounts. Estimated payroll calculations are available to authorized preparers. Independent approvals and finalization are available to explicitly authorized accounts. Payslips will be introduced in a later phase. Locking a period does not calculate or pay salaries.</p></div>
+    {!busy&&(personalPayslips||staffPayslips)&&<PayslipPanel key={'payslips:'+(user?.role||'')+':'+(user?.email||'')+':'+(access?.own_employee_id??'staff')} employee={personalPayslips} canGenerate={staffPayslips&&access.capabilities.includes('run.prepare')} canAudit={staffPayslips&&access.capabilities.includes('audit.read')} sourceRevision={processingRevision}/>}
+    <div className="surface-card payroll-panel"><h2>Foundation scope</h2><p>Salary structures are available to explicitly authorized accounts. Estimated payroll calculations are available to authorized preparers. Independent approvals and finalization are available to explicitly authorized accounts. Published salary statements are available to verified employees and authorized payroll staff. Locking a period does not calculate or pay salaries.</p></div>
   </section>;
 }
