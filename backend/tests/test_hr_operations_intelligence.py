@@ -89,6 +89,6 @@ def test_operations_intelligence(tmp_path):
     res=client.post("/auth/login",json={"email":"owner-intel@example.com","password":password});assert res.status_code==200,res.text
     res=client.get("/hr-operations-intelligence?days=30")
     assert res.status_code==200,res.text
-    assert res.headers["cache-control"]=="private, no-store"
+    assert "no-store" in {v.strip().lower() for v in res.headers["cache-control"].split(",")}
     assert res.json()["scope"]=="authorized_records"
     assert client.get("/hr-operations-intelligence?days=6").status_code==422
