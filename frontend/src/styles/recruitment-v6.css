@@ -1,0 +1,21 @@
+
+.recruitment-v6 { display:grid; gap:16px; min-width:0; }
+.recruitment-v6 .app-page-header { border:1px solid var(--border-color, #d4e5dd); border-radius:16px; padding:22px; background:linear-gradient(120deg,rgba(8,102,79,.10),transparent 75%); }
+.recruitment-v6 .app-kpi-card { border-top:3px solid #087f5b; border-radius:14px; }
+.recruitment-v6 .ats-tabs { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.recruitment-v6 .ats-board { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(225px,1fr); gap:12px; overflow-x:auto; padding:4px 2px 14px; }
+.recruitment-v6 .ats-column { background:rgba(8,102,79,.055); border:1px solid var(--border-color,#d4e5dd); border-radius:14px; padding:12px; min-height:160px; }
+.recruitment-v6 .ats-column h3 { display:flex; align-items:center; justify-content:space-between; margin:0 0 12px; font-size:14px; }
+.recruitment-v6 .ats-column h3 small { border-radius:20px; padding:3px 8px; background:rgba(8,102,79,.12); }
+.recruitment-v6 .ats-candidate { display:grid; gap:7px; background:var(--surface-card,var(--bg-surface,#fff)); border:1px solid var(--border-color,#d4e5dd); border-radius:10px; padding:12px; margin-bottom:8px; overflow-wrap:anywhere; }
+.recruitment-v6 .ats-name { color:inherit; font:inherit; font-weight:650; background:none; border:0; text-align:left; padding:0; cursor:pointer; overflow-wrap:anywhere; }
+.recruitment-v6 .ats-name:hover { text-decoration:underline; }
+.recruitment-v6 .ats-name:focus-visible { outline:2px solid #087f5b; outline-offset:3px; }
+.recruitment-v6 .ats-analytics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.recruitment-v6 .ats-analytics section { padding:18px; border-radius:14px; }
+.recruitment-v6 .ats-metric { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 0; overflow-wrap:anywhere; }
+.recruitment-v6 .ats-metric progress { width:40%; accent-color:#087f5b; }
+.recruitment-v6 .ats-profile { max-height:85vh; overflow:auto; }
+.recruitment-v6 .ats-preview { max-height:240px; overflow:auto; overflow-wrap:anywhere; }
+.recruitment-v6 td { overflow-wrap:anywhere; }
+@media(max-width:720px) { .recruitment-v6 .ats-analytics { grid-template-columns:1fr; } .recruitment-v6 .app-page-header { padding:14px; } .recruitment-v6 .ats-board { grid-auto-columns:minmax(210px,85%); } }
