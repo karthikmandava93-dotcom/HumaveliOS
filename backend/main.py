@@ -363,6 +363,8 @@ from payroll_processing_router import router as payroll_processing_router
 app.include_router(payroll_processing_router)
 from payroll_governance_router import router as payroll_governance_router
 app.include_router(payroll_governance_router)
+from payroll_payslip_router import router as payroll_payslip_router
+app.include_router(payroll_payslip_router)
 
 
 # ============================================================
