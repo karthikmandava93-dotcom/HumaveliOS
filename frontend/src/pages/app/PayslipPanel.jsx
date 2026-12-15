@@ -8,8 +8,8 @@ export function PayslipPanel({employee=false,canGenerate=false,canAudit=false,so
   const [selected,setSelected]=useState(null),[confirmation,setConfirmation]=useState(null);
   const [saving,setSaving]=useState(false),[denied,setDenied]=useState(false);
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[revision,setRevision]=useState(0);
-  const archiveKey=JSON.stringify([archiveKey,offset,canGenerate]);
-  const peopleKey=JSON.stringify([peopleKey,seal,personOffset,canGenerate]);
+  const archiveKey=JSON.stringify([revision,sourceRevision,offset,canGenerate,employee]);
+  const peopleKey=JSON.stringify([seal,personOffset,revision,sourceRevision,canGenerate]);
   const auditKey=JSON.stringify([selected,revision,sourceRevision,canAudit]);
   const busy=archive?.key!==archiveKey;
   const rows=busy?[]:archive.rows, seals=busy?[]:archive.seals;
@@ -29,12 +29,12 @@ export function PayslipPanel({employee=false,canGenerate=false,canAudit=false,so
       setArchive({key:archiveKey,rows:list,seals:available||[]});
     }).catch(e=>{if(!c.signal.aborted){setArchive({key:archiveKey,rows:[],seals:[]});fail(e);}});
     return()=>c.abort();
-  },[revision,sourceRevision,offset,canGenerate]);
+  },[archiveKey,offset,canGenerate]);
   useEffect(()=>{
     const c=new AbortController();
     if(seal&&canGenerate)apiRequest(root+'/finalizations/'+seal+'/employees?offset='+personOffset+'&limit=100',{signal:c.signal}).then(data=>{if(!c.signal.aborted){if(!Array.isArray(data))throw Error('Finalized employee list unavailable.');setEmployeeList({key:peopleKey,people:data});}}).catch(e=>{if(!c.signal.aborted){setEmployeeList({key:peopleKey,people:[]});fail(e);}});
     return()=>c.abort();
-  },[seal,personOffset,revision,sourceRevision,canGenerate]);
+  },[peopleKey,seal,personOffset,canGenerate]);
   useEffect(()=>{
     const c=new AbortController();
     if(selected&&canAudit)apiRequest(root+'/'+selected+'/history',{signal:c.signal}).then(data=>{if(!c.signal.aborted){if(!Array.isArray(data))throw Error('Salary statement history unavailable.');setAudit({key:auditKey,history:data});}}).catch(e=>{if(!c.signal.aborted)fail(e);});
