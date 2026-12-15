@@ -751,6 +751,26 @@ class CompensationEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+# Store V11.4 money as integer paise on both database engines.
+# SQLAlchemy presents Decimal rupees to the calculation engine.
+from sqlalchemy import BigInteger
+from sqlalchemy.types import TypeDecorator
+
+class PayrollPaise(TypeDecorator):
+    impl = BigInteger
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        paise = Decimal(value) * 100
+        if not paise.is_finite() or paise != paise.to_integral_value():
+            raise ValueError("Payroll amount must contain whole paise")
+        return int(paise)
+
+    def process_result_value(self, value, dialect):
+        return None if value is None else Decimal(value).scaleb(-2)
+
 # V11.4: each calculation is an immutable candidate snapshot, never a payment.
 class PayrollRun(Base):
     __tablename__ = "payroll_runs"
@@ -780,10 +800,10 @@ class PayrollEntry(Base):
     structure_id: Mapped[int | None] = mapped_column(ForeignKey("salary_structure_versions.id"), nullable=True)
     status: Mapped[str] = mapped_column(String(16))
     issue: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    gross: Mapped[Decimal | None] = mapped_column(Numeric(18,2), nullable=True)
-    deductions: Mapped[Decimal | None] = mapped_column(Numeric(18,2), nullable=True)
-    employer: Mapped[Decimal | None] = mapped_column(Numeric(18,2), nullable=True)
-    net: Mapped[Decimal | None] = mapped_column(Numeric(18,2), nullable=True)
+    gross: Mapped[Decimal | None] = mapped_column(PayrollPaise(), nullable=True)
+    deductions: Mapped[Decimal | None] = mapped_column(PayrollPaise(), nullable=True)
+    employer: Mapped[Decimal | None] = mapped_column(PayrollPaise(), nullable=True)
+    net: Mapped[Decimal | None] = mapped_column(PayrollPaise(), nullable=True)
 
 class PayrollEntryLine(Base):
     __tablename__ = "payroll_entry_lines"
@@ -796,12 +816,12 @@ class PayrollEntryLine(Base):
     name: Mapped[str] = mapped_column(String(100))
     kind: Mapped[str] = mapped_column(String(24))
     source: Mapped[str] = mapped_column(String(16))
-    amount: Mapped[Decimal] = mapped_column(Numeric(18,2))
+    amount: Mapped[Decimal] = mapped_column(PayrollPaise())
 
 class PayrollAdjustment(Base):
     __tablename__ = "payroll_adjustments"
     __table_args__ = (UniqueConstraint("period_id","reference",name="uq_payroll_adjustment_reference"),
-        CheckConstraint("amount > 0 AND amount <= 9999999999.99",name="ck_payroll_adjustment_amount"),
+        CheckConstraint("amount > 0 AND amount <= 999999999999",name="ck_payroll_adjustment_amount"),
         CheckConstraint("kind IN ('Earning','Deduction')",name="ck_payroll_adjustment_kind"))
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     period_id: Mapped[int] = mapped_column(ForeignKey("payroll_periods.id"), index=True)
@@ -809,7 +829,7 @@ class PayrollAdjustment(Base):
     reference: Mapped[str] = mapped_column(String(40))
     kind: Mapped[str] = mapped_column(String(24))
     category: Mapped[str] = mapped_column(String(24))
-    amount: Mapped[Decimal] = mapped_column(Numeric(12,2))
+    amount: Mapped[Decimal] = mapped_column(PayrollPaise())
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     voided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
