@@ -826,6 +826,8 @@ for(const width of [375,768,1440]){
     const reviewResponse=page.waitForResponse(response=>response.url().endsWith('/approvals/21/decision')&&response.request().method()==='POST');
     await panel.getByRole('button',{name:'Confirm decision',exact:true}).click();
     expect((await reviewResponse).status()).toBe(200);
+    await expect(panel).toHaveCount(1);
+    await expect(panel.getByLabel('Approval record',{exact:true})).toHaveValue('21');
     await expect(panel.getByRole('button',{name:'Approve payroll'})).toBeEnabled();
     await panel.getByRole('button',{name:'Approve payroll'}).click();
     await expect(panel.getByRole('region',{name:'Confirm payroll decision'})).toBeVisible();
@@ -833,6 +835,8 @@ for(const width of [375,768,1440]){
     await panel.getByRole('button',{name:'Confirm decision',exact:true}).click();
     expect((await approveResponse).status()).toBe(200);
     await expect(panel.getByText('Approve · version 3',{exact:true})).toBeVisible();
+    await expect(panel).toHaveCount(1);
+    await expect(panel.getByLabel('Approval record',{exact:true})).toHaveValue('21');
     await expect(panel.getByRole('button',{name:'Finalize payroll'})).toHaveCount(0);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBeTruthy();
   });
@@ -864,6 +868,8 @@ test('V11.5 independent finalization workspace',async({page})=>{
   await panel.getByRole('button',{name:'Confirm decision',exact:true}).click();
   expect((await finalizeResponse).status()).toBe(200);
   await expect(panel.getByText('Finalized estimate — period locked. No salary payment has been initiated.')).toBeVisible();
+  await expect(panel).toHaveCount(1);
+  await expect(panel.getByLabel('Approval record',{exact:true})).toHaveValue('21');
   await expect(page.getByText('INR · Locked',{exact:true})).toBeVisible();
   await expect(panel.getByRole('heading',{name:'Confidential approval timeline'})).toHaveCount(0);
   await expect(panel.getByRole('button',{name:'Finalize payroll'})).toHaveCount(0);
