@@ -73,6 +73,7 @@ def test_upgrade_preserves_legacy_records_and_enables_friction(tmp_path):
     assert before["status"] == "migration_required", before
     assert "users.token_version" in before["additive_columns_required"]
     assert "friction_signals" in before["new_tables_required"]
+    assert {"hr_requests", "hr_request_events"} <= set(before["new_tables_required"])
     assert before["unexpected_missing_columns"] == []
     for _ in range(2):
         upgrade()
@@ -92,6 +93,8 @@ def test_upgrade_preserves_legacy_records_and_enables_friction(tmp_path):
         assert schema.has_table(table.name), table.name
         assert set(table.columns.keys()) <= {col["name"] for col in schema.get_columns(table.name)}, table.name
 
+    assert schema.has_table("hr_requests") and schema.has_table("hr_request_events")
+    assert any(set(c["column_names"]) == {"request_id", "version"} for c in schema.get_unique_constraints("hr_request_events"))
     from main import app
     from fastapi.testclient import TestClient
     from security import auth_rate_limiter
