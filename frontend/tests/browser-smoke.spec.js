@@ -785,3 +785,84 @@ test('V11.4 locked period disables calculation and adjustments',async({page})=>{
   await expect(page.getByRole('button',{name:'Calculate payroll snapshot'})).toBeDisabled();
   await expect(page.getByRole('button',{name:'Record adjustment'})).toHaveCount(0);
 });
+
+
+// V11.5: governance workspace with synthetic, server-authorized actions.
+for(const width of [375,768,1440]){
+  test('V11.5 independent payroll review '+width,async({page})=>{
+    await page.setViewportSize({width,height:900});
+    await loginFixture(page,'hr');
+    const run={id:19,period_id:8,year:2026,month:12,revision:2,status:'Calculated',calculated_count:1,blocked_count:0,gross:'25000.11',deductions:'0.02',employer:'0.00',net:'25000.09'};
+    let approval={id:21,status:'Submitted',version:1,run,allowed_actions:['Review','Reject']};
+    const entries=[{employee_id:7,employee_code:'GOV-7',employee_name:'Synthetic worker',status:'Calculated',net:'25000.09',lines:[{name:'Basic',kind:'Earning',source:'Structure',amount:'25000.11'}]}];
+    await page.route('**/api/payroll/**',async route=>{
+      const path=new URL(route.request().url()).pathname;
+      if(path.endsWith('/access'))return route.fulfill({json:{capabilities:['period.read','compensation.read','run.approve','audit.read'],own_employee_id:null}});
+      if(path.endsWith('/governance/queue'))return route.fulfill({json:{available:[],approvals:[approval]}});
+      if(path.endsWith('/approvals/21/entries'))return route.fulfill({json:entries});
+      if(path.endsWith('/approvals/21/history'))return route.fulfill({json:[{version:1,action:'Submit',actor_id:10,created_at:'2026-12-15T09:00:00'},...(approval.version>=2?[{version:2,action:'Review',actor_id:11,created_at:'2026-12-15T09:01:00'}]:[]),...(approval.version>=3?[{version:3,action:'Approve',actor_id:11,created_at:'2026-12-15T09:02:00'}]:[])]});
+      if(path.endsWith('/approvals/21/decision')){
+        const body=route.request().postDataJSON();
+        if(approval.version===1){expect(body).toEqual({expected_version:1,action:'Review'});approval={...approval,status:'UnderReview',version:2,allowed_actions:['Approve','Reject']};}
+        else{expect(body).toEqual({expected_version:2,action:'Approve'});approval={...approval,status:'Approved',version:3,allowed_actions:['Reject']};}
+        return route.fulfill({json:approval});
+      }
+      return route.fulfill({json:[]});
+    });
+    page.on('dialog',d=>d.accept());
+    await page.goto(base+'/app/payroll');
+    const panel=page.getByRole('region',{name:'Payroll Approval Centre'});
+    await expect(panel.getByRole('heading',{name:'Payroll Approval Centre'})).toBeVisible();
+    await panel.getByLabel('Approval record',{exact:true}).selectOption('21');
+    await expect(panel.getByText('GOV-7 · Synthetic worker',{exact:true})).toBeVisible();
+    await panel.getByText('Salary calculation lines',{exact:true}).click();
+    await expect(panel.getByText('₹25000.11',{exact:true}).last()).toBeVisible();
+    await expect(panel.getByRole('button',{name:'Reject payroll'})).toBeDisabled();
+    await panel.getByRole('button',{name:'Start independent review'}).click();
+    await expect(panel.getByRole('button',{name:'Approve payroll'})).toBeEnabled();
+    await panel.getByRole('button',{name:'Approve payroll'}).click();
+    await expect(panel.getByText('Approve · version 3',{exact:true})).toBeVisible();
+    await expect(panel.getByRole('button',{name:'Finalize payroll'})).toHaveCount(0);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBeTruthy();
+  });
+}
+test('V11.5 independent finalization workspace',async({page})=>{
+  await loginFixture(page,'hr');
+  const run={id:19,period_id:8,year:2026,month:12,revision:2,status:'Calculated',calculated_count:1,blocked_count:0,gross:'25000.11',deductions:'0.02',employer:'0.00',net:'25000.09'};
+  let approval={id:21,status:'Approved',version:3,run,allowed_actions:['Finalize']};
+  await page.route('**/api/payroll/**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/access'))return route.fulfill({json:{capabilities:['period.read','compensation.read','run.finalize'],own_employee_id:null}});
+    if(path.endsWith('/governance/queue'))return route.fulfill({json:{available:[],approvals:[approval]}});
+    if(path.endsWith('/approvals/21/entries'))return route.fulfill({json:[{employee_id:7,employee_code:'GOV-7',employee_name:'Synthetic worker',status:'Calculated',net:'25000.09',lines:[]}]});
+    if(path.endsWith('/approvals/21/history'))throw Error('Audit history requested without permission');
+    if(path.endsWith('/approvals/21/decision')){
+      expect(route.request().postDataJSON()).toEqual({expected_version:3,action:'Finalize'});
+      approval={...approval,status:'Finalized',version:4,allowed_actions:[]};return route.fulfill({json:approval});
+    }
+    if(path.endsWith('/payroll/periods'))return route.fulfill({json:[{id:8,year:2026,month:12,status:'Open',currency:'INR',version:1}]});
+    return route.fulfill({json:[]});
+  });
+  page.on('dialog',d=>d.accept());
+  await page.goto(base+'/app/payroll');
+  const panel=page.getByRole('region',{name:'Payroll Approval Centre'});
+  await panel.getByLabel('Approval record',{exact:true}).selectOption('21');
+  await expect(panel.getByRole('button',{name:'Approve payroll'})).toHaveCount(0);
+  await panel.getByRole('button',{name:'Finalize payroll'}).click();
+  await expect(panel.getByText('Finalized estimate — period locked. No salary payment has been initiated.')).toBeVisible();
+  await expect(page.getByText('INR · Locked',{exact:true})).toBeVisible();
+  await expect(panel.getByRole('heading',{name:'Confidential approval timeline'})).toHaveCount(0);
+  await expect(panel.getByRole('button',{name:'Finalize payroll'})).toHaveCount(0);
+});
+test('V11.5 governance requires explicit permission',async({page})=>{
+  await loginFixture(page,'hr');
+  await page.route('**/api/payroll/**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/access'))return route.fulfill({json:{capabilities:['period.read','compensation.read'],own_employee_id:null}});
+    if(path.includes('/governance/'))throw Error('Governance API requested without permission');
+    return route.fulfill({json:[]});
+  });
+  await page.goto(base+'/app/payroll');
+  await expect(page.getByRole('heading',{name:'Salary structures & compensation'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Payroll Approval Centre'})).toHaveCount(0);
+});
