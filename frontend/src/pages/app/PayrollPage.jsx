@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../../lib/api';
+import { PayrollApprovalPanel } from './PayrollApprovalPanel';
 import { PayrollProcessingPanel } from './PayrollProcessingPanel';
 import { CompensationPanel } from './CompensationPanel';
 import { useAuth } from '../../lib/auth';
@@ -13,6 +14,7 @@ export function PayrollPage() {
   const [busy,setBusy]=useState(true);
   const [saving,setSaving]=useState(false);
   const [revision,setRevision]=useState(0);
+  const [processingRevision,setProcessingRevision]=useState(0);
   const [year,setYear]=useState(String(new Date().getFullYear()));
   const [month,setMonth]=useState(String(new Date().getMonth()+1));
   useEffect(()=>{
@@ -57,8 +59,9 @@ export function PayrollPage() {
         {periods.length===0?<p>No payroll periods available.</p>:<ul className="payroll-list">{periods.map(p=><li key={p.id}><div><strong>{p.year} / {String(p.month).padStart(2,'0')}</strong><small>{p.currency} · {p.status}</small></div>{canManage&&p.status==='Open'&&<button type="button" className="btn btn-secondary" disabled={saving} onClick={()=>{if(window.confirm('Lock this period? Locking is irreversible in this phase and requires an independent reviewer.'))mutate('/payroll/periods/'+p.id+'/lock',{expected_version:p.version});}}>Lock period</button>}</li>)}</ul>}
       </>}
     </div>
-    {!busy&&["period.read","compensation.read","run.prepare"].every(c=>access?.capabilities.includes(c))&&<PayrollProcessingPanel key={user?.email} canAdjust={access.capabilities.includes("compensation.manage")}/>}
+    {!busy&&["period.read","compensation.read","run.prepare"].every(c=>access?.capabilities.includes(c))&&<PayrollProcessingPanel key={(user?.email||'')+':'+processingRevision} canAdjust={access.capabilities.includes("compensation.manage")}/>}
+    {!busy&&["period.read","compensation.read"].every(c=>access?.capabilities.includes(c))&&["run.prepare","run.approve","run.finalize","audit.read"].some(c=>access?.capabilities.includes(c))&&<PayrollApprovalPanel key={user?.email} canAudit={access.capabilities.includes("audit.read")} onChanged={result=>{setProcessingRevision(v=>v+1);if(result?.status==="Finalized")setPeriods(rows=>rows.map(p=>p.id===result.run.period_id?{...p,status:"Locked",version:p.version+1}:p));}}/>}
     {!busy&&access?.capabilities.includes("compensation.read")&&<CompensationPanel key={user?.email} canManage={access.capabilities.includes("compensation.manage")}/>}
-    <div className="surface-card payroll-panel"><h2>Foundation scope</h2><p>Salary structures are available to explicitly authorized accounts. Estimated payroll calculations are available to authorized preparers. Approvals and payslips will be introduced in later phases. Locking a period does not calculate or pay salaries.</p></div>
+    <div className="surface-card payroll-panel"><h2>Foundation scope</h2><p>Salary structures are available to explicitly authorized accounts. Estimated payroll calculations are available to authorized preparers. Independent approvals and finalization are available to explicitly authorized accounts. Payslips will be introduced in a later phase. Locking a period does not calculate or pay salaries.</p></div>
   </section>;
 }
