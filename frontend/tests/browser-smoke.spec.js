@@ -556,3 +556,27 @@ test('V10.8 HR document provenance and accessible form controls',async({page})=>
   await expect(reason).toBeFocused();
   expect(await reason.evaluate(el=>el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
 });
+
+test('V10.8 rendered Deep Emerald header contrast and keyboard focus',async({page})=>{
+  await loginFixture(page,'hr');
+  await page.route('**/api/hr-operations/**',route=>route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/summary')?{total:0,by_status:{},scope:'all'}:[]}));
+  await page.goto(base+'/app/hr-operations');
+  const header=page.locator('.hr-ops .app-page-header');
+  await expect(header).toBeVisible();
+  const contrasts=await header.evaluate(el=>{
+    const rgb=s=>s.match(/[\d.]+/g).slice(0,3).map(Number);
+    const lum=c=>c.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
+    const bg=getComputedStyle(el).backgroundImage.match(/rgb\([^)]*\)/g);
+    if(!bg||bg.length!==2)throw Error('Expected two rendered gradient stops');
+    return [...el.querySelectorAll('h1,p,.module-header-kicker')].map(n=>({text:n.textContent,ratio:Math.min(...bg.map(b=>{const a=lum(rgb(getComputedStyle(n).color)),z=lum(rgb(b));return (Math.max(a,z)+.05)/(Math.min(a,z)+.05)}))}));
+  });
+  for(const c of contrasts){console.log('V10.8 contrast',c.text,c.ratio.toFixed(2));expect(c.ratio).toBeGreaterThanOrEqual(4.5)}
+  const button=page.getByRole('navigation',{name:'HR Operations sections'}).getByRole('button',{name:'Helpdesk',exact:true});
+  await page.keyboard.press('Tab');
+  await button.focus();
+  await expect(button).toBeFocused();
+  const focus=await button.evaluate(el=>({style:getComputedStyle(el).outlineStyle,width:parseFloat(getComputedStyle(el).outlineWidth),visible:el.matches(':focus-visible')}));
+  expect(focus.visible).toBeTruthy();expect(focus.style).not.toBe('none');expect(focus.width).toBeGreaterThanOrEqual(3);
+  await page.emulateMedia({forcedColors:'active'});
+  expect(await button.evaluate(el=>getComputedStyle(el).outlineStyle)).not.toBe('none');
+});
