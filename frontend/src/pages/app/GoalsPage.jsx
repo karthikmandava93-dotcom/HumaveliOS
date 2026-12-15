@@ -77,6 +77,12 @@ export function GoalsPage() {
 
   const [goals, setGoals] = useState([]);
   const [view, setView] = useState('Overview');
+  const [intelligence,setIntelligence]=useState(null);
+  const [alignment,setAlignment]=useState(null);
+  const [okrForm,setOkrForm]=useState({title:'',cycle:String(new Date().getFullYear()),department:'',parent_id:'',objective_id:'',goal_id:'',metric:'',target:'100',actual:'0'});
+  const [okrDraft,setOkrDraft]=useState({});
+  const [okrBusy,setOkrBusy]=useState(false);
+  const [okrError,setOkrError]=useState('');
   const [archived, setArchived] = useState(false);
   const [search, setSearch] = useState('');
   const [cycle, setCycle] = useState('');
@@ -173,6 +179,21 @@ export function GoalsPage() {
     loadData();
   }, [loadData]);
 
+  const loadIntelligence = useCallback(async()=>{
+    const query=cycle.trim()?'?cycle='+encodeURIComponent(cycle.trim()):'';
+    setOkrError('');
+    try {
+      const [insights,aligned]=await Promise.all([apiRequest('/goals/intelligence'+query),apiRequest('/goals/alignment'+query)]);
+      setIntelligence(insights);setAlignment(aligned);setOkrDraft({});
+    } catch(err){setIntelligence(null);setAlignment(null);setOkrError(err.message || 'Unable to load alignment');}
+  },[cycle]);
+  useEffect(()=>{if(['Overview','Analytics','Alignment'].includes(view)&&!archived)loadIntelligence();},[view,archived,loadIntelligence]);
+  const saveOkr=async(path,body,method='POST')=>{
+    setOkrBusy(true);setOkrError('');
+    try{await apiRequest('/goals/alignment/'+path,{method,body});await loadIntelligence();}
+    catch(err){setOkrError(err.message || 'Unable to save alignment');}
+    finally{setOkrBusy(false);}
+  };
   const loadGoalHistory = useCallback(
     async (goalId) => {
       if (!isHrOrAdmin) {
@@ -388,7 +409,7 @@ export function GoalsPage() {
         </div>
       )}
 
-      <div className="goals-tabs" aria-label="Performance views">{['Overview','Goals','Board','Timeline','Analytics'].map(t=><button type="button" key={t} className={`btn btn-sm ${view===t?'btn-primary':'btn-secondary'}`} onClick={()=>setView(t)}>{t}</button>)}{canCreate && <button type="button" className="btn btn-secondary btn-sm" onClick={()=>{setArchived(!archived);setSelectedGoal(null);}}>{archived?'Active goals':'Archived goals'}</button>}</div>
+      <div className="goals-tabs" aria-label="Performance views">{['Overview','Goals','Board','Alignment','Timeline','Analytics'].map(t=><button type="button" key={t} className={`btn btn-sm ${view===t?'btn-primary':'btn-secondary'}`} onClick={()=>setView(t)}>{t}</button>)}{canCreate && <button type="button" className="btn btn-secondary btn-sm" onClick={()=>{setArchived(!archived);setSelectedGoal(null);}}>{archived?'Active goals':'Archived goals'}</button>}</div>
       <div className="app-toolbar">
         <input className="form-input" aria-label="Search goals" placeholder="Search goal title" value={search} onChange={e=>setSearch(e.target.value)}/>
         <input className="form-input" aria-label="Filter by cycle" placeholder="Cycle" value={cycle} onChange={e=>setCycle(e.target.value)}/>
@@ -428,6 +449,14 @@ export function GoalsPage() {
       {!loading && view==='Analytics' && <div className="goals-insights surface-card"><h2>Goal progress by status</h2>{GOAL_STATUSES.map(status=>{const list=goals.filter(g=>g.status===status);return <div key={status} className="goals-metric"><span>{status} · {list.length}</span><progress max="100" value={list.length?list.reduce((a,g)=>a+g.progress,0)/list.length:0}/></div>})}<small>Based on the displayed goals; not an employee performance rating.</small></div>}
       {!loading && view==='Board' && <div className="goals-board">{GOAL_STATUSES.map(status=><section key={status} className="surface-card"><h3>{status}</h3>{goals.filter(g=>g.status===status).map(g=><button type="button" className="goals-board-card" key={g.id} onClick={()=>openGoalDetails(g)}><strong>{g.title}</strong><small>{resolveEmployeeLabel(g)} · {g.progress}%</small><progress max="100" value={g.progress}/></button>)}</section>)}</div>}
       {!loading && view==='Timeline' && <div className="goals-insights surface-card"><h2>Goal deadlines</h2>{[...goals].filter(g=>g.due_date).sort((a,b)=>a.due_date.localeCompare(b.due_date)).map(g=><div className="goals-metric" key={g.id}><button className="btn btn-ghost" onClick={()=>openGoalDetails(g)}>{g.title}</button><span>{formatDateValue(g.due_date)} {overdue(g)?'· Overdue':''}</span></div>)}</div>}
+      {!archived && ['Overview','Analytics','Alignment'].includes(view) && okrError && <div role="alert" className="app-alert app-alert--error">{okrError}</div>}
+      {!archived && ['Overview','Analytics'].includes(view) && intelligence && <section className="goals-insights surface-card"><h2>Department intelligence</h2><small>Authorized goals in selected cycle; independent of table filters. Not employee ratings.</small>{intelligence.departments.map(d=><div className="goals-metric" key={d.department}><strong>{d.department}</strong><span>{d.completed}/{d.total} completed · {d.overdue} overdue · {d.due_soon} due within 7 days</span><progress max="100" value={d.average_progress}/><span>{d.average_progress}% progress</span></div>)}</section>}
+      {!archived && view==='Alignment' && <section className="goals-insights surface-card"><h2>Objective alignment</h2><small>Measured outcomes are independent of manually recorded goal progress.</small>
+      {alignment?.objectives.map(o=><div key={o.id} className="surface-card" style={{padding:12,marginLeft:o.parent_id?12:0}}><strong>{o.title}</strong><p>{o.department || 'Company'} · {o.cycle}{o.parent_id?' · Parent: '+(alignment.objectives.find(p=>p.id===o.parent_id)?.title || 'Objective'):''}</p>{alignment.key_results.filter(k=>k.objective_id===o.id).map(k=><div key={k.id} className="goals-metric"><span>{k.goal_title} · {k.metric}</span><progress max={k.target} value={Math.min(k.actual,k.target)}/><span>{k.actual} / {k.target}</span>{canEditGoal && <><input type="number" min="0" max="1000000000" aria-label={'Actual for '+k.metric} className="form-input" value={okrDraft[k.id]??k.actual} onChange={e=>setOkrDraft(p=>({...p,[k.id]:e.target.value}))}/><button disabled={okrBusy} className="btn btn-secondary btn-sm" onClick={()=>saveOkr('key-results/'+k.id,{actual:Number(okrDraft[k.id]??k.actual),expected_updated_at:k.updated_at},'PATCH')}>Save result</button></>}</div>)}</div>)}
+      {alignment && !alignment.objectives.length && <p>No aligned objectives in this scope.</p>}
+      {isHrOrAdmin && alignment && <><form className="goals-insights" onSubmit={e=>{e.preventDefault();saveOkr('objectives',{title:okrForm.title,cycle:okrForm.cycle,department:okrForm.department||null,parent_id:okrForm.parent_id?Number(okrForm.parent_id):null});}}><h3>Create objective</h3><input required maxLength={200} aria-label="Objective title" placeholder="Objective title" className="form-input" value={okrForm.title} onChange={e=>setOkrForm(p=>({...p,title:e.target.value}))}/><input required aria-label="Objective cycle" className="form-input" value={okrForm.cycle} onChange={e=>setOkrForm(p=>({...p,cycle:e.target.value}))}/><input aria-label="Objective department" placeholder="Department (optional)" className="form-input" value={okrForm.department} onChange={e=>setOkrForm(p=>({...p,department:e.target.value}))}/><select aria-label="Parent objective" className="form-select" value={okrForm.parent_id} onChange={e=>setOkrForm(p=>({...p,parent_id:e.target.value}))}><option value="">Root objective</option>{alignment.objectives.filter(o=>!o.parent_id&&o.cycle===okrForm.cycle).map(o=><option key={o.id} value={o.id}>{o.title}</option>)}</select><button disabled={okrBusy} className="btn btn-primary">Create objective</button></form>
+      <form className="goals-insights" onSubmit={e=>{e.preventDefault();saveOkr('key-results',{objective_id:Number(okrForm.objective_id),goal_id:Number(okrForm.goal_id),metric:okrForm.metric,target:Number(okrForm.target),actual:Number(okrForm.actual)});}}><h3>Connect key result</h3><select required aria-label="Result objective" className="form-select" value={okrForm.objective_id} onChange={e=>setOkrForm(p=>({...p,objective_id:e.target.value}))}><option value="">Select objective</option>{alignment.objectives.map(o=><option key={o.id} value={o.id}>{o.title}</option>)}</select><select required aria-label="Result goal" className="form-select" value={okrForm.goal_id} onChange={e=>setOkrForm(p=>({...p,goal_id:e.target.value}))}><option value="">Select existing goal</option>{goals.map(g=><option key={g.id} value={g.id}>{g.title}</option>)}</select><input required aria-label="Result metric" placeholder="Metric" className="form-input" value={okrForm.metric} onChange={e=>setOkrForm(p=>({...p,metric:e.target.value}))}/><input required type="number" min="1" aria-label="Result target" className="form-input" value={okrForm.target} onChange={e=>setOkrForm(p=>({...p,target:e.target.value}))}/><input required type="number" min="0" aria-label="Result actual" className="form-input" value={okrForm.actual} onChange={e=>setOkrForm(p=>({...p,actual:e.target.value}))}/><button disabled={okrBusy} className="btn btn-primary">Connect key result</button></form></>}
+      </section>}
       {loading ? (
         <div className="surface-card" style={{ padding: '2rem', color: 'var(--text-secondary)' }}>
           Loading {isEmployee ? 'your goals' : 'performance goals'}...
