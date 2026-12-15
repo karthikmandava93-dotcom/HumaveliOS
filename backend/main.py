@@ -4502,12 +4502,13 @@ def get_candidates(
     limit: int = Query(default=100, ge=1, le=500),
     stage: Optional[str] = Query(default=None),
     search: Optional[str] = Query(default=None),
+    archived: bool = Query(default=False),
     db: Session = Depends(get_db),
 ):
-    query = db.query(Candidate)
+    query = db.query(Candidate).filter(Candidate.deleted_at.is_not(None) if archived else Candidate.deleted_at.is_(None))
 
     if stage and stage != "All":
-        query = query.filter(Candidate.stage.ilike(f"%{stage}%"))
+        query = query.filter(Candidate.stage == stage)
 
     if search:
         pattern = f"%{search}%"
@@ -4664,7 +4665,7 @@ def import_candidates(
 
 @app.put("/candidates/{candidate_id}", response_model=CandidateResponse)
 def update_candidate(candidate_id: int, candidate_data: CandidateCreate, request: Request, db: Session = Depends(get_db)):
-    candidate = db.query(Candidate).filter(Candidate.id == candidate_id).first()
+    candidate = db.query(Candidate).filter(Candidate.id == candidate_id, Candidate.deleted_at.is_(None)).first()
     if not candidate:
         raise HTTPException(status_code=404, detail="Candidate not found")
 
@@ -4716,18 +4717,47 @@ def delete_candidate(candidate_id: int, request: Request, db: Session = Depends(
         raise HTTPException(status_code=404, detail="Candidate not found")
     deleted_name = candidate.full_name
     deleted_candidate_code = candidate.candidate_id
-    db.delete(candidate)
+    candidate.deleted_at = datetime.utcnow()
     db.commit()
     log_audit(
         db,
         request,
-        "CANDIDATE_DELETED",
+        "CANDIDATE_ARCHIVED",
         "Recruitment",
         target_type="Candidate",
         target_id=candidate_id,
-        details=f"Deleted candidate {deleted_name} ({deleted_candidate_code})",
+        details=f"Archived candidate {deleted_name} ({deleted_candidate_code})",
     )
-    return {"message": "Candidate deleted successfully"}
+    return {"message": "Candidate archived successfully"}
+
+
+@app.post("/candidates/{candidate_id}/restore", response_model=CandidateResponse)
+def restore_candidate(candidate_id: int, request: Request, db: Session = Depends(get_db)):
+    candidate = db.query(Candidate).filter(Candidate.id == candidate_id, Candidate.deleted_at.is_not(None)).first()
+    if not candidate:
+        raise HTTPException(status_code=404, detail="Archived candidate not found")
+    candidate.deleted_at = None
+    db.commit()
+    db.refresh(candidate)
+    log_audit(db, request, "CANDIDATE_RESTORED", "Recruitment", target_type="Candidate", target_id=candidate.id, details="Restored candidate")
+    return candidate
+
+
+@app.patch("/candidates/{candidate_id}/stage", response_model=CandidateResponse)
+def update_candidate_stage(candidate_id: int, request: Request, stage: str = Query(...), db: Session = Depends(get_db)):
+    if stage not in RECRUITMENT_STAGES:
+        raise HTTPException(status_code=400, detail="Invalid recruitment stage")
+    candidate = db.query(Candidate).filter(Candidate.id == candidate_id, Candidate.deleted_at.is_(None)).first()
+    if not candidate:
+        raise HTTPException(status_code=404, detail="Candidate not found")
+    previous = candidate.stage
+    candidate.stage = stage
+    if stage == "Hired" and not candidate.hired_date:
+        candidate.hired_date = datetime.utcnow()
+    db.commit()
+    db.refresh(candidate)
+    log_audit(db, request, "CANDIDATE_STAGE_UPDATED", "Recruitment", target_type="Candidate", target_id=candidate.id, details=f"Stage changed from {previous} to {stage}")
+    return candidate
 
 
 @app.get("/recruitment/summary")
