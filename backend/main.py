@@ -31,6 +31,8 @@ from models import (
     OnboardingPlan,
     OnboardingTask,
     PerformanceGoal,
+    PerformanceObjective,
+    PerformanceKeyResult,
     User,
     UserEmployeeLink,
 )
@@ -1635,6 +1637,145 @@ def get_goals_summary(
         "on_hold_goals": on_hold,
         "average_progress": average_progress,
     }
+
+
+
+class ObjectiveCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    cycle: str = Field(min_length=1, max_length=100)
+    department: Optional[str] = Field(default=None, max_length=100)
+    parent_id: Optional[int] = None
+
+
+class KeyResultCreate(BaseModel):
+    objective_id: int
+    goal_id: int
+    metric: str = Field(min_length=1, max_length=150)
+    target: int = Field(gt=0, le=1000000000)
+    actual: int = Field(default=0, ge=0, le=1000000000)
+
+
+class KeyResultProgress(BaseModel):
+    actual: int = Field(ge=0, le=1000000000)
+    expected_updated_at: datetime
+
+
+def scoped_active_goals(request: Request, db: Session):
+    q = db.query(PerformanceGoal).filter(PerformanceGoal.deleted_at.is_(None))
+    role = request.state.user.get("role")
+    if role == "employee":
+        eid = get_linked_employee_id(request, db)
+        if eid is None:
+            raise HTTPException(status_code=404, detail="No linked employee")
+        return q.filter(PerformanceGoal.employee_id == eid)
+    if role == "manager":
+        return q.filter(PerformanceGoal.employee_id.in_(get_manager_scope(request, db)["allowed_employee_ids"]))
+    if role not in {"admin", "hr"}:
+        raise HTTPException(status_code=403, detail="Access denied")
+    return q
+
+
+@app.get("/goals/intelligence")
+def goal_intelligence(request: Request, cycle: Optional[str] = None, db: Session = Depends(get_db)):
+    q = scoped_active_goals(request, db)
+    if cycle:
+        q = q.filter(PerformanceGoal.cycle == cycle)
+    rows = q.all()
+    departments = {}
+    today = datetime.utcnow().date()
+    for goal in rows:
+        employee = db.get(Employee, goal.employee_id)
+        name = employee.department if employee else "Unknown"
+        bucket = departments.setdefault(name, {"department": name, "total": 0, "completed": 0, "progress_sum": 0, "overdue": 0, "due_soon": 0})
+        bucket["total"] += 1
+        bucket["completed"] += int(goal.status == "Completed")
+        bucket["progress_sum"] += goal.progress
+        if goal.due_date and goal.status != "Completed":
+            days = (goal.due_date.date() - today).days
+            bucket["overdue"] += int(days < 0)
+            bucket["due_soon"] += int(0 <= days <= 7)
+    for bucket in departments.values():
+        bucket["average_progress"] = round(bucket.pop("progress_sum") / bucket["total"], 1)
+        bucket["completion_rate"] = round(100 * bucket["completed"] / bucket["total"], 1)
+    return {"departments": list(departments.values()), "scope": "authorized goals", "as_of": str(today)}
+
+
+@app.get("/goals/alignment")
+def goal_alignment(request: Request, cycle: Optional[str] = None, db: Session = Depends(get_db)):
+    q = scoped_active_goals(request, db)
+    if cycle:
+        q = q.filter(PerformanceGoal.cycle == cycle)
+    visible = {g.id: g for g in q.all()}
+    objectives = db.query(PerformanceObjective).all()
+    results = db.query(PerformanceKeyResult).filter(PerformanceKeyResult.goal_id.in_(visible.keys())).all()
+    ids = {k.objective_id for k in results}
+    by_id = {o.id: o for o in objectives}
+    for oid in list(ids):
+        parent = by_id.get(oid)
+        while parent and parent.parent_id and parent.parent_id not in ids:
+            ids.add(parent.parent_id)
+            parent = by_id.get(parent.parent_id)
+    full = request.state.user.get("role") in {"admin", "hr"}
+    return {"objectives": [{"id": o.id, "title": o.title, "cycle": o.cycle, "department": o.department, "parent_id": o.parent_id} for o in objectives if (full or o.id in ids) and (not cycle or o.cycle == cycle)],
+            "key_results": [{"id": k.id, "objective_id": k.objective_id, "goal_id": k.goal_id, "goal_title": visible[k.goal_id].title, "metric": k.metric, "target": k.target, "actual": k.actual, "updated_at": k.updated_at} for k in results]}
+
+
+@app.post("/goals/alignment/objectives", status_code=201)
+def create_objective(data: ObjectiveCreate, request: Request, db: Session = Depends(get_db)):
+    if request.state.user.get("role") not in {"admin", "hr"}:
+        raise HTTPException(status_code=403, detail="Objective administration denied")
+    if not data.title.strip() or not data.cycle.strip():
+        raise HTTPException(status_code=400, detail="Title and cycle required")
+    if data.parent_id is not None:
+        parent = db.get(PerformanceObjective, data.parent_id)
+        if not parent or parent.cycle != data.cycle.strip() or parent.parent_id is not None or not data.department:
+            raise HTTPException(status_code=400, detail="Department objective requires a root objective in the same cycle")
+    obj = PerformanceObjective(title=data.title.strip(), cycle=data.cycle.strip(), department=data.department, parent_id=data.parent_id)
+    db.add(obj)
+    db.commit()
+    db.refresh(obj)
+    log_audit(db, request, "OBJECTIVE_CREATED", "Performance & Goals", target_type="PerformanceObjective", target_id=obj.id)
+    return {"id": obj.id, "title": obj.title}
+
+
+@app.post("/goals/alignment/key-results", status_code=201)
+def create_key_result(data: KeyResultCreate, request: Request, db: Session = Depends(get_db)):
+    if request.state.user.get("role") not in {"admin", "hr"}:
+        raise HTTPException(status_code=403, detail="Alignment administration denied")
+    goal = get_goal_or_404(data.goal_id, db, lock=True)
+    obj = db.get(PerformanceObjective, data.objective_id)
+    emp = db.get(Employee, goal.employee_id)
+    if not obj or obj.cycle != goal.cycle or (obj.department and (not emp or emp.department != obj.department)):
+        raise HTTPException(status_code=400, detail="Objective must match goal cycle and department")
+    if not data.metric.strip():
+        raise HTTPException(status_code=400, detail="Metric required")
+    if db.query(PerformanceKeyResult).filter_by(goal_id=goal.id).first():
+        raise HTTPException(status_code=409, detail="Goal already aligned")
+    kr = PerformanceKeyResult(**data.model_dump())
+    db.add(kr)
+    db.commit()
+    db.refresh(kr)
+    log_audit(db, request, "KEY_RESULT_CREATED", "Performance & Goals", target_type="PerformanceKeyResult", target_id=kr.id)
+    return {"id": kr.id}
+
+
+@app.patch("/goals/alignment/key-results/{key_id}")
+def update_key_result(key_id: int, data: KeyResultProgress, request: Request, db: Session = Depends(get_db)):
+    if request.state.user.get("role") not in {"admin", "hr", "manager"}:
+        raise HTTPException(status_code=403, detail="Key result update denied")
+    kr = db.query(PerformanceKeyResult).filter_by(id=key_id).with_for_update().first()
+    if not kr:
+        raise HTTPException(status_code=404, detail="Key result not found")
+    goal = scoped_active_goals(request, db).filter(PerformanceGoal.id == kr.goal_id).first()
+    if not goal:
+        raise HTTPException(status_code=403, detail="Goal outside scope")
+    if kr.updated_at != data.expected_updated_at:
+        raise HTTPException(status_code=409, detail="Key result changed; refresh")
+    kr.actual = data.actual
+    db.commit()
+    db.refresh(kr)
+    log_audit(db, request, "KEY_RESULT_UPDATED", "Performance & Goals", target_type="PerformanceKeyResult", target_id=kr.id)
+    return {"id": kr.id, "actual": kr.actual, "updated_at": kr.updated_at}
 
 
 @app.get(
