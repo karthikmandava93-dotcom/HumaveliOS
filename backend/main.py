@@ -345,6 +345,8 @@ from friction_router import router as friction_router
 app.include_router(friction_router)
 from portal_router import router as portal_router
 app.include_router(portal_router)
+from hr_operations_router import router as hr_operations_router
+app.include_router(hr_operations_router)
 
 
 # ============================================================
