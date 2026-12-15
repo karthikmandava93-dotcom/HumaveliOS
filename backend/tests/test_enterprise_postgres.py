@@ -109,4 +109,28 @@ def test_postgres_operations(tmp_path):
             with SessionLocal() as writer:
                 row=writer.get(HROperationRequest,h["id"]);row.status="In Progress";writer.commit()
             assert conn.execute(select(HROperationRequest.status).where(HROperationRequest.id==h["id"])).scalar_one()==before
+    # Bounded synthetic benchmark, measuring API end-to-end time and SQL statement count.
+    from time import perf_counter
+    from sqlalchemy import insert
+    from statistics import median
+    n=10000
+    now=datetime.utcnow()
+    with SessionLocal() as db:
+        db.execute(insert(HROperationRequest),[{"employee_id":emps["owner"],"created_by":ids["owner"],"category":"General","title":"Synthetic load","description":"Synthetic benchmark","priority":"High","status":"Submitted","created_at":now-timedelta(days=2),"version":1} for _ in range(n)])
+        db.commit()
+    durations=[];counts=[]
+    def count_sql(*args):counts[-1]+=1
+    event.listen(engine,"before_cursor_execute",count_sql)
+    try:
+        for _ in range(3):
+            counts.append(0);t=perf_counter()
+            res=a.get("/hr-operations-intelligence")
+            durations.append((perf_counter()-t)*1000)
+            assert res.status_code==200,res.text
+            assert res.json()["helpdesk"]["total"]==n+1
+    finally:event.remove(engine,"before_cursor_execute",count_sql)
+    print(f"V10.8 benchmark records={n+1} median_ms={median(durations):.1f} max_ms={max(durations):.1f} sql_max={max(counts)}")
+    assert max(counts)<=35
+    assert max(durations)<10000
     for c in (a,b,b2,o,x,m,admin):c.close()
+
