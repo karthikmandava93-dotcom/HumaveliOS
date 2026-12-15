@@ -284,6 +284,21 @@ def test_upgrade_preserves_legacy_records_and_enables_friction(tmp_path):
     private = client.post("/goals/alignment/objectives",json={"title":"Private unrelated objective","cycle":cycle}).json()["id"]
     private_kr = client.post("/goals/alignment/key-results",json={**payload,"objective_id":private,"goal_id":outside_id})
     assert private_kr.status_code == 201, private_kr.text
+    # V7 dashboard and status concurrency safeguards.
+    filtered = "/goals?search=Private+unrelated&cycle=" + cycle
+    assert len(client.get(filtered).json()) == 1
+    assert client.get(filtered.replace("/goals?", "/goals/summary?")).json()["total_goals"] == 1
+    assert sum(d["total"] for d in client.get(filtered.replace("/goals?", "/goals/intelligence?")).json()["departments"]) == 1
+    assert manager_client.get(filtered.replace("/goals?", "/goals/summary?")).json()["total_goals"] == 0
+    assert manager_client.get(f"/goals/intelligence?employee_id={unrelated_id}").status_code == 403
+    assert employee_client.get("/goals/summary?archived=true").status_code == 403
+    original = client.get(f"/goals/{outside_id}").json()
+    changed = client.patch(f"/goals/{outside_id}/status",params={"expected_updated_at":original["updated_at"]},json={"status":"In Progress"})
+    assert changed.status_code == 200, changed.text
+    stale = client.patch(f"/goals/{outside_id}/status",params={"expected_updated_at":original["updated_at"]},json={"status":"Completed"})
+    assert stale.status_code == 409, stale.text
+    assert client.get(f"/goals/{outside_id}").json()["status"] == "In Progress"
+    assert manager_client.patch(f"/goals/{outside_id}/status",json={"status":"Completed"}).status_code == 403
     scoped_alignment = manager_client.get("/goals/alignment").json()
     assert all(o["id"] != private for o in scoped_alignment["objectives"])
     assert all(k["goal_id"] != outside_id for k in scoped_alignment["key_results"])
