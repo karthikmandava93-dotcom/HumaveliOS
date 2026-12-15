@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from database import get_db
 from models import SalaryComponent, SalaryStructureVersion, SalaryStructureLine, EmployeeCompensation, CompensationEvent, Employee, AuditLog
-from payroll_router import identity, require, private
+from payroll_router import identity, require, private, serialize_payroll_write
 
 router = APIRouter(prefix="/payroll/compensation", tags=["Compensation"])
 Code = Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9_]{0,39}$")]
@@ -96,6 +96,7 @@ def structures(request:Request,response:Response,db:Session=Depends(get_db)):
 
 @router.post("/structures",status_code=201)
 def create_structure(payload:StructureCreate,request:Request,response:Response,db:Session=Depends(get_db)):
+    serialize_payroll_write(db)
     user=authorize(request,response,db,True)
     ids=[l.component_id for l in payload.lines]
     if len(set(ids))!=len(ids): raise HTTPException(422,"Duplicate component")
@@ -137,6 +138,7 @@ def employee_history(employee_id:int,request:Request,response:Response,db:Sessio
 
 @router.post("/employees/{employee_id}/history",status_code=201)
 def assign(employee_id:int,payload:AssignmentCreate,request:Request,response:Response,db:Session=Depends(get_db)):
+    serialize_payroll_write(db)
     user=authorize(request,response,db,True)
     employee=db.query(Employee).filter(Employee.id==employee_id,Employee.deleted_at.is_(None),Employee.is_active.is_(True)).with_for_update().first()
     if not employee: raise HTTPException(404,"Employee unavailable")
