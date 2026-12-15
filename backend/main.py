@@ -357,6 +357,8 @@ from hr_operations_intelligence import router as hr_operations_intelligence_rout
 app.include_router(hr_operations_intelligence_router)
 from payroll_router import router as payroll_router
 app.include_router(payroll_router)
+from compensation_router import router as compensation_router
+app.include_router(compensation_router)
 
 
 # ============================================================
