@@ -60,6 +60,10 @@ def test_document_lifecycle(tmp_path):
     rev=a.post(path+"/revise",json={**payload,"template_id":t2.json()["id"],"expected_version":1})
     assert rev.status_code==200,rev.text
     assert rev.json()["version"]==2
+    history=a.get(path).json()["versions"]
+    assert [(v["version"],v["template_provenance"]["template_id"],v["template_provenance"]["template_version"]) for v in history]==[(2,t2.json()["id"],2),(1,t.json()["id"],1)]
+    assert history[0]["template_provenance"]["template_sha256"]==sha256(t2.json()["body"].encode("utf-8")).hexdigest()
+    assert history[1]["template_provenance"]["template_sha256"]==sha256(t.json()["body"].encode("utf-8")).hexdigest()
     assert b.post(path+"/issue",json={"expected_version":1,"reason":"Stale"}).status_code==409
     def fail(*args):raise RuntimeError("synthetic audit failure")
     event.listen(AuditLog,"before_insert",fail)
@@ -76,6 +80,7 @@ def test_document_lifecycle(tmp_path):
         assert c.get(path+"/pdf").status_code==404
     detail=o.get(path).json()
     assert len(detail["versions"])==1 and detail["versions"][0]["version"]==2
+    assert "template_provenance" not in detail["versions"][0]
     assert "rendered_body" not in detail["versions"][0] and detail["events"]==[]
     assert o.get(path+"/pdf?version=1").status_code==404
     result=o.get(path+"/pdf")
@@ -99,6 +104,13 @@ def test_document_lifecycle(tmp_path):
         assert db.query(HRDocumentEvent).filter_by(action="ISSUED").count()==1
         assert db.query(HRDocumentEvent).filter_by(action="REVOKED").count()==1
 
+
+    # A pre-provenance revision cannot be attributed retroactively.
+    from models import HRDocumentProvenance
+    with SessionLocal() as db:
+        old=db.query(HRDocumentVersion).filter_by(version=1).one()
+        db.delete(db.get(HRDocumentProvenance,old.id));db.commit()
+    assert a.get(path).json()["versions"][1]["template_provenance"] is None
 
     # Multi-page pagination and literal-text rendering independently parsed.
     from hr_documents_router import pdf
