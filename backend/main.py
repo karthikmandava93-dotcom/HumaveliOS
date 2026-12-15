@@ -361,6 +361,8 @@ from compensation_router import router as compensation_router
 app.include_router(compensation_router)
 from payroll_processing_router import router as payroll_processing_router
 app.include_router(payroll_processing_router)
+from payroll_governance_router import router as payroll_governance_router
+app.include_router(payroll_governance_router)
 
 
 # ============================================================
