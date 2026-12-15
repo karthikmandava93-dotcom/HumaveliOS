@@ -58,8 +58,16 @@ def sla(row, now=None):
     state = "inactive" if row.status in TERMINAL else "breached" if remaining <= 0 else "due_soon" if remaining <= 12 else "on_track"
     return {"due_at":due.isoformat()+"Z","state":state,"hours_remaining":round(remaining,1) if state!="inactive" else None,"escalation_required":state=="breached" or (row.priority=="High" and row.status=="Submitted")}
 
-def shape(row):
-    return {**{k: getattr(row, k) for k in ("id","employee_id","category","title","description","priority","status","version","created_at","updated_at","assigned_to")}, "sla":sla(row)}
+def visible_version(db,row):
+    return row.version-db.query(HROperationEvent).filter_by(request_id=row.id,action="INTERNAL_COMMENT").count()
+
+def shape(row,db=None,p=None):
+    result={**{k: getattr(row, k) for k in ("id","employee_id","category","title","description","priority","status","version","created_at","updated_at","assigned_to")}, "sla":sla(row)}
+    if p is not None and p.role!="hr":
+        result["version"]=visible_version(db,row)
+        last=db.query(HROperationEvent.created_at).filter(HROperationEvent.request_id==row.id,HROperationEvent.action!="INTERNAL_COMMENT").order_by(HROperationEvent.version.desc()).first()
+        result["updated_at"]=last[0] if last else row.created_at
+    return result
 
 def record(db, p, row, action, previous=None):
     db.add(HROperationEvent(request_id=row.id, actor_id=p.user_id, version=row.version, action=action,
@@ -110,7 +118,7 @@ def requests(request: Request, db: Session = Depends(get_db), limit: int = Query
     if status: q=q.filter(HROperationRequest.status==status)
     if priority: q=q.filter(HROperationRequest.priority==priority)
     if category: q=q.filter(HROperationRequest.category==category)
-    return [shape(row) for row in q.order_by(HROperationRequest.id.desc()).offset(offset).limit(limit).all()]
+    return [shape(row,db,p) for row in q.order_by(HROperationRequest.id.desc()).offset(offset).limit(limit).all()]
 
 @router.post("/requests", status_code=201)
 def create(payload: CreateRequest, request: Request, db: Session = Depends(get_db)):
@@ -125,7 +133,7 @@ def create(payload: CreateRequest, request: Request, db: Session = Depends(get_d
     db.add(row)
     db.flush()
     record(db,p,row,"CREATED")
-    return shape(row)
+    return shape(row,db,p)
 
 @router.get("/requests/{request_id}")
 def detail(request_id: int, request: Request, db: Session = Depends(get_db)):
@@ -136,7 +144,7 @@ def detail(request_id: int, request: Request, db: Session = Depends(get_db)):
     events=db.query(HROperationEvent).filter(HROperationEvent.request_id==row.id).order_by(HROperationEvent.version).all()
     if p.role != "hr":
         events = [e for e in events if e.action != "INTERNAL_COMMENT"]
-    return {**shape(row),"events":[{"version":e.version,"action":e.action,"status":e.status,"previous_status":e.previous_status,"created_at":e.created_at} for e in events]}
+    return {**shape(row,db,p),"events":[{"version":e.version if p.role=="hr" else i+1,"action":e.action,"status":e.status,"previous_status":e.previous_status,"created_at":e.created_at} for i,e in enumerate(events)]}
 
 @router.patch("/requests/{request_id}")
 def change(request_id: int, payload: ChangeRequest, request: Request, db: Session = Depends(get_db)):
@@ -185,9 +193,9 @@ def add_comment(request_id: int,payload: CommentInput,request: Request,db: Sessi
     row=scope(db,p,own).filter(HROperationRequest.id==request_id).with_for_update().first()
     if not row: raise HTTPException(404,"Request not found")
     if row.status in {"Closed","Cancelled"}: raise HTTPException(409,"Request is closed")
-    if row.version!=payload.expected_version: raise HTTPException(409,"Request changed; refresh")
+    if (row.version if p.role=="hr" else visible_version(db,row))!=payload.expected_version: raise HTTPException(409,"Request changed; refresh")
     c=HRRequestComment(request_id=row.id,actor_id=p.user_id,visibility=payload.visibility,body=payload.body)
     db.add(c)
     row.version+=1
     record(db,p,row,"INTERNAL_COMMENT" if payload.visibility=="internal" else "COMMENT",row.status)
-    return {"id":c.id,"version":row.version}
+    return {"id":c.id,"version":row.version if p.role=="hr" else visible_version(db,row)}
