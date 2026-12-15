@@ -55,7 +55,7 @@ jobs:
           docker exec "$container" pg_dump -U migration_test -Fc humavelios_operations_test > /tmp/operations.dump
           docker exec "$container" createdb -U migration_test humavelios_restore_test
           docker exec -i "$container" pg_restore -U migration_test --exit-on-error -d humavelios_restore_test < /tmp/operations.dump
-          for table in employees users hr_requests hr_request_events hr_documents hr_document_versions hr_document_events hr_work_items hr_work_events hr_offboarding_cases hr_offboarding_events audit_logs payroll_access_grants payroll_periods payroll_events salary_components salary_structure_versions salary_structure_lines employee_compensation compensation_events payroll_runs payroll_entries payroll_entry_lines payroll_adjustments payroll_run_events payroll_approvals payroll_approval_events payroll_finalizations; do
+          for table in employees users hr_requests hr_request_events hr_documents hr_document_versions hr_document_events hr_work_items hr_work_events hr_offboarding_cases hr_offboarding_events audit_logs payroll_access_grants payroll_periods payroll_events salary_components salary_structure_versions salary_structure_lines employee_compensation compensation_events payroll_runs payroll_entries payroll_entry_lines payroll_adjustments payroll_run_events payroll_approvals payroll_approval_events payroll_finalizations payroll_payslips payroll_payslip_publications payroll_payslip_events; do
             original=$(psql -h 127.0.0.1 -U migration_test -d humavelios_operations_test -Atc "SELECT count(*) FROM $table")
             restored=$(psql -h 127.0.0.1 -U migration_test -d humavelios_restore_test -Atc "SELECT count(*) FROM $table")
             test "$original" = "$restored"
@@ -66,12 +66,21 @@ jobs:
           done
           cmp /tmp/humavelios_operations_test.checksum /tmp/humavelios_restore_test.checksum
           echo 'Restore PDF checksum comparison passed'
-          for table in payroll_access_grants payroll_periods salary_components salary_structure_versions salary_structure_lines employee_compensation compensation_events payroll_runs payroll_entries payroll_entry_lines payroll_adjustments payroll_run_events payroll_approvals payroll_approval_events payroll_finalizations; do
+          for table in payroll_access_grants payroll_periods salary_components salary_structure_versions salary_structure_lines employee_compensation compensation_events payroll_runs payroll_entries payroll_entry_lines payroll_adjustments payroll_run_events payroll_approvals payroll_approval_events payroll_finalizations payroll_payslips payroll_payslip_publications payroll_payslip_events; do
             for db in humavelios_operations_test humavelios_restore_test; do
               psql -h 127.0.0.1 -U migration_test -d "$db" -Atc "SELECT md5(string_agg(row_to_json(t)::text, ',' ORDER BY id)) FROM $table t" > "/tmp/$db.salary.checksum"
             done
             cmp /tmp/humavelios_operations_test.salary.checksum /tmp/humavelios_restore_test.salary.checksum
             echo "Restore compensation checksum verified: $table"
           done
+          for db in humavelios_operations_test humavelios_restore_test; do
+            psql -h 127.0.0.1 -U migration_test -d "$db" -Atc "SELECT count(*) FROM payroll_payslips WHERE encode(sha256(pdf_bytes),'hex') = sha256" > "/tmp/$db.payslip.valid"
+            test "$(cat /tmp/$db.payslip.valid)" -gt 0
+            test "$(cat /tmp/$db.payslip.valid)" = "$(psql -h 127.0.0.1 -U migration_test -d "$db" -Atc 'SELECT count(*) FROM payroll_payslips')"
+            psql -h 127.0.0.1 -U migration_test -d "$db" -Atc "SELECT md5(string_agg(id::text || ':' || sha256 || ':' || md5(pdf_bytes), ',' ORDER BY id)) FROM payroll_payslips" > "/tmp/$db.payslip.checksum"
+          done
+          cmp /tmp/humavelios_operations_test.payslip.checksum /tmp/humavelios_restore_test.payslip.checksum
+          echo 'V11.6 populated payslip PDF SHA-256 and restoration comparison passed'
+          rm /tmp/humavelios_operations_test.payslip.checksum /tmp/humavelios_restore_test.payslip.checksum /tmp/humavelios_operations_test.payslip.valid /tmp/humavelios_restore_test.payslip.valid
           rm /tmp/humavelios_operations_test.salary.checksum /tmp/humavelios_restore_test.salary.checksum
           rm /tmp/operations.dump /tmp/humavelios_operations_test.checksum /tmp/humavelios_restore_test.checksum
