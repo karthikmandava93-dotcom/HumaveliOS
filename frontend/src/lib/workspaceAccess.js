@@ -9,6 +9,7 @@ export const WORKSPACE_ACCESS = Object.freeze({
   '/app/recruitment': Object.freeze(['hr']),
   '/app/goals': ALL,
   '/app/hr-operations': ALL,
+  '/app/payroll': ALL,
   '/app/analytics': Object.freeze(['admin', 'hr', 'manager']),
   '/app/admin': Object.freeze(['admin']),
 });
