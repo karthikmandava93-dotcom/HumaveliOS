@@ -704,3 +704,83 @@ test('V11.3 compensation denied API',async({page})=>{
   await expect(page.getByRole('heading',{name:'Compensation access restricted'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Publish structure'})).toHaveCount(0);
 });
+
+
+// V11.4: processing, snapshot history and capability isolation.
+for(const width of [375,768,1440]){
+  test('V11.4 payroll processing '+width,async({page})=>{
+    await page.setViewportSize({width,height:900});
+    await loginFixture(page,'hr');
+    const period={id:8,year:2026,month:12,status:'Open',latest_revision:0};
+    const people=[{id:7,employee_code:'RUN-7',name:'Synthetic worker',eligibility_issue:null},{id:9,employee_code:'RUN-9',name:'Synthetic review',eligibility_issue:'PARTIAL_MONTH_REVIEW'}];
+    let runs=[],adjustments=[];
+    const row={id:21,employee_id:7,employee_code:'RUN-7',employee_name:'Synthetic worker',status:'Calculated',issue:null,gross:'10000.13',deductions:'0.01',employer:'100.02',net:'10000.12'};
+    await page.route('**/api/payroll/**',async route=>{
+      const path=new URL(route.request().url()).pathname;
+      const method=route.request().method();
+      if(path.endsWith('/access'))return route.fulfill({json:{capabilities:['period.read','compensation.read','compensation.manage','run.prepare'],own_employee_id:null}});
+      if(path.endsWith('/processing/periods'))return route.fulfill({json:[period]});
+      if(path.endsWith('/processing/periods/8/candidates'))return route.fulfill({json:people});
+      if(path.endsWith('/processing/periods/8/adjustments'))return route.fulfill({json:adjustments});
+      if(path.endsWith('/processing/adjustments')&&method==='POST'){
+        const body=route.request().postDataJSON();
+        expect(body).toEqual({period_id:8,employee_id:7,reference:'BONUS_TEST',category:'Bonus',amount:'0.02'});
+        adjustments=[{id:1,...body,kind:'Earning',voided:false}];
+        return route.fulfill({status:201,json:adjustments[0]});
+      }
+      if(path.endsWith('/processing/runs')){
+        if(method==='POST'){
+          expect(route.request().postDataJSON()).toEqual({period_id:8,expected_revision:0});
+          runs=[{id:11,period_id:8,year:2026,month:12,currency:'INR',revision:1,status:'Blocked',candidate_count:2,calculated_count:1,blocked_count:1,gross:'10000.13',deductions:'0.01',employer:'100.02',net:'10000.12'}];
+          period.latest_revision=1;
+          return route.fulfill({status:201,json:runs[0]});
+        }
+        return route.fulfill({json:runs});
+      }
+      if(path.endsWith('/processing/runs/11/entries'))return route.fulfill({json:[row,{id:22,employee_id:9,employee_code:'RUN-9',employee_name:'Synthetic review',status:'Blocked',issue:'PARTIAL_MONTH_REVIEW',net:null}]});
+      if(path.endsWith('/processing/runs/11/entries/21/lines'))return route.fulfill({json:[{code:'BONUS_TEST',name:'Bonus',kind:'Earning',source:'Adjustment',amount:'0.02'}]});
+      return route.fulfill({json:[]});
+    });
+    await page.goto(base+'/app/payroll');
+    await expect(page.getByRole('heading',{name:'Payroll Command Centre'})).toBeVisible();
+    await page.getByLabel('Processing period',{exact:true}).selectOption('8');
+    await page.getByLabel('Adjustment employee',{exact:true}).selectOption('7');
+    await page.getByLabel('Adjustment reference',{exact:true}).fill('BONUS_TEST');
+    await page.getByLabel('Adjustment amount',{exact:true}).fill('0.02');
+    await page.getByRole('button',{name:'Record adjustment'}).click();
+    await expect(page.getByText('BONUS_TEST · ₹0.02',{exact:true})).toBeVisible();
+    await page.getByRole('button',{name:'Calculate payroll snapshot'}).click();
+    await expect(page.getByText('Revision 1 · Blocked · Historical estimate, not approved or paid.')).toBeVisible();
+    await expect(page.getByText('RUN-7 · Synthetic worker',{exact:true})).toBeVisible();
+    await expect(page.getByText('Blocked · Partial month requires review',{exact:true})).toBeVisible();
+    await page.getByRole('button',{name:'View breakdown'}).first().click();
+    await expect(page.getByRole('heading',{name:'Calculation breakdown'})).toBeVisible();
+    await expect(page.getByText('Earning · Adjustment',{exact:true})).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBeTruthy();
+  });
+}
+test('V11.4 processing requires explicit run grant',async({page})=>{
+  await loginFixture(page,'hr');
+  await page.route('**/api/payroll/**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/access'))return route.fulfill({json:{capabilities:['period.read','compensation.read'],own_employee_id:null}});
+    if(path.includes('/processing/'))throw Error('Processing API called without run.prepare');
+    return route.fulfill({json:[]});
+  });
+  await page.goto(base+'/app/payroll');
+  await expect(page.getByRole('heading',{name:'Salary structures & compensation'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Payroll Command Centre'})).toHaveCount(0);
+});
+test('V11.4 locked period disables calculation and adjustments',async({page})=>{
+  await loginFixture(page,'hr');
+  await page.route('**/api/payroll/**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/access'))return route.fulfill({json:{capabilities:['period.read','compensation.read','compensation.manage','run.prepare'],own_employee_id:null}});
+    if(path.endsWith('/processing/periods'))return route.fulfill({json:[{id:8,year:2026,month:12,status:'Locked',latest_revision:1}]});
+    return route.fulfill({json:[]});
+  });
+  await page.goto(base+'/app/payroll');
+  await page.getByLabel('Processing period',{exact:true}).selectOption('8');
+  await expect(page.getByRole('button',{name:'Calculate payroll snapshot'})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Record adjustment'})).toHaveCount(0);
+});
