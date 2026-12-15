@@ -1,0 +1,124 @@
+"""External payment evidence only. No transfer or bank integration."""
+from datetime import date, datetime, timezone
+from decimal import Decimal
+from typing import Literal, Annotated
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, Query
+from pydantic import Field, StringConstraints
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+from database import get_db
+from models import PayrollDisbursement, PayrollDisbursementEvent, PayrollDisbursementGrant, AuditLog
+from payroll_router import identity, private, serialize_payroll_write
+from payroll_disbursement_service import validate_payment_evidence
+from compensation_router import Payload, Money
+
+router = APIRouter(prefix="/payroll/disbursements", tags=["Payroll disbursements"])
+Reference = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,119}$")]
+
+class Record(Payload):
+    finalization_id: int = Field(gt=0, strict=True)
+    entry_id: int = Field(gt=0, strict=True)
+    amount: Money
+    method: Literal["BankTransfer", "Cheque", "Other"]
+    reference: Reference
+
+class Decision(Payload):
+    expected_version: int = Field(ge=1, strict=True)
+    action: Literal["Processing", "Paid", "Failed"]
+    payment_date: date | None = None
+
+def grants(db, user):
+    if user.role not in ("hr", "admin"):
+        return set()
+    return {g.capability for g in db.query(PayrollDisbursementGrant).filter_by(user_id=user.id, revoked_at=None)}
+
+def authorize(request, response, db, capability=None, write=False):
+    private(response)
+    if write:
+        serialize_payroll_write(db)
+    user = identity(request, db)
+    allowed = grants(db, user)
+    if "disbursement.read" not in allowed or (capability and capability not in allowed):
+        raise HTTPException(403, "Disbursement capability required")
+    return user
+
+def shape(row):
+    return {"id": row.id, "finalization_id": row.finalization_id, "entry_id": row.entry_id,
+            "attempt": row.attempt, "amount": format(row.amount, ".2f"), "currency": row.currency,
+            "method": row.method, "reference": row.reference, "status": row.status, "version": row.version,
+            "payment_date": row.payment_date.isoformat() if row.payment_date else None}
+
+def save(db, user, row, action):
+    try:
+        db.flush()
+        db.add(PayrollDisbursementEvent(disbursement_id=row.id, actor_id=user.id, version=row.version, action=action))
+        db.add(AuditLog(actor_user_id=user.id, actor_email=user.email, actor_role=user.role,
+            action="DISBURSEMENT_" + action.upper(), module="Payroll", target_type="Disbursement",
+            result="allowed", details="Restricted external payment evidence event"))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Payment evidence conflict")
+    except Exception:
+        db.rollback()
+        raise
+
+@router.get("/access")
+def access(request: Request, response: Response, db: Session=Depends(get_db)):
+    private(response)
+    return {"capabilities": sorted(grants(db, identity(request, db)))}
+
+@router.get("")
+def listing(request: Request, response: Response, db: Session=Depends(get_db),
+            offset: int=Query(0, ge=0), limit: int=Query(50, ge=1, le=100)):
+    authorize(request, response, db)
+    return [shape(row) for row in db.query(PayrollDisbursement).order_by(PayrollDisbursement.id.desc()).offset(offset).limit(limit)]
+
+@router.post("", status_code=201)
+def record(payload: Record, request: Request, response: Response, db: Session=Depends(get_db)):
+    user = authorize(request, response, db, "disbursement.prepare", True)
+    amount = Decimal(payload.amount)
+    seal, entry = validate_payment_evidence(db, payload.finalization_id, payload.entry_id, amount)
+    reference = payload.reference.upper()
+    if db.query(PayrollDisbursement).filter_by(reference=reference).first():
+        raise HTTPException(409, "Payment reference already recorded")
+    if db.query(PayrollDisbursement).filter_by(entry_id=entry.id, active_slot=1).first():
+        raise HTTPException(409, "Active payment evidence already exists")
+    attempt = (db.query(func.max(PayrollDisbursement.attempt)).filter_by(entry_id=entry.id).scalar() or 0) + 1
+    row = PayrollDisbursement(finalization_id=seal.id, entry_id=entry.id, amount=amount, method=payload.method,
+        reference=reference, attempt=attempt, created_by=user.id, active_slot=1, status="Pending", version=1)
+    db.add(row)
+    save(db, user, row, "Recorded")
+    return shape(row)
+
+@router.post("/{record_id}/decision")
+def decision(record_id: int, payload: Decision, request: Request, response: Response, db: Session=Depends(get_db)):
+    user = authorize(request, response, db, "disbursement.approve", True)
+    row = db.query(PayrollDisbursement).filter_by(id=record_id).with_for_update().first()
+    if row is None:
+        raise HTTPException(404, "Payment evidence unavailable")
+    if row.created_by == user.id:
+        raise HTTPException(403, "Independent payment reviewer required")
+    if row.version != payload.expected_version:
+        raise HTTPException(409, "Payment evidence version changed")
+    transitions = {"Pending": {"Processing", "Paid", "Failed"}, "Processing": {"Paid", "Failed"}}
+    if payload.action not in transitions.get(row.status, set()):
+        raise HTTPException(409, "Payment evidence transition unavailable")
+    if row.reviewed_by is not None and row.reviewed_by != user.id:
+        raise HTTPException(403, "Assigned independent reviewer required")
+    if payload.action == "Paid":
+        if payload.payment_date is None or payload.payment_date > datetime.now(timezone.utc).date():
+            raise HTTPException(422, "Valid external payment date required")
+    elif payload.payment_date is not None:
+        raise HTTPException(422, "Payment date is only permitted for verified payment")
+    validate_payment_evidence(db, row.finalization_id, row.entry_id, row.amount)
+    row.status = payload.action
+    row.version += 1
+    row.reviewed_by = user.id
+    row.reviewed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    row.payment_date = payload.payment_date
+    if row.status == "Failed":
+        row.active_slot = None
+    save(db, user, row, payload.action)
+    return shape(row)
