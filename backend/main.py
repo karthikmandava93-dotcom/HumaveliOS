@@ -1543,10 +1543,16 @@ def get_goals_summary(
     employee_id: Optional[int] = Query(default=None),
     cycle: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
+    status: Optional[str] = Query(default=None),
+    priority: Optional[str] = Query(default=None),
+    search: Optional[str] = Query(default=None, max_length=200),
+    archived: bool = Query(default=False),
 ):
     role = request.state.user.get("role")
 
-    query = db.query(PerformanceGoal).filter(PerformanceGoal.deleted_at.is_(None))
+    if archived and role == 'employee':
+        raise HTTPException(status_code=403, detail='Archive access denied')
+    query = db.query(PerformanceGoal).filter(PerformanceGoal.deleted_at.is_not(None) if archived else PerformanceGoal.deleted_at.is_(None))
 
     if role == "employee":
         linked_employee_id = get_linked_employee_id(request, db)
@@ -1572,6 +1578,7 @@ def get_goals_summary(
             query = query.filter(PerformanceGoal.employee_id == employee_id)
         elif not allowed_ids:
             return {
+                "overdue_goals": 0,
                 "total_goals": 0,
                 "completed_goals": 0,
                 "in_progress_goals": 0,
@@ -1592,6 +1599,12 @@ def get_goals_summary(
             PerformanceGoal.cycle == cycle
         )
 
+    if status and status != 'All':
+        query = query.filter(PerformanceGoal.status == status)
+    if priority:
+        query = query.filter(PerformanceGoal.priority == priority)
+    if search:
+        query = query.filter(PerformanceGoal.title.ilike('%' + search.strip() + '%'))
     goals = query.all()
 
     total = len(goals)
@@ -1676,10 +1689,23 @@ def scoped_active_goals(request: Request, db: Session):
 
 
 @app.get("/goals/intelligence")
-def goal_intelligence(request: Request, cycle: Optional[str] = None, db: Session = Depends(get_db)):
+def goal_intelligence(request: Request, cycle: Optional[str] = None, db: Session = Depends(get_db),
+                      employee_id: Optional[int] = None, status: Optional[str] = None,
+                      priority: Optional[str] = None, search: Optional[str] = Query(default=None, max_length=200)):
     q = scoped_active_goals(request, db)
     if cycle:
         q = q.filter(PerformanceGoal.cycle == cycle)
+    if employee_id is not None:
+        if request.state.user.get('role') == 'manager':
+            ensure_manager_employee_access(request, employee_id, db, allow_self=True)
+        if request.state.user.get('role') != 'employee':
+            q = q.filter(PerformanceGoal.employee_id == employee_id)
+    if status and status != 'All':
+        q = q.filter(PerformanceGoal.status == status)
+    if priority:
+        q = q.filter(PerformanceGoal.priority == priority)
+    if search:
+        q = q.filter(PerformanceGoal.title.ilike('%' + search.strip() + '%'))
     rows = q.all()
     departments = {}
     today = datetime.utcnow().date()
@@ -2069,6 +2095,7 @@ def update_goal_status(
     status_data: GoalStatusUpdate,
     request: Request,
     db: Session = Depends(get_db),
+    expected_updated_at: Optional[datetime] = Query(default=None),
 ):
     role = request.state.user.get("role")
     if role not in {"admin", "hr"}:
@@ -2077,7 +2104,9 @@ def update_goal_status(
             detail="Only HR and administrators can update goal status",
         )
 
-    goal = get_goal_or_404(goal_id, db)
+    goal = get_goal_or_404(goal_id, db, lock=True)
+    if expected_updated_at is not None and goal.updated_at != expected_updated_at:
+        raise HTTPException(status_code=409, detail='Goal changed. Refresh before saving.')
     next_status = status_data.status.strip()
     if next_status not in GOAL_STATUSES:
         raise HTTPException(
@@ -2162,7 +2191,7 @@ def delete_goal(
             detail="Only administrators, HR and managers can delete goals",
         )
 
-    goal = get_goal_or_404(goal_id, db)
+    goal = get_goal_or_404(goal_id, db, lock=True)
     ensure_manager_employee_access(request, goal.employee_id, db, allow_self=True)
 
     deleted_title = goal.title
