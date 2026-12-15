@@ -973,3 +973,19 @@ class PayrollDisbursementEvent(Base):
     action: Mapped[str] = mapped_column(String(16))
     reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+# Separate grants preserve the existing payroll capability constraint on upgrades.
+class PayrollDisbursementGrant(Base):
+    __tablename__ = "payroll_disbursement_grants"
+    __table_args__ = (
+        UniqueConstraint("user_id", "capability", name="uq_disbursement_grant"),
+        CheckConstraint("capability IN ('disbursement.read','disbursement.prepare','disbursement.approve','disbursement.reconcile')", name="ck_disbursement_grant_cap"),
+        CheckConstraint("user_id <> granted_by", name="ck_disbursement_grant_independent"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    capability: Mapped[str] = mapped_column(String(40))
+    granted_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
