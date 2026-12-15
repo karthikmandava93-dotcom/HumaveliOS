@@ -346,8 +346,12 @@ export function GoalsPage() {
   const openNew = () => { setEditing(null); setForm({employee_id:String(employees[0]?.id || ''),title:'',description:'',category:'General',cycle:String(new Date().getFullYear()),due_date:'',progress:0,status:'Not Started',priority:'Medium'}); setModalOpen(true); };
   const today = new Date().toISOString().slice(0,10);
   const overdue = (g) => g.status !== 'Completed' && g.due_date && String(g.due_date).slice(0,10) < today;
+  const inconsistent = (g) => (g.progress > 0 && g.status === 'Not Started') || (g.progress === 100 && g.status !== 'Completed') || (g.status === 'Completed' && g.progress !== 100);
+  const dateLabel = (value) => value ? new Date(String(value).slice(0,10)+'T00:00:00Z').toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'}) : 'No due date';
+  const dueSoon = goals.filter(g=>!overdue(g) && g.status!=='Completed' && g.due_date && String(g.due_date).slice(0,10)<=new Date(Date.now()+7*86400000).toISOString().slice(0,10)).length;
+  const inconsistencies=goals.filter(inconsistent).length;
   return (
-    <div className="goals-v7">
+    <div className="goals-v7 goals-v71">
       <div className="app-page-header">
         <div>
           <div className="module-header-kicker">Performance</div>
@@ -388,7 +392,7 @@ export function GoalsPage() {
       )}
 
       {summary && (
-        <div className="app-kpi-grid">
+        <div className="app-kpi-grid goals-kpis">
           <div className="app-kpi-card">
             <div className="kpi-tile-label">Total Goals</div>
             <div className="kpi-tile-value">{summary.total_goals}</div>
@@ -416,7 +420,7 @@ export function GoalsPage() {
         </div>
       )}
 
-      <div className="goals-tabs" aria-label="Performance views">{['Overview','Goals','Board','Alignment','Timeline','Analytics'].map(t=><button type="button" key={t} className={`btn btn-sm ${view===t?'btn-primary':'btn-secondary'}`} onClick={()=>setView(t)}>{t}</button>)}{canCreate && <button type="button" className="btn btn-secondary btn-sm" onClick={()=>{setArchived(!archived);setSelectedGoal(null);}}>{archived?'Active goals':'Archived goals'}</button>}</div>
+      <div className="goals-tabs" aria-label="Performance views">{['Overview','Goals','Board','Alignment','Timeline','Analytics'].map(t=><button type="button" key={t} className={`btn btn-sm ${view===t?'btn-primary':'btn-secondary'}`} aria-pressed={view===t} onClick={()=>setView(t)}>{t}</button>)}{canCreate && <button type="button" className="btn btn-secondary btn-sm" onClick={()=>{setArchived(!archived);setSelectedGoal(null);}}>{archived?'Active goals':'Archived goals'}</button>}</div>
       <div className="app-toolbar">
         <input className="form-input" aria-label="Search goals" placeholder="Search goal title" value={search} onChange={e=>setSearch(e.target.value)}/>
         <input className="form-input" aria-label="Filter by cycle" placeholder="Cycle" value={cycle} onChange={e=>setCycle(e.target.value)}/>
@@ -452,18 +456,19 @@ export function GoalsPage() {
         </select>
       </div>
 
-      {!loading && view==='Overview' && !archived && <div className="goals-insights surface-card"><h2>Deadline intelligence</h2><strong>{summary?.overdue_goals ?? goals.filter(overdue).length} overdue goals</strong><p>Review upcoming and overdue objectives before the next performance cycle.</p></div>}
+      {!loading && view==='Overview' && !archived && <div className="goals-insights surface-card"><h2>Deadline intelligence</h2><div className="goals-deadline-stats"><div><strong>{summary?.overdue_goals ?? goals.filter(overdue).length}</strong><span>Overdue goals</span></div><div><strong>{dueSoon}</strong><span>Due within 7 days</span></div><div><strong>{inconsistencies}</strong><span>Records to review</span></div></div><button type="button" className="btn btn-secondary btn-sm" onClick={()=>setView('Timeline')}>Review deadlines</button></div>}
       {!loading && view==='Analytics' && <div className="goals-insights surface-card"><h2>Goal progress by status</h2>{GOAL_STATUSES.map(status=>{const list=goals.filter(g=>g.status===status);return <div key={status} className="goals-metric"><span>{status} · {list.length}</span><progress max="100" value={list.length?list.reduce((a,g)=>a+g.progress,0)/list.length:0}/></div>})}<small>Based on the displayed goals; not an employee performance rating.</small></div>}
       {!loading && view==='Board' && <div className="goals-board">{GOAL_STATUSES.map(status=><section key={status} className="surface-card"><h3>{status}</h3>{goals.filter(g=>g.status===status).map(g=><button type="button" className="goals-board-card" key={g.id} onClick={()=>openGoalDetails(g)}><strong>{g.title}</strong><small>{resolveEmployeeLabel(g)} · {g.progress}%</small><progress max="100" value={g.progress}/></button>)}</section>)}</div>}
       {!loading && view==='Timeline' && <div className="goals-insights surface-card"><h2>Goal deadlines</h2>{[...goals].filter(g=>g.due_date).sort((a,b)=>a.due_date.localeCompare(b.due_date)).map(g=><div className="goals-metric" key={g.id}><button className="btn btn-ghost" onClick={()=>openGoalDetails(g)}>{g.title}</button><span>{formatDateValue(g.due_date)} {overdue(g)?'· Overdue':''}</span></div>)}</div>}
       {!archived && ['Overview','Analytics','Alignment'].includes(view) && okrError && <div role="alert" className="app-alert app-alert--error">{okrError}</div>}
-      {!archived && ['Overview','Analytics'].includes(view) && intelligence && <section className="goals-insights surface-card"><h2>Department intelligence</h2><small>Authorized active goals matching the current filters. Not employee ratings.</small>{intelligence.departments.map(d=><div className="goals-metric" key={d.department}><strong>{d.department}</strong><span>{d.completed}/{d.total} completed · {d.overdue} overdue · {d.due_soon} due within 7 days</span><progress max="100" value={d.average_progress}/><span>{d.average_progress}% progress</span></div>)}</section>}
+      {!archived && ['Overview','Analytics'].includes(view) && intelligence && <section className="goals-insights surface-card"><h2>Department intelligence</h2><small>Authorized active goals matching the current filters. Not employee ratings.</small>{intelligence.departments.map(d=><div className="goals-department" key={d.department}><div><strong>{d.department}</strong><small>{d.completed}/{d.total} completed · {d.overdue} overdue · {d.due_soon} due soon</small></div><div><strong>{d.average_progress}%</strong><progress aria-label={d.department+' average progress'} max="100" value={d.average_progress}/></div></div>)}</section>}
       {!archived && view==='Alignment' && <section className="goals-insights surface-card"><h2>Objective alignment</h2><small>Measured outcomes are independent of manually recorded goal progress.</small>
       {alignment?.objectives.map(o=><div key={o.id} className="surface-card" style={{padding:12,marginLeft:o.parent_id?12:0}}><strong>{o.title}</strong><p>{o.department || 'Company'} · {o.cycle}{o.parent_id?' · Parent: '+(alignment.objectives.find(p=>p.id===o.parent_id)?.title || 'Objective'):''}</p>{alignment.key_results.filter(k=>k.objective_id===o.id).map(k=><div key={k.id} className="goals-metric"><span>{k.goal_title} · {k.metric}</span><progress max={k.target} value={Math.min(k.actual,k.target)}/><span>{k.actual} / {k.target}</span>{canEditGoal && <><input type="number" min="0" max="1000000000" aria-label={'Actual for '+k.metric} className="form-input" value={okrDraft[k.id]??k.actual} onChange={e=>setOkrDraft(p=>({...p,[k.id]:e.target.value}))}/><button disabled={okrBusy} className="btn btn-secondary btn-sm" onClick={()=>saveOkr('key-results/'+k.id,{actual:Number(okrDraft[k.id]??k.actual),expected_updated_at:k.updated_at},'PATCH')}>Save result</button></>}</div>)}</div>)}
       {alignment && !alignment.objectives.length && <p>No aligned objectives in this scope.</p>}
       {isHrOrAdmin && alignment && <><form className="goals-insights" onSubmit={e=>{e.preventDefault();saveOkr('objectives',{title:okrForm.title,cycle:okrForm.cycle,department:okrForm.department||null,parent_id:okrForm.parent_id?Number(okrForm.parent_id):null});}}><h3>Create objective</h3><input required maxLength={200} aria-label="Objective title" placeholder="Objective title" className="form-input" value={okrForm.title} onChange={e=>setOkrForm(p=>({...p,title:e.target.value}))}/><input required aria-label="Objective cycle" className="form-input" value={okrForm.cycle} onChange={e=>setOkrForm(p=>({...p,cycle:e.target.value}))}/><input aria-label="Objective department" placeholder="Department (optional)" className="form-input" value={okrForm.department} onChange={e=>setOkrForm(p=>({...p,department:e.target.value}))}/><select aria-label="Parent objective" className="form-select" value={okrForm.parent_id} onChange={e=>setOkrForm(p=>({...p,parent_id:e.target.value}))}><option value="">Root objective</option>{alignment.objectives.filter(o=>!o.parent_id&&o.cycle===okrForm.cycle).map(o=><option key={o.id} value={o.id}>{o.title}</option>)}</select><button disabled={okrBusy} className="btn btn-primary">Create objective</button></form>
       <form className="goals-insights" onSubmit={e=>{e.preventDefault();saveOkr('key-results',{objective_id:Number(okrForm.objective_id),goal_id:Number(okrForm.goal_id),metric:okrForm.metric,target:Number(okrForm.target),actual:Number(okrForm.actual)});}}><h3>Connect key result</h3><select required aria-label="Result objective" className="form-select" value={okrForm.objective_id} onChange={e=>setOkrForm(p=>({...p,objective_id:e.target.value}))}><option value="">Select objective</option>{alignment.objectives.map(o=><option key={o.id} value={o.id}>{o.title}</option>)}</select><select required aria-label="Result goal" className="form-select" value={okrForm.goal_id} onChange={e=>setOkrForm(p=>({...p,goal_id:e.target.value}))}><option value="">Select existing goal</option>{goals.map(g=><option key={g.id} value={g.id}>{g.title}</option>)}</select><input required aria-label="Result metric" placeholder="Metric" className="form-input" value={okrForm.metric} onChange={e=>setOkrForm(p=>({...p,metric:e.target.value}))}/><input required type="number" min="1" aria-label="Result target" className="form-input" value={okrForm.target} onChange={e=>setOkrForm(p=>({...p,target:e.target.value}))}/><input required type="number" min="0" aria-label="Result actual" className="form-input" value={okrForm.actual} onChange={e=>setOkrForm(p=>({...p,actual:e.target.value}))}/><button disabled={okrBusy} className="btn btn-primary">Connect key result</button></form></>}
       </section>}
+      {inconsistencies>0 && !loading && !archived && <div className="goals-quality" role="status"><AlertCircle size={16}/><span>{inconsistencies} goal record{inconsistencies===1?'':'s'} have inconsistent status and progress. Review and correct explicitly; stored values have not been changed.</span></div>}
       {loading ? (
         <div className="surface-card" style={{ padding: '2rem', color: 'var(--text-secondary)' }}>
           Loading {isEmployee ? 'your goals' : 'performance goals'}...
@@ -481,8 +486,9 @@ export function GoalsPage() {
           </p>
         </div>
       ) : (
-        <div className="data-table-wrap">
-          <table className="data-table">
+        <div className="data-table-wrap goals-portfolio">
+          <div className="goals-portfolio-heading"><h2>Goal portfolio</h2><small>{goals.length} {archived?'archived':'matching'} goals</small></div>
+          <table className="data-table goals-table">
             <thead>
               <tr>
                 <th>Goal</th>
@@ -497,8 +503,8 @@ export function GoalsPage() {
             <tbody>
               {goals.map((g) => (
                 <tr key={g.id}>
-                  <td>
-                    <div style={{ fontWeight: 600 }}>{g.title}</div>
+                  <td data-label="Goal">
+                    <button type="button" className="goals-title-link" onClick={()=>openGoalDetails(g)}>{g.title}</button>
                     <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
                       {g.category} · Cycle {g.cycle}
                     </div>
@@ -520,23 +526,23 @@ export function GoalsPage() {
                   </td>
 
                   {!isEmployee && (
-                    <td style={{ fontSize: '0.84rem', fontWeight: 500 }}>
-                      {resolveEmployeeLabel(g)}
+                    <td data-label="Employee" style={{ fontSize: '0.84rem', fontWeight: 500 }}>
+                      <div className="goals-person"><span className="goals-avatar" aria-hidden="true">{(g.employee_name || employeeMap.get(g.employee_id)?.full_name || "?").slice(0,1).toUpperCase()}</span><div><strong>{g.employee_name || employeeMap.get(g.employee_id)?.full_name || `Employee #${g.employee_id}`}</strong><small>{g.employee_code || employeeMap.get(g.employee_id)?.employee_id || ""}</small></div></div>
                     </td>
                   )}
 
-                  <td>
+                  <td data-label="Priority">
                     <span className={`status-pill ${g.priority === 'High' ? 'status-pill--high' : 'status-pill--info'}`}>
                       {g.priority}
                     </span>
                   </td>
 
-                  <td style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-                    <div>Assigned: {formatDateValue(g.created_at)}</div>
-                    <div>Target: {formatDateValue(g.due_date, 'No due date')}</div>
+                  <td data-label="Dates" className="goals-dates">
+                    <div><small>Assigned</small> {dateLabel(g.created_at)}</div>
+                    <div className={overdue(g)?'goals-overdue':''}><small>Target</small> {dateLabel(g.due_date)}</div>
                   </td>
 
-                  <td>
+                  <td data-label="Progress">
                     {isEmployee || archived ? (
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', minWidth: 120 }}>
                         <div
@@ -579,7 +585,7 @@ export function GoalsPage() {
                     )}
                   </td>
 
-                  <td>
+                  <td data-label="Status">
                     {role === 'manager' && !archived ? (
                       <select
                         className="form-select"
@@ -605,17 +611,17 @@ export function GoalsPage() {
                     )}
                   </td>
 
-                  <td>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                  <td data-label="Actions">
+                    <div className="goals-actions">
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
                         onClick={() => openGoalDetails(g)}
                       >
                         {isHrOrAdmin ? <SlidersHorizontal size={13} /> : <Eye size={13} />}
-                        <span>{isHrOrAdmin ? 'Manage Status' : 'View Details'}</span>
+                        <span>Details</span>
                       </button>
-                      {canCreate && !archived && <button className="btn btn-secondary btn-sm" onClick={()=>openEdit(g)}>Edit</button>}
+                      {canCreate && !archived && <button className="btn btn-secondary btn-sm" aria-label={`Edit ${g.title}`} onClick={()=>openEdit(g)}>Edit</button>}
                       {canCreate && (
                         <button
                           type="button"
@@ -639,8 +645,8 @@ export function GoalsPage() {
       {selectedGoal && (
         <div className="modal-backdrop" onClick={closeGoalDetails}>
           <div
-            className="modal-panel"
-            style={{ maxWidth: 560, display: 'grid', gap: '1rem' }}
+            className="modal-panel goals-detail-panel"
+            style={{ maxWidth: 680, display: 'grid', gap: '1rem' }}
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-label="Goal details"
@@ -655,7 +661,7 @@ export function GoalsPage() {
                     {selectedGoal.priority} Priority
                   </span>
                 </div>
-                <h2 style={{ fontSize: '1.28rem', lineHeight: 1.3 }}>{selectedGoal.title}</h2>
+                <div className="goals-detail-kicker">GOAL 360</div><h2 style={{ fontSize: '1.28rem', lineHeight: 1.3 }}>{selectedGoal.title}</h2>{inconsistent(selectedGoal) && <p className="goals-quality">Status and progress differ. Review before saving.</p>}{overdue(selectedGoal) && <p className="goals-overdue">Past target date</p>}
                 {!isEmployee && (
                   <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
                     Assigned to: {resolveEmployeeLabel(selectedGoal)}
