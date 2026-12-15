@@ -347,6 +347,8 @@ from portal_router import router as portal_router
 app.include_router(portal_router)
 from hr_operations_router import router as hr_operations_router
 app.include_router(hr_operations_router)
+from hr_documents_router import router as hr_documents_router
+app.include_router(hr_documents_router)
 
 
 # ============================================================
