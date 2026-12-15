@@ -4,3 +4,5 @@
 .hr-ops-docs{display:grid;gap:14px;min-width:0}.hr-ops-docs .hr-ops-panel{border-top:3px solid #087f5b}.hr-ops-docs .doc-checksum{display:block;overflow-wrap:anywhere;color:var(--text-secondary);font-size:.75rem}.hr-ops-docs .hr-ops-comment{overflow-wrap:anywhere}.hr-ops-docs .form-input,.hr-ops-docs .form-select{width:100%;min-width:0}.hr-ops-docs .hr-ops-row:hover{border-color:#087f5b}
 
 .hr-ops-work{display:grid;gap:14px;min-width:0}.hr-ops-work .hr-ops-panel{border-top:3px solid #087f5b}.hr-ops-work .form-input,.hr-ops-work .form-select{width:100%;min-width:0}.hr-ops-work .hr-ops-row:hover{border-color:#087f5b}.hr-ops-work .hr-ops-panel small{overflow-wrap:anywhere}
+
+.hr-ops-exit{display:grid;gap:14px;min-width:0}.hr-ops-exit .hr-ops-panel{border-top:3px solid #087f5b}.hr-ops-exit .form-input,.hr-ops-exit .form-select{width:100%;min-width:0}.hr-ops-exit .hr-ops-comment,.hr-ops-exit .hr-ops-metric{overflow-wrap:anywhere;min-width:0}.hr-ops-exit .hr-ops-row:hover{border-color:#087f5b}
