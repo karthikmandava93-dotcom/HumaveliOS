@@ -751,9 +751,10 @@ for(const width of [375,768,1440]){
     await expect(page.getByText('BONUS_TEST · ₹0.02',{exact:true})).toBeVisible();
     await page.getByRole('button',{name:'Calculate payroll snapshot'}).click();
     await expect(page.getByText('Revision 1 · Blocked · Historical estimate, not approved or paid.')).toBeVisible();
-    await expect(page.getByText('RUN-7 · Synthetic worker',{exact:true})).toBeVisible();
+    const registerRow=page.getByRole('listitem').filter({has:page.getByText('RUN-7 · Synthetic worker',{exact:true})});
+    await expect(registerRow).toBeVisible();
     await expect(page.getByText('Blocked · Partial month requires review',{exact:true})).toBeVisible();
-    await page.getByRole('button',{name:'View breakdown'}).first().click();
+    await registerRow.getByRole('button',{name:'View breakdown'}).click();
     await expect(page.getByRole('heading',{name:'Calculation breakdown'})).toBeVisible();
     await expect(page.getByText('Earning · Adjustment',{exact:true})).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBeTruthy();
