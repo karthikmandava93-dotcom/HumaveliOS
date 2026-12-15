@@ -137,3 +137,29 @@ test('Employees 360 manager directory is read-only',async({page})=>{
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(page.getByRole('button',{name:'Edit employee',exact:true})).toHaveCount(0);
 });
+
+for (const width of [375,768,1100,1440,1920]) {
+  test('Employees 360 filter labels and compact rows '+width,async({page})=>{
+    await page.setViewportSize({width,height:900});
+    await loginFixture(page,'hr');
+    await page.route('**/api/employees/search',route=>route.fulfill({json:employeeFixture}));
+    await page.goto(base+'/app/employees');
+    await expect(page.getByRole('heading',{name:'Employees 360',exact:true})).toBeVisible();
+    await expect(page.getByText('1–12 of 14 employees')).toBeVisible();
+    await expect(page.getByLabel('Search employees')).toHaveAttribute('placeholder','Search employees...');
+    const sizes=await page.locator('.emp-filters select').evaluateAll(nodes=>nodes.map(node=>{
+      const style=getComputedStyle(node);
+      const canvas=document.createElement('canvas');
+      const ctx=canvas.getContext('2d');
+      ctx.font=style.fontWeight+' '+style.fontSize+' '+style.fontFamily;
+      const label=node.selectedOptions[0].textContent;
+      const needed=ctx.measureText(label).width+parseFloat(style.paddingLeft)+parseFloat(style.paddingRight)+parseFloat(style.borderLeftWidth)+parseFloat(style.borderRightWidth);
+      return {label,actual:node.getBoundingClientRect().width,needed};
+    }));
+    for (const size of sizes) expect(size.actual,size.label).toBeGreaterThanOrEqual(size.needed);
+    const cell=page.locator('.emp-table tbody td').first();
+    await expect(cell).toHaveCSS('padding-top','10px');
+    await expect(cell).toHaveCSS('padding-bottom','10px');
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  });
+}
