@@ -353,6 +353,8 @@ from hr_work_router import router as hr_work_router
 app.include_router(hr_work_router)
 from hr_offboarding_router import router as hr_offboarding_router
 app.include_router(hr_offboarding_router)
+from hr_operations_intelligence import router as hr_operations_intelligence_router
+app.include_router(hr_operations_intelligence_router)
 
 
 # ============================================================
