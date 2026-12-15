@@ -1093,3 +1093,43 @@ test('V11.7 no payment register without explicit grants',async({page})=>{
   await expect.poll(()=>checked).toBe(true);
   await expect(page.getByRole('region',{name:'Disbursement Centre'})).toHaveCount(0);
 });
+
+for(const width of [375,1440]){
+  test('V11.7.5 unreleased payroll previews '+width,async({page})=>{
+    await page.setViewportSize({width,height:900});
+    await loginFixture(page,'hr');
+    let paymentRequests=0;
+    await page.route('**/api/payroll/**',route=>{
+      const path=new URL(route.request().url()).pathname;
+      if(path.endsWith('/payroll/release-availability'))return route.fulfill({json:{disbursements:false}});
+      if(path.endsWith('/payroll/access'))return route.fulfill({json:{capabilities:['period.read'],own_employee_id:null}});
+      if(path.endsWith('/payroll/periods'))return route.fulfill({json:[{id:1,year:2026,month:12,currency:'INR',status:'Open',version:1}]});
+      if(path.includes('/disbursements'))paymentRequests++;
+      return route.fulfill({json:[]});
+    });
+    await page.goto(base+'/app/payroll');
+    const roadmap=page.getByRole('region',{name:'Upcoming payroll capabilities'});
+    await expect(roadmap.getByText('Disbursement Centre',{exact:true})).toBeVisible();
+    await expect(roadmap.getByText('Coming Soon',{exact:true})).toHaveCount(5);
+    await expect(roadmap.getByRole('button')).toHaveCount(0);
+    await expect(page.getByRole('region',{name:'Disbursement Centre'})).toHaveCount(0);
+    await expect(page.getByText('2026 / 12',{exact:true})).toBeVisible();
+    expect(paymentRequests).toBe(0);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  });
+}
+test('V11.7.5 unavailable release service fails closed',async({page})=>{
+  await loginFixture(page,'hr');
+  let paymentRequests=0;
+  await page.route('**/api/payroll/**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/payroll/release-availability'))return route.fulfill({status:503,json:{detail:'Synthetic unavailable'}});
+    if(path.endsWith('/payroll/access'))return route.fulfill({json:{capabilities:[],own_employee_id:null}});
+    if(path.includes('/disbursements'))paymentRequests++;
+    return route.fulfill({json:[]});
+  });
+  await page.goto(base+'/app/payroll');
+  await expect(page.getByRole('region',{name:'Upcoming payroll capabilities'})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Disbursement Centre'})).toHaveCount(0);
+  expect(paymentRequests).toBe(0);
+});
