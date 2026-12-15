@@ -384,3 +384,39 @@ for(const width of [375,1440]){
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
   });
 }
+
+for(const width of [375,1440]){
+  test('V10.5 assigned task decision '+width,async({page})=>{
+    await page.setViewportSize({width,height:900});
+    await loginFixture(page,'employee');
+    await page.route('**/api/hr-operations/**',async route=>{
+      const p=new URL(route.request().url()).pathname;
+      return route.fulfill({json:p.endsWith('/summary')?{total:0,by_status:{},scope:'own'}:p.endsWith('/intelligence')?{counts:{active:0,unassigned:0,breached:0,due_soon:0,escalations:0}}:[]});
+    });
+    let row={id:97,title:'Synthetic assigned task',description:'Synthetic work',kind:'Task',priority:'High',status:'Pending',owner_id:1,version:1,step_count:0,due_at:'2026-12-31T00:00:00Z',timing:'on_track',blocked:false,actions:['Start'],events:[]};
+    await page.route('**/api/hr-work/**',async route=>{
+      const p=new URL(route.request().url()).pathname;
+      if(p.endsWith('/summary'))return route.fulfill({json:{active:1,my_inbox:1,overdue:0,due_soon:0,blocked:0}});
+      if(p.endsWith('/decision')){
+        const a=route.request().postDataJSON();
+        row={...row,status:a.action==='Start'?'In Progress':'Completed',version:row.version+1,actions:a.action==='Start'?['Complete']:[]};
+        return route.fulfill({json:row});
+      }
+      return route.fulfill({json:p.endsWith('/97')?row:[row]});
+    });
+    await page.goto(base+'/app/hr-operations');
+    await page.getByRole('button',{name:'Approvals & Tasks',exact:true}).click();
+    const panel=page.getByRole('region',{name:'Approvals and Tasks'});
+    await panel.getByRole('button',{name:/Synthetic assigned task/}).click();
+    const detail=page.getByRole('region',{name:'Work item details'});
+    await detail.getByLabel('Decision reason').fill('Starting synthetic work');
+    await detail.getByRole('button',{name:'Confirm decision'}).click();
+    await expect(detail).toHaveCount(0);
+    await panel.getByRole('button',{name:/Synthetic assigned task/}).click();
+    await detail.getByLabel('Decision reason').fill('Completed synthetic work');
+    await detail.getByRole('button',{name:'Confirm decision'}).click();
+    await expect(panel.getByRole('button',{name:/Synthetic assigned task.*Completed/})).toBeVisible();
+    await expect(panel.getByRole('heading',{name:'Approval workflow library'})).toHaveCount(0);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  });
+}
