@@ -658,3 +658,43 @@ class HROffboardingEvent(Base):
     version: Mapped[int] = mapped_column(Integer)
     action: Mapped[str] = mapped_column(String(40))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+# V11.2: payroll metadata only; no salary or banking data in the foundation.
+class PayrollAccessGrant(Base):
+    __tablename__ = "payroll_access_grants"
+    __table_args__ = (UniqueConstraint("user_id", "capability", name="uq_payroll_grant"),
+        CheckConstraint("capability IN ('period.read','period.manage','compensation.read','compensation.manage','run.prepare','run.approve','run.finalize','audit.read','payslip.read')", name="ck_payroll_capability"))
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    capability: Mapped[str] = mapped_column(String(40))
+    granted_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+class PayrollPeriod(Base):
+    __tablename__ = "payroll_periods"
+    __table_args__ = (UniqueConstraint("year", "month", "currency", name="uq_payroll_period"),
+        CheckConstraint("month BETWEEN 1 AND 12", name="ck_payroll_month"),
+        CheckConstraint("year BETWEEN 2000 AND 2100", name="ck_payroll_year"),
+        CheckConstraint("currency = 'INR'", name="ck_payroll_currency"),
+        CheckConstraint("status IN ('Open','Locked')", name="ck_payroll_period_status"),
+        CheckConstraint("version >= 1", name="ck_payroll_period_version"))
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    year: Mapped[int] = mapped_column(Integer)
+    month: Mapped[int] = mapped_column(Integer)
+    currency: Mapped[str] = mapped_column(String(3), default="INR")
+    status: Mapped[str] = mapped_column(String(12), default="Open")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+class PayrollEvent(Base):
+    __tablename__ = "payroll_events"
+    __table_args__ = (UniqueConstraint("period_id","version",name="uq_payroll_period_event"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    period_id: Mapped[int] = mapped_column(ForeignKey("payroll_periods.id"), index=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    action: Mapped[str] = mapped_column(String(32))
+    version: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
