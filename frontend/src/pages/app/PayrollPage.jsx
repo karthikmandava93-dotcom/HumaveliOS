@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../../lib/api';
+import { DisbursementPanel } from './DisbursementPanel';
 import { PayslipPanel } from './PayslipPanel';
 import { PayrollApprovalPanel } from './PayrollApprovalPanel';
 import { PayrollProcessingPanel } from './PayrollProcessingPanel';
@@ -66,6 +67,7 @@ export function PayrollPage() {
     {!busy&&["period.read","compensation.read"].every(c=>access?.capabilities.includes(c))&&["run.prepare","run.approve","run.finalize","audit.read"].some(c=>access?.capabilities.includes(c))&&<PayrollApprovalPanel key={'governance:'+(user?.email||'')} canAudit={access.capabilities.includes("audit.read")} onChanged={result=>{setProcessingRevision(v=>v+1);if(result?.status==="Finalized")setPeriods(rows=>rows.map(p=>p.id===result.run.period_id?{...p,status:"Locked",version:p.version+1}:p));}}/>}
     {!busy&&access?.capabilities.includes("compensation.read")&&<CompensationPanel key={'compensation:'+(user?.email||'')} canManage={access.capabilities.includes("compensation.manage")}/>}
     {!busy&&(personalPayslips||staffPayslips)&&<PayslipPanel key={'payslips:'+(user?.role||'')+':'+(user?.email||'')+':'+(access?.own_employee_id??'staff')} employee={personalPayslips} canGenerate={staffPayslips&&access.capabilities.includes('run.prepare')} canAudit={staffPayslips&&access.capabilities.includes('audit.read')} sourceRevision={processingRevision}/>}
-    <div className="surface-card payroll-panel"><h2>Foundation scope</h2><p>Salary structures are available to explicitly authorized accounts. Estimated payroll calculations are available to authorized preparers. Independent approvals and finalization are available to explicitly authorized accounts. Published salary statements are available to verified employees and authorized payroll staff. Locking a period does not calculate or pay salaries.</p></div>
+    {!busy&&['hr','admin'].includes(user?.role)&&<DisbursementPanel key={'disbursement:'+user.role+':'+user.email+':'+revision} sourceRevision={processingRevision}/>}
+    <div className="surface-card payroll-panel"><h2>Foundation scope</h2><p>Salary structures are available to explicitly authorized accounts. Estimated payroll calculations are available to authorized preparers. Independent approvals and finalization are available to explicitly authorized accounts. Published salary statements are available to verified employees and authorized payroll staff. Authorized payment staff can record and independently review external payment evidence. Locking a period does not calculate or pay salaries.</p></div>
   </section>;
 }
