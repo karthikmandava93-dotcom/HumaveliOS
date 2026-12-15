@@ -365,6 +365,10 @@ for(const width of [375,1440]){
   test('V10.4 employee scoped document centre '+width,async({page})=>{
     await page.setViewportSize({width,height:900});
     await loginFixture(page,'employee');
+    await page.route('**/api/hr-operations/**',async route=>{
+      const p=new URL(route.request().url()).pathname;
+      return route.fulfill({json:p.endsWith('/summary')?{total:0,by_status:{},scope:'own'}:p.endsWith('/intelligence')?{counts:{active:0,unassigned:0,breached:0,due_soon:0,escalations:0}}:[]});
+    });
     const doc={id:92,title:'Experience Certificate',employee_id:1,status:'Issued',version:2,template_id:1};
     await page.route('**/api/hr-documents**',async route=>{
       const p=new URL(route.request().url()).pathname;
