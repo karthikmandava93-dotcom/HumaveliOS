@@ -113,6 +113,22 @@ def test_upgrade_preserves_legacy_records_and_enables_friction(tmp_path):
         assert any(set(c["column_names"]) == columns for c in schema.get_unique_constraints(table)), table
     assert schema.get_check_constraints("payroll_payslips")
     assert schema.get_check_constraints("payroll_payslip_events")
+
+    # V11.7: additive tables on both supported engines, without fabricated payments.
+    assert {"payroll_disbursements", "payroll_disbursement_events"} <= set(before["new_tables_required"])
+    for table, columns in (
+        ("payroll_disbursements", {"entry_id", "attempt"}),
+        ("payroll_disbursements", {"entry_id", "active_slot"}),
+        ("payroll_disbursements", {"reference"}),
+        ("payroll_disbursement_events", {"disbursement_id", "version"}),
+    ):
+        assert any(set(c["column_names"]) == columns for c in schema.get_unique_constraints(table)), table
+        assert schema.get_check_constraints(table), table
+    from sqlalchemy import text
+    with engine.connect() as connection:
+        for table in ("payroll_disbursements", "payroll_disbursement_events"):
+            assert connection.execute(text("SELECT count(*) FROM " + table)).scalar_one() == 0
+
     from sqlalchemy import text
     with engine.connect() as connection:
         for table in ("payroll_access_grants","payroll_periods","payroll_events","salary_components","salary_structure_versions","salary_structure_lines","employee_compensation","compensation_events","payroll_runs","payroll_entries","payroll_entry_lines","payroll_adjustments","payroll_run_events","payroll_approvals","payroll_approval_events","payroll_finalizations","payroll_payslips","payroll_payslip_publications","payroll_payslip_events"):
