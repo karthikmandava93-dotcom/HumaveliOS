@@ -163,3 +163,39 @@ for (const width of [375,768,1100,1440,1920]) {
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
   });
 }
+
+const onboardingFixture=[{id:1,employee_id:1,employee_name:'Synthetic new joiner',role_title:'Analyst',department:'Operations',mentor_name:'Synthetic mentor',experience_level:'Junior',status:'In Progress',progress:50,ai_summary:'Rule-based fixture',target_date_30:'2026-01-31',target_date_60:'2026-03-02',target_date_90:'2026-04-01',tasks:[{id:101,phase:'day_30',title:'Complete orientation',category:'General',due_day:7,is_completed:true},{id:102,phase:'day_60',title:'Review milestones',category:'General',due_day:60,is_completed:false}]}];
+for(const width of [375,768,1440]){
+  test('Onboarding V5 milestones '+width,async({page})=>{
+    await page.setViewportSize({width,height:900});
+    await loginFixture(page,'hr');
+    await page.route('**/api/onboarding',route=>route.fulfill({json:onboardingFixture}));
+    await page.route('**/api/employees/search',route=>route.fulfill({json:employeeFixture.slice(0,2)}));
+    await page.goto(base+'/app/onboarding');
+    await expect(page.getByRole('heading',{name:'30-60-90 Day Onboarding'})).toBeVisible();
+    await expect(page.locator('.ob-kpis .kpi-tile-value')).toHaveText(['1','1','0','1 / 2']);
+    await expect(page.getByRole('heading',{name:'Days 1–30 · Foundation'})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Days 61–90 · Ownership'})).toBeVisible();
+    await page.getByLabel('Filter onboarding tasks').selectOption('pending');
+    await expect(page.getByText('Complete orientation',{exact:true})).toHaveCount(0);
+    await expect(page.getByText('Review milestones',{exact:true})).toBeVisible();
+    await page.getByRole('button',{name:'Create onboarding plan'}).click();
+    const dialog=page.getByRole('dialog',{name:'Generate onboarding plan'});
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('select').first().locator('option')).toHaveCount(1);
+    await expect(dialog.locator('select').first()).toHaveValue('2');
+    await dialog.getByRole('button',{name:'Cancel'}).click();
+    await page.getByLabel('Search onboarding plans').fill('missing');
+    await expect(page.getByText('No matching plans')).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  });
+}
+test('Onboarding V5 employee retains own-task completion but no management controls',async({page})=>{
+  await loginFixture(page,'employee');
+  await page.route('**/api/onboarding',route=>route.fulfill({json:onboardingFixture}));
+  await page.goto(base+'/app/onboarding');
+  await expect(page.getByRole('heading',{name:'My onboarding plan'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Create onboarding plan'})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Remove Review milestones'})).toHaveCount(0);
+  await expect(page.getByRole('checkbox',{name:/Review milestones/})).toBeEnabled();
+});

@@ -2606,15 +2606,19 @@ def generate_ai_onboarding_plan(
     request: Request,
     db: Session = Depends(get_db),
 ):
-    """Generate or regenerate an AI-customized 30-60-90 day onboarding roadmap."""
+    """Create a personalized, rule-based roadmap without replacing existing tasks."""
     role = request.state.user.get("role")
     if role not in {"admin", "hr", "manager"}:
         raise HTTPException(status_code=403, detail="Only admins, HR, and managers can generate onboarding plans")
 
-    employee = db.query(Employee).filter(Employee.id == payload.employee_id).first()
+    employee = db.query(Employee).filter(Employee.id == payload.employee_id, Employee.deleted_at.is_(None)).with_for_update().first()
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
     ensure_manager_employee_access(request, employee.id, db, allow_self=True)
+
+    # Serialize plan creation for the same employee on PostgreSQL. Never reset existing history.
+    if db.query(OnboardingPlan.id).filter(OnboardingPlan.employee_id == employee.id).first():
+        raise HTTPException(status_code=409, detail="An onboarding plan already exists. Manage its tasks instead of replacing it.")
 
     # Target milestone dates based on employee joining date or current date
     base_date = employee.date_of_joining or datetime.utcnow()
@@ -2635,42 +2639,22 @@ def generate_ai_onboarding_plan(
         custom_notes=payload.custom_notes,
     )
 
-    # Check if plan already exists; update it or create new
-    existing_plan = db.query(OnboardingPlan).filter(OnboardingPlan.employee_id == employee.id).first()
-
-    if existing_plan:
-        existing_plan.role_title = employee.designation
-        existing_plan.department = employee.department
-        existing_plan.experience_level = payload.experience_level
-        existing_plan.mentor_name = payload.mentor_name or employee.manager
-        existing_plan.focus_areas = payload.focus_areas
-        existing_plan.ai_summary = ai_summary
-        existing_plan.target_date_30 = target_30
-        existing_plan.target_date_60 = target_60
-        existing_plan.target_date_90 = target_90
-        existing_plan.status = "In Progress"
-        existing_plan.progress = 0
-        plan = existing_plan
-
-        # Clear previous tasks for fresh AI generation
-        db.query(OnboardingTask).filter(OnboardingTask.plan_id == plan.id).delete()
-    else:
-        plan = OnboardingPlan(
-            employee_id=employee.id,
-            role_title=employee.designation,
-            department=employee.department,
-            experience_level=payload.experience_level,
-            mentor_name=payload.mentor_name or employee.manager,
-            focus_areas=payload.focus_areas,
-            ai_summary=ai_summary,
-            target_date_30=target_30,
-            target_date_60=target_60,
-            target_date_90=target_90,
-            status="In Progress",
-            progress=0,
-        )
-        db.add(plan)
-        db.flush()
+    plan = OnboardingPlan(
+        employee_id=employee.id,
+        role_title=employee.designation,
+        department=employee.department,
+        experience_level=payload.experience_level,
+        mentor_name=payload.mentor_name or employee.manager,
+        focus_areas=payload.focus_areas,
+        ai_summary=ai_summary,
+        target_date_30=target_30,
+        target_date_60=target_60,
+        target_date_90=target_90,
+        status="In Progress",
+        progress=0,
+    )
+    db.add(plan)
+    db.flush()
 
     # Insert generated tasks
     created_tasks = []

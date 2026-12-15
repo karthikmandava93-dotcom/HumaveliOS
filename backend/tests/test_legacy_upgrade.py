@@ -153,6 +153,17 @@ def test_upgrade_preserves_legacy_records_and_enables_friction(tmp_path):
     assert len(plans) == 1
     assert client.get("/onboarding?skip=1&limit=1").json() == []
     assert client.get("/onboarding?limit=1").json() == plans
+    # Existing tasks, completion and identifiers survive repeated generation requests.
+    emp_id = plans[0]["employee_id"]
+    task_resp = client.post(f"/onboarding/{emp_id}/tasks", json={"phase":"day_30","title":"Preserve completed task","category":"General","due_day":30})
+    assert task_resp.status_code == 200
+    task_id = task_resp.json()["id"]
+    assert client.patch(f"/onboarding/tasks/{task_id}",json={"is_completed":True}).status_code == 200
+    before = client.get("/onboarding").json()
+    assert before[0]["progress"] == 100
+    assert client.post("/onboarding/generate",json={"employee_id":emp_id}).status_code == 409
+    assert client.get("/onboarding").json() == before
+    assert employee_client.post("/onboarding/generate",json={"employee_id":emp_id}).status_code == 403
     admin_client = TestClient(app)
     assert admin_client.post("/auth/login",json={"email":"legacy-admin@example.com","password":password}).status_code == 200
     users = admin_client.get("/users").json()
@@ -218,6 +229,12 @@ def test_upgrade_preserves_legacy_records_and_enables_friction(tmp_path):
     assert full_hr["total_employees"] == 2
     assert full_hr["lifecycle"]["total_employees"] == 2
     assert full_hr["recruitment"]["total_candidates"] == 1
+    unrelated_id = next(row["id"] for row in client.get("/employees/search").json() if row["employee_id"] == "UNRELATED-001")
+    assert manager_client.post("/onboarding/generate",json={"employee_id":unrelated_id}).status_code == 403
+    new_plan = client.post("/onboarding/generate",json={"employee_id":unrelated_id})
+    assert new_plan.status_code == 200
+    assert new_plan.json()["tasks"]
+    assert client.post("/onboarding/generate",json={"employee_id":unrelated_id}).status_code == 409
     manager_client.close()
     admin_client.close()
     client.close()
