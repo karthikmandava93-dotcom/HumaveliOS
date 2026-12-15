@@ -34,16 +34,23 @@ def test_offboarding(tmp_path):
     assert a.post(root,json=payload).status_code==409
     assert x.get(path).status_code==404 and m.get(path).status_code==404
     def send(c,suffix,body):
-        v=a.get(path).json()["version"]
+        view=c.get(path)
+        v=view.json()["version"] if view.status_code==200 else a.get(path).json()["version"]
         return c.post(path+suffix,json={**body,"expected_version":v})
     assert send(a,"/decision",{"action":"Submit"}).status_code==409
+    before=o.get(path).json()
     assert send(o,"/feedback",{"body":"Synthetic confidential feedback"}).status_code==200
+    assert o.get(path).json()==before
+    assert send(a,"/feedback",{"body":"HR confidential note"}).status_code==200
+    assert o.get(path).json()==before
     assert "feedback" not in o.get(path).json()
     assert "separation_type" not in o.get(path).json()
     clear=a.get(path).json()["clearances"]
     cid=clear[0]["id"];cp="/clearances/"+str(cid)
     assert send(a,cp+"/assign",{"owner_id":ids["manager"]}).status_code==200
     scoped=m.get(path).json();assert len(scoped["clearances"])==1 and "feedback" not in scoped and "last_day" not in scoped
+    assert send(a,"/feedback",{"body":"Additional HR note"}).status_code==200
+    assert m.get(path).json()==scoped
     assert send(m,"/feedback",{"body":"Not authorized"}).status_code==403
     assert send(m,cp+"/confirm",{"status":"Not Applicable","evidence":"Synthetic"}).status_code==403
     assert send(o,cp+"/confirm",{"status":"Confirmed","evidence":"Synthetic"}).status_code==403
