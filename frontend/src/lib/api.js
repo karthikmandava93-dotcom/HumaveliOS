@@ -88,3 +88,13 @@ export async function apiRequest(path, { method = 'GET', body, auth = true, sign
 
   return data;
 }
+
+
+export async function downloadHRDocument(id,version){
+  const token=getStoredToken();
+  const response=await fetch(API_BASE+'/hr-documents/'+Number(id)+'/pdf?version='+Number(version),{headers:{Accept:'application/pdf',...(token?{Authorization:'Bearer '+token}:{})},credentials:'same-origin',cache:'no-store'});
+  if(!response.ok)throw new ApiError('Document download denied or unavailable',response.status,null);
+  if(!response.headers.get('content-type')?.includes('application/pdf'))throw new Error('Unexpected document format');
+  const url=URL.createObjectURL(await response.blob());
+  const link=document.createElement('a');link.href=url;link.download='hr-document-'+id+'-v'+version+'.pdf';document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
