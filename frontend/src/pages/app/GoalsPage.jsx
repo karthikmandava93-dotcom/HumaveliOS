@@ -140,7 +140,7 @@ export function GoalsPage() {
       if (search.trim()) goalParams.set('search', search.trim());
       if (cycle.trim()) goalParams.set('cycle', cycle.trim());
       if (priority) goalParams.set('priority', priority);
-      const summaryParams = new URLSearchParams();
+      const summaryParams = new URLSearchParams(goalParams);
       if (cycle.trim()) summaryParams.set('cycle', cycle.trim());
       if (canCreate && selectedEmployeeId !== 'All') {
         summaryParams.set('employee_id', selectedEmployeeId);
@@ -180,13 +180,20 @@ export function GoalsPage() {
   }, [loadData]);
 
   const loadIntelligence = useCallback(async()=>{
-    const query=cycle.trim()?'?cycle='+encodeURIComponent(cycle.trim()):'';
+    const params=new URLSearchParams();
+    if(cycle.trim())params.set('cycle',cycle.trim());
+    if(search.trim())params.set('search',search.trim());
+    if(priority)params.set('priority',priority);
+    if(statusFilter!=='All')params.set('status',statusFilter);
+    if(canCreate && selectedEmployeeId!=='All')params.set('employee_id',selectedEmployeeId);
+    const query=params.toString()?'?'+params.toString():'';
+    const alignmentQuery=cycle.trim()?'?cycle='+encodeURIComponent(cycle.trim()):'';
     setOkrError('');
     try {
-      const [insights,aligned]=await Promise.all([apiRequest('/goals/intelligence'+query),apiRequest('/goals/alignment'+query)]);
+      const [insights,aligned]=await Promise.all([apiRequest('/goals/intelligence'+query),apiRequest('/goals/alignment'+alignmentQuery)]);
       setIntelligence(insights);setAlignment(aligned);setOkrDraft({});
     } catch(err){setIntelligence(null);setAlignment(null);setOkrError(err.message || 'Unable to load alignment');}
-  },[cycle]);
+  },[cycle,search,priority,statusFilter,canCreate,selectedEmployeeId]);
   useEffect(()=>{if(['Overview','Analytics','Alignment'].includes(view)&&!archived)loadIntelligence();},[view,archived,loadIntelligence]);
   const saveOkr=async(path,body,method='POST')=>{
     setOkrBusy(true);setOkrError('');
@@ -291,7 +298,7 @@ export function GoalsPage() {
     setError('');
     setNotice('');
     try {
-      const updated = await apiRequest(`/goals/${selectedGoal.id}/status`, {
+      const updated = await apiRequest(`/goals/${selectedGoal.id}/status?expected_updated_at=${encodeURIComponent(selectedGoal.updated_at)}`, {
         method: 'PATCH',
         body: { status: draftStatus },
       });
@@ -450,7 +457,7 @@ export function GoalsPage() {
       {!loading && view==='Board' && <div className="goals-board">{GOAL_STATUSES.map(status=><section key={status} className="surface-card"><h3>{status}</h3>{goals.filter(g=>g.status===status).map(g=><button type="button" className="goals-board-card" key={g.id} onClick={()=>openGoalDetails(g)}><strong>{g.title}</strong><small>{resolveEmployeeLabel(g)} · {g.progress}%</small><progress max="100" value={g.progress}/></button>)}</section>)}</div>}
       {!loading && view==='Timeline' && <div className="goals-insights surface-card"><h2>Goal deadlines</h2>{[...goals].filter(g=>g.due_date).sort((a,b)=>a.due_date.localeCompare(b.due_date)).map(g=><div className="goals-metric" key={g.id}><button className="btn btn-ghost" onClick={()=>openGoalDetails(g)}>{g.title}</button><span>{formatDateValue(g.due_date)} {overdue(g)?'· Overdue':''}</span></div>)}</div>}
       {!archived && ['Overview','Analytics','Alignment'].includes(view) && okrError && <div role="alert" className="app-alert app-alert--error">{okrError}</div>}
-      {!archived && ['Overview','Analytics'].includes(view) && intelligence && <section className="goals-insights surface-card"><h2>Department intelligence</h2><small>Authorized goals in selected cycle; independent of table filters. Not employee ratings.</small>{intelligence.departments.map(d=><div className="goals-metric" key={d.department}><strong>{d.department}</strong><span>{d.completed}/{d.total} completed · {d.overdue} overdue · {d.due_soon} due within 7 days</span><progress max="100" value={d.average_progress}/><span>{d.average_progress}% progress</span></div>)}</section>}
+      {!archived && ['Overview','Analytics'].includes(view) && intelligence && <section className="goals-insights surface-card"><h2>Department intelligence</h2><small>Authorized active goals matching the current filters. Not employee ratings.</small>{intelligence.departments.map(d=><div className="goals-metric" key={d.department}><strong>{d.department}</strong><span>{d.completed}/{d.total} completed · {d.overdue} overdue · {d.due_soon} due within 7 days</span><progress max="100" value={d.average_progress}/><span>{d.average_progress}% progress</span></div>)}</section>}
       {!archived && view==='Alignment' && <section className="goals-insights surface-card"><h2>Objective alignment</h2><small>Measured outcomes are independent of manually recorded goal progress.</small>
       {alignment?.objectives.map(o=><div key={o.id} className="surface-card" style={{padding:12,marginLeft:o.parent_id?12:0}}><strong>{o.title}</strong><p>{o.department || 'Company'} · {o.cycle}{o.parent_id?' · Parent: '+(alignment.objectives.find(p=>p.id===o.parent_id)?.title || 'Objective'):''}</p>{alignment.key_results.filter(k=>k.objective_id===o.id).map(k=><div key={k.id} className="goals-metric"><span>{k.goal_title} · {k.metric}</span><progress max={k.target} value={Math.min(k.actual,k.target)}/><span>{k.actual} / {k.target}</span>{canEditGoal && <><input type="number" min="0" max="1000000000" aria-label={'Actual for '+k.metric} className="form-input" value={okrDraft[k.id]??k.actual} onChange={e=>setOkrDraft(p=>({...p,[k.id]:e.target.value}))}/><button disabled={okrBusy} className="btn btn-secondary btn-sm" onClick={()=>saveOkr('key-results/'+k.id,{actual:Number(okrDraft[k.id]??k.actual),expected_updated_at:k.updated_at},'PATCH')}>Save result</button></>}</div>)}</div>)}
       {alignment && !alignment.objectives.length && <p>No aligned objectives in this scope.</p>}
