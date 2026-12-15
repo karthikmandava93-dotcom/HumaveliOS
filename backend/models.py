@@ -749,3 +749,77 @@ class CompensationEvent(Base):
     action: Mapped[str] = mapped_column(String(32))
     target_id: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+# V11.4: each calculation is an immutable candidate snapshot, never a payment.
+class PayrollRun(Base):
+    __tablename__ = "payroll_runs"
+    __table_args__ = (UniqueConstraint("period_id","revision",name="uq_payroll_run_revision"),
+        CheckConstraint("revision >= 1",name="ck_payroll_run_revision"),
+        CheckConstraint("status IN ('Calculated','Blocked')",name="ck_payroll_run_status"))
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    period_id: Mapped[int] = mapped_column(ForeignKey("payroll_periods.id"), index=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    period_version: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16))
+    policy: Mapped[str] = mapped_column(String(50), default="FULL_MONTH_ONLY_V1")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+class PayrollEntry(Base):
+    __tablename__ = "payroll_entries"
+    __table_args__ = (UniqueConstraint("run_id","employee_id",name="uq_payroll_entry_employee"),
+        CheckConstraint("status IN ('Calculated','Blocked')",name="ck_payroll_entry_status"),
+        CheckConstraint("(status='Blocked' AND gross IS NULL AND deductions IS NULL AND employer IS NULL AND net IS NULL) OR (status='Calculated' AND gross IS NOT NULL AND deductions IS NOT NULL AND employer IS NOT NULL AND net IS NOT NULL AND gross >= 0 AND deductions >= 0 AND employer >= 0 AND net >= 0 AND net = gross-deductions)",name="ck_payroll_entry_totals"))
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("payroll_runs.id"), index=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"))
+    employee_code: Mapped[str] = mapped_column(String(50))
+    employee_name: Mapped[str] = mapped_column(String(150))
+    compensation_id: Mapped[int | None] = mapped_column(ForeignKey("employee_compensation.id"), nullable=True)
+    structure_id: Mapped[int | None] = mapped_column(ForeignKey("salary_structure_versions.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(16))
+    issue: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    gross: Mapped[Decimal | None] = mapped_column(Numeric(18,2), nullable=True)
+    deductions: Mapped[Decimal | None] = mapped_column(Numeric(18,2), nullable=True)
+    employer: Mapped[Decimal | None] = mapped_column(Numeric(18,2), nullable=True)
+    net: Mapped[Decimal | None] = mapped_column(Numeric(18,2), nullable=True)
+
+class PayrollEntryLine(Base):
+    __tablename__ = "payroll_entry_lines"
+    __table_args__ = (CheckConstraint("amount >= 0",name="ck_payroll_entry_line_amount"),
+        CheckConstraint("kind IN ('Earning','Deduction','EmployerContribution')",name="ck_payroll_entry_line_kind"),
+        CheckConstraint("source IN ('Structure','Adjustment')",name="ck_payroll_entry_line_source"))
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    entry_id: Mapped[int] = mapped_column(ForeignKey("payroll_entries.id"), index=True)
+    code: Mapped[str] = mapped_column(String(40))
+    name: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(24))
+    source: Mapped[str] = mapped_column(String(16))
+    amount: Mapped[Decimal] = mapped_column(Numeric(18,2))
+
+class PayrollAdjustment(Base):
+    __tablename__ = "payroll_adjustments"
+    __table_args__ = (UniqueConstraint("period_id","reference",name="uq_payroll_adjustment_reference"),
+        CheckConstraint("amount > 0 AND amount <= 9999999999.99",name="ck_payroll_adjustment_amount"),
+        CheckConstraint("kind IN ('Earning','Deduction')",name="ck_payroll_adjustment_kind"))
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    period_id: Mapped[int] = mapped_column(ForeignKey("payroll_periods.id"), index=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"))
+    reference: Mapped[str] = mapped_column(String(40))
+    kind: Mapped[str] = mapped_column(String(24))
+    category: Mapped[str] = mapped_column(String(24))
+    amount: Mapped[Decimal] = mapped_column(Numeric(12,2))
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    voided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+class PayrollRunEvent(Base):
+    __tablename__ = "payroll_run_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    period_id: Mapped[int] = mapped_column(ForeignKey("payroll_periods.id"), index=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    action: Mapped[str] = mapped_column(String(32))
+    target_id: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
