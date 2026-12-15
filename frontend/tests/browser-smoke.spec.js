@@ -989,3 +989,90 @@ test('V11.6 unlinked employee has no payslip access',async({page})=>{
   await expect(page.getByRole('heading',{name:'Restricted payroll access'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'My Payslips'})).toHaveCount(0);
 });
+
+
+// V11.7: synthetic register; genuine authorization and settlement tested separately by API CI.
+const paymentFixture=(id,name)=>({entry_id:id,employee_code:'PAY-'+id,employee_name:name,net:'25000.09',currency:'INR',status:'Unrecorded',record:null,allowed_actions:[],can_record:true});
+for(const width of [375,768,1440]){
+  test('V11.7 bulk payment register '+width,async({page})=>{
+    await page.setViewportSize({width,height:900});
+    await loginFixture(page,'hr');
+    let rows=[paymentFixture(7,'Synthetic worker A'),paymentFixture(8,'Synthetic worker B')],posts=0;
+    await page.route('**/api/payroll/**',route=>{
+      const path=new URL(route.request().url()).pathname;
+      if(path.endsWith('/disbursements/access'))return route.fulfill({json:{capabilities:['disbursement.read','disbursement.prepare']}});
+      if(path.endsWith('/payroll/access'))return route.fulfill({json:{capabilities:[],own_employee_id:null}});
+      if(path.endsWith('/disbursements/finalizations'))return route.fulfill({json:[{id:12,year:2026,month:12,revision:2}]});
+      if(path.endsWith('/finalizations/12/entries'))return route.fulfill({json:rows});
+      if(path.endsWith('/disbursements/bulk')){
+        expect(route.request().postDataJSON()).toEqual({records:[{finalization_id:12,entry_id:7,amount:'25000.09',method:'BankTransfer',reference:'SYN-A'},{finalization_id:12,entry_id:8,amount:'25000.09',method:'Cheque',reference:'SYN-B'}]});
+        posts++;
+        rows=rows.map((r,i)=>({...r,status:'Pending',can_record:false,record:{id:31+i,attempt:1,version:1,reference:i?'SYN-B':'SYN-A',payment_date:null}}));
+        return route.fulfill({status:201,json:{count:2,records:rows.map(r=>r.record)}});
+      }
+      return route.fulfill({json:[]});
+    });
+    await page.goto(base+'/app/payroll');
+    const panel=page.getByRole('region',{name:'Disbursement Centre'});
+    await panel.getByLabel('Finalized payroll for payments').selectOption('12');
+    await expect(panel.getByText('Synthetic worker A',{exact:true})).toBeVisible();
+    await expect(panel.getByText('₹50,000.18',{exact:true}).first()).toBeVisible();
+    await panel.getByRole('checkbox',{name:'Record payment'}).nth(0).check();
+    await panel.getByRole('checkbox',{name:'Record payment'}).nth(1).check();
+    await panel.getByLabel('External reference').nth(0).fill('SYN-A');
+    await panel.getByLabel('External reference').nth(1).fill('SYN-B');
+    await panel.getByLabel('Payment method').nth(1).selectOption('Cheque');
+    await panel.getByRole('button',{name:'Record selected payments (2)',exact:true}).click();
+    await panel.getByRole('button',{name:'Cancel action'}).click();
+    expect(posts).toBe(0);
+    await panel.getByRole('button',{name:'Record selected payments (2)',exact:true}).click();
+    await panel.getByRole('button',{name:'Confirm action'}).click();
+    await expect(panel.getByText('Payment evidence recorded.',{exact:true})).toBeVisible();
+    await expect(panel.getByText('Pending',{exact:true})).toHaveCount(2);
+    await expect(panel.getByRole('button',{name:'Mark Paid'})).toHaveCount(0);
+    expect(posts).toBe(1);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  });
+}
+test('V11.7 independent payment verification',async({page})=>{
+  await loginFixture(page,'hr');
+  let row={...paymentFixture(7,'Synthetic worker'),status:'Processing',can_record:false,allowed_actions:['Paid','Failed'],record:{id:31,attempt:1,version:2,reference:'SYN-A',payment_date:null}};
+  await page.route('**/api/payroll/**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/disbursements/access'))return route.fulfill({json:{capabilities:['disbursement.read','disbursement.approve']}});
+    if(path.endsWith('/payroll/access'))return route.fulfill({json:{capabilities:[],own_employee_id:null}});
+    if(path.endsWith('/disbursements/finalizations'))return route.fulfill({json:[{id:12,year:2026,month:12,revision:2}]});
+    if(path.endsWith('/finalizations/12/entries'))return route.fulfill({json:[row]});
+    if(path.endsWith('/disbursements/31/decision')){
+      expect(route.request().postDataJSON()).toEqual({expected_version:2,action:'Paid',payment_date:'2026-12-15'});
+      row={...row,status:'Paid',allowed_actions:[],record:{...row.record,version:3,payment_date:'2026-12-15'}};
+      return route.fulfill({json:row.record});
+    }
+    return route.fulfill({json:[]});
+  });
+  await page.goto(base+'/app/payroll');
+  const panel=page.getByRole('region',{name:'Disbursement Centre'});
+  await panel.getByLabel('Finalized payroll for payments').selectOption('12');
+  await panel.getByRole('button',{name:'Mark Paid'}).click();
+  await expect(panel.getByRole('button',{name:'Confirm action'})).toBeDisabled();
+  await panel.getByLabel('External payment date').fill('2026-12-15');
+  await panel.getByRole('button',{name:'Confirm action'}).click();
+  await expect(panel.getByText('Payment decision recorded.',{exact:true})).toBeVisible();
+  await expect(panel.getByText('Paid',{exact:true})).toBeVisible();
+  await expect(panel.getByRole('button',{name:'Mark Paid'})).toHaveCount(0);
+  await expect(panel.getByRole('checkbox')).toHaveCount(0);
+});
+test('V11.7 no payment register without explicit grants',async({page})=>{
+  await loginFixture(page,'hr');
+  let checked=false;
+  await page.route('**/api/payroll/**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/disbursements/access')){checked=true;return route.fulfill({json:{capabilities:[]}});}
+    if(path.includes('/disbursements/'))throw Error('Unauthorized payment register request');
+    if(path.endsWith('/payroll/access'))return route.fulfill({json:{capabilities:[],own_employee_id:null}});
+    return route.fulfill({json:[]});
+  });
+  await page.goto(base+'/app/payroll');
+  await expect.poll(()=>checked).toBe(true);
+  await expect(page.getByRole('region',{name:'Disbursement Centre'})).toHaveCount(0);
+});
