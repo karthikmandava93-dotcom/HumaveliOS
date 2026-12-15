@@ -230,6 +230,64 @@ def test_postgres_operations(tmp_path):
         assert db.query(PayrollRunEvent).count()==count+2
         assert db.query(PayrollEntry).count()>0 and db.query(PayrollEntryLine).count()>0
     print("V11.4 PostgreSQL payroll race, rollback, exact amounts and snapshot preservation verified")
+    # V11.5: fully configured payroll for a subsequent period.
+    from models import PayrollApproval, PayrollApprovalEvent, PayrollFinalization, PayrollPeriod, EmployeeLifecycle
+    gov="/payroll/governance"
+    future=(after+timedelta(days=32)).replace(day=1)
+    with SessionLocal() as db:
+        for name,caps in (("author",("run.approve","run.finalize")),("reviewer",("run.approve","run.finalize")),("admin",("period.read","compensation.read","run.finalize","audit.read"))):
+            for cap in caps:db.add(PayrollAccessGrant(user_id=ids[name],capability=cap,granted_by=ids["admin"]))
+        db.commit()
+    # Configure every employee that remains eligible, including any historical fixture
+    # whose lifecycle date does not match the future period.
+    from payroll_processing_router import candidates
+    gp=post(a,"/payroll/periods",{"year":future.year,"month":future.month},201)
+    with SessionLocal() as db:
+        eligible=[(e.id,issue) for e,issue in candidates(db,db.get(PayrollPeriod,gp["id"]))]
+        assert all(issue is None for _,issue in eligible),eligible
+        configured={e.employee_id for e in db.query(EmployeeCompensation)}
+    for eid,_ in eligible:
+        if eid not in configured:
+            post(a,salary+"/employees/"+str(eid)+"/history",{"structure_id":v2["id"],"effective_from":future.isoformat()},201)
+    gr=post(a,processing+"/runs",{"period_id":gp["id"],"expected_revision":0},201)
+    assert gr["status"]=="Calculated" and gr["blocked_count"]==0 and gr["calculated_count"]>0
+    assert gr["net"]==str((__import__("decimal").Decimal("25000.09")*gr["calculated_count"]).quantize(__import__("decimal").Decimal("0.01")))
+    a2=login("author")
+    sub={"run_id":gr["id"],"expected_revision":gr["revision"]}
+    assert race(gov+"/submit",sub,a,a2)==[201,409]
+    approval=a.get(gov+"/queue").json()["approvals"][0]
+    gpath=gov+"/approvals/"+str(approval["id"])
+    assert a.post(gpath+"/decision",json={"expected_version":1,"action":"Review"}).status_code==403
+    assert o.get(gpath+"/entries").status_code==403
+    assert b.get(gpath+"/history").status_code==403
+    original=b.get(gpath+"/entries").json()
+    assert race(gpath+"/decision",{"expected_version":1,"action":"Review"},b,b2)==[200,409]
+    assert race(gpath+"/decision",{"expected_version":2,"action":"Approve"},b,b2)==[200,409]
+    assert b.post(gpath+"/decision",json={"expected_version":3,"action":"Finalize"}).status_code==403
+    assert a.post(gpath+"/decision",json={"expected_version":3,"action":"Finalize"}).status_code==403
+    assert b.post("/payroll/periods/"+str(gp["id"])+"/lock",json={"expected_version":1}).status_code==409
+    def fail_finalize(mapper,connection,target):
+        if target.action=="PAYROLL_GOV_FINALIZE":raise RuntimeError("synthetic PG governance rollback")
+    event.listen(AuditLog,"before_insert",fail_finalize)
+    try:
+        with pytest.raises(RuntimeError,match="synthetic PG governance rollback"):
+            admin.post(gpath+"/decision",json={"expected_version":3,"action":"Finalize"})
+    finally:event.remove(AuditLog,"before_insert",fail_finalize)
+    with SessionLocal() as db:
+        assert db.query(PayrollFinalization).count()==0
+        assert db.get(PayrollPeriod,gp["id"]).status=="Open"
+        assert db.get(PayrollApproval,approval["id"]).version==3
+    admin2=login("admin")
+    assert race(gpath+"/decision",{"expected_version":3,"action":"Finalize"},admin,admin2)==[200,409]
+    assert b.get(gpath+"/entries").json()==original
+    assert [e["action"] for e in admin.get(gpath+"/history").json()]==["Submit","Review","Approve","Finalize"]
+    with SessionLocal() as db:
+        seal=db.query(PayrollFinalization).one()
+        assert seal.run_id==gr["id"] and seal.finalized_by==ids["admin"]
+        assert db.get(PayrollPeriod,gp["id"]).status=="Locked"
+        assert db.query(PayrollApprovalEvent).count()==4
+    a2.close();admin2.close()
+    print("V11.5 PostgreSQL concurrent governance, independent finalization and atomic rollback verified")
     # Prove repeatable-read behavior with a concurrent commit on a separate connection.
     with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
         with conn.begin():
