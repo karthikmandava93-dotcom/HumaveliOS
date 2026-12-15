@@ -344,6 +344,44 @@ def test_postgres_operations(tmp_path):
         assert db.query(PayrollPayslipEvent).count()==4
     a3.close();admin3.close()
     print("V11.6 PostgreSQL concurrent payslip generation, publication, rollback, ownership and PDF integrity verified")
+    # V11.7: competing external payment evidence and independent review.
+    from models import PayrollDisbursement, PayrollDisbursementGrant, PayrollDisbursementEvent
+    pay="/payroll/disbursements"
+    with SessionLocal() as db:
+        for name,caps in (("author",("disbursement.read","disbursement.prepare","disbursement.approve")),("reviewer",("disbursement.read","disbursement.approve"))):
+            for cap in caps:
+                db.add(PayrollDisbursementGrant(user_id=ids[name],capability=cap,granted_by=ids["admin"]))
+        payment_entry=db.query(PayrollEntry).filter_by(run_id=gr["id"],employee_id=worker).one().id
+        db.commit()
+    evidence={"finalization_id":seal_id,"entry_id":payment_entry,"amount":"25000.09","method":"BankTransfer","reference":"SYN-PG-PAY-1"}
+    assert admin.get(pay).status_code==403
+    assert x.get(pay).status_code==403
+    a4=login("author")
+    b4=login("reviewer")
+    fail_payslip("DISBURSEMENT_RECORDED",lambda:a.post(pay,json=evidence))
+    assert a.get(pay).json()==[]
+    assert race(pay,evidence,a,a4)==[201,409]
+    row=a.get(pay).json()[0]
+    dp=pay+"/"+str(row["id"])+"/decision"
+    assert a.post(dp,json={"expected_version":1,"action":"Processing"}).status_code==403
+    assert race(dp,{"expected_version":1,"action":"Processing"},b,b4)==[200,409]
+    fail_payslip("DISBURSEMENT_FAILED",lambda:b.post(dp,json={"expected_version":2,"action":"Failed"}))
+    assert a.get(pay).json()[0]["status"]=="Processing"
+    assert race(dp,{"expected_version":2,"action":"Failed"},b,b4)==[200,409]
+    retry={**evidence,"reference":"SYN-PG-PAY-2"}
+    assert race(pay,retry,a,a4)==[201,409]
+    record=a.get(pay).json()[0]
+    assert record["attempt"]==2
+    rp=pay+"/"+str(record["id"])+"/decision"
+    assert race(rp,{"expected_version":1,"action":"Paid","payment_date":date.today().isoformat()},b,b4)==[200,409]
+    assert a.post(pay,json={**evidence,"reference":"SYN-PG-PAY-3"}).status_code==409
+    with SessionLocal() as db:
+        assert db.query(PayrollDisbursement).count()==2
+        assert db.query(PayrollDisbursement).filter_by(status="Paid",active_slot=1).count()==1
+        assert db.query(PayrollDisbursementEvent).count()==5
+        assert db.query(PayrollPayslip).one().pdf_bytes==pdf_bytes
+    a4.close();b4.close()
+    print("V11.7 PostgreSQL competing payment records, review, retry and atomic audit rollback verified")
     # Prove repeatable-read behavior with a concurrent commit on a separate connection.
     with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
         with conn.begin():
