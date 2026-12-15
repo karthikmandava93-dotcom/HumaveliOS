@@ -16,7 +16,7 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
 
 from database import get_db
 from hr_operations_router import principal
-from models import HRDocumentTemplate, HRDocument, HRDocumentVersion, HRDocumentEvent, Employee, AuditLog
+from models import HRDocumentTemplate, HRDocument, HRDocumentVersion, HRDocumentProvenance, HRDocumentEvent, Employee, AuditLog
 
 router = APIRouter(prefix="/hr-documents", tags=["Document Centre"])
 KINDS = ("Offer Letter","Appointment Letter","Experience Certificate","Relieving Letter","Internship Certificate","Employment Verification")
@@ -106,8 +106,10 @@ def render(db,payload):
     if len(data)>512000: raise HTTPException(422,"Generated document exceeds size limit")
     return t,body,data
 
-def version(db,p,d,body,data):
-    db.add(HRDocumentVersion(document_id=d.id,version=d.version,rendered_body=body,pdf_bytes=data,sha256=sha256(data).hexdigest(),created_by=p.user_id))
+def version(db,p,d,body,data,t):
+    v=HRDocumentVersion(document_id=d.id,version=d.version,rendered_body=body,pdf_bytes=data,sha256=sha256(data).hexdigest(),created_by=p.user_id)
+    db.add(v);db.flush()
+    db.add(HRDocumentProvenance(version_id=v.id,template_id=t.id,template_version=t.version,template_sha256=sha256(t.body.encode("utf-8")).hexdigest()))
 
 def shape(d):
     return {k:getattr(d,k) for k in ("id","employee_id","template_id","title","status","version","created_at","created_by")}
@@ -158,7 +160,7 @@ def create(payload:DraftInput,request:Request,db:Session=Depends(get_db)):
     t,body,data=render(db,payload)
     d=HRDocument(employee_id=payload.employee_id,template_id=t.id,title=t.name,status="Draft",version=1,created_by=p.user_id)
     db.add(d);db.flush()
-    version(db,p,d,body,data);event(db,p,d,"CREATED")
+    version(db,p,d,body,data,t);event(db,p,d,"CREATED")
     db.commit();db.refresh(d)
     return shape(d)
 
@@ -169,7 +171,10 @@ def detail(id:int,request:Request,db:Session=Depends(get_db)):
     if p.role!="hr": vq=vq.filter_by(version=d.version)
     versions=vq.order_by(HRDocumentVersion.version.desc()).all()
     events=db.query(HRDocumentEvent).filter_by(document_id=d.id).order_by(HRDocumentEvent.id).all() if p.role=="hr" else []
-    return {**shape(d),"versions":[{"version":v.version,"sha256":v.sha256,"created_at":v.created_at,**({"rendered_body":v.rendered_body} if p.role=="hr" else {})} for v in versions],"events":[{"action":e.action,"version":e.version,"reason":e.reason,"created_at":e.created_at} for e in events]}
+    provenance={}
+    if p.role=="hr":
+        provenance={v.version_id:{"template_id":v.template_id,"template_version":v.template_version,"template_sha256":v.template_sha256} for v in db.query(HRDocumentProvenance).filter(HRDocumentProvenance.version_id.in_([v.id for v in versions])).all()}
+    return {**shape(d),"versions":[{"version":v.version,"sha256":v.sha256,"created_at":v.created_at,**({"rendered_body":v.rendered_body,"template_provenance":provenance.get(v.id)} if p.role=="hr" else {})} for v in versions],"events":[{"action":e.action,"version":e.version,"reason":e.reason,"created_at":e.created_at} for e in events]}
 
 @router.post("/{id}/revise")
 def revise(id:int,payload:RevisionInput,request:Request,db:Session=Depends(get_db)):
@@ -178,7 +183,7 @@ def revise(id:int,payload:RevisionInput,request:Request,db:Session=Depends(get_d
     if payload.employee_id!=d.employee_id: raise HTTPException(400,"Document employee cannot change")
     t,body,data=render(db,payload)
     d.template_id=t.id;d.title=t.name;d.version+=1;d.created_by=p.user_id
-    version(db,p,d,body,data);event(db,p,d,"REVISED")
+    version(db,p,d,body,data,t);event(db,p,d,"REVISED")
     db.commit();db.refresh(d)
     return shape(d)
 
