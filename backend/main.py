@@ -4503,12 +4503,20 @@ def get_candidates(
     stage: Optional[str] = Query(default=None),
     search: Optional[str] = Query(default=None),
     archived: bool = Query(default=False),
+    department: Optional[str] = Query(default=None),
+    role: Optional[str] = Query(default=None),
+    source: Optional[str] = Query(default=None),
+    recruiter: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
 ):
     query = db.query(Candidate).filter(Candidate.deleted_at.is_not(None) if archived else Candidate.deleted_at.is_(None))
 
     if stage and stage != "All":
         query = query.filter(Candidate.stage == stage)
+
+    for column, value in ((Candidate.department, department), (Candidate.role, role), (Candidate.source, source), (Candidate.recruiter, recruiter)):
+        if value and value.strip():
+            query = query.filter(column.ilike(value.strip()))
 
     if search:
         pattern = f"%{search}%"
@@ -4519,6 +4527,7 @@ def get_candidates(
             | (Candidate.role.ilike(pattern))
             | (Candidate.department.ilike(pattern))
             | (Candidate.source.ilike(pattern))
+            | (Candidate.recruiter.ilike(pattern))
         )
 
     return query.order_by(Candidate.id.desc()).offset(skip).limit(limit).all()
@@ -4664,10 +4673,15 @@ def import_candidates(
 
 
 @app.put("/candidates/{candidate_id}", response_model=CandidateResponse)
-def update_candidate(candidate_id: int, candidate_data: CandidateCreate, request: Request, db: Session = Depends(get_db)):
+def update_candidate(candidate_id: int, candidate_data: CandidateCreate, request: Request, db: Session = Depends(get_db), expected_updated_at: Optional[datetime] = Query(default=None)):
     candidate = db.query(Candidate).filter(Candidate.id == candidate_id, Candidate.deleted_at.is_(None)).first()
     if not candidate:
         raise HTTPException(status_code=404, detail="Candidate not found")
+
+    if expected_updated_at is not None and candidate.updated_at != expected_updated_at:
+        raise HTTPException(status_code=409, detail="Candidate changed; reopen the profile before editing")
+    if not all(value.strip() for value in (candidate_data.candidate_id, candidate_data.full_name, candidate_data.role, candidate_data.department)):
+        raise HTTPException(status_code=400, detail="Candidate ID, name, role and department are required")
 
     if candidate_data.stage not in RECRUITMENT_STAGES:
         raise HTTPException(status_code=400, detail=f"Stage must be one of: {', '.join(RECRUITMENT_STAGES)}")
@@ -4712,7 +4726,7 @@ def update_candidate(candidate_id: int, candidate_data: CandidateCreate, request
 
 @app.delete("/candidates/{candidate_id}")
 def delete_candidate(candidate_id: int, request: Request, db: Session = Depends(get_db)):
-    candidate = db.query(Candidate).filter(Candidate.id == candidate_id).first()
+    candidate = db.query(Candidate).filter(Candidate.id == candidate_id, Candidate.deleted_at.is_(None)).first()
     if not candidate:
         raise HTTPException(status_code=404, detail="Candidate not found")
     deleted_name = candidate.full_name
@@ -4750,6 +4764,8 @@ def update_candidate_stage(candidate_id: int, request: Request, stage: str = Que
     candidate = db.query(Candidate).filter(Candidate.id == candidate_id, Candidate.deleted_at.is_(None)).first()
     if not candidate:
         raise HTTPException(status_code=404, detail="Candidate not found")
+    if stage == "Hired" and not candidate.hired_date and candidate.applied_date.date() > date.today():
+        raise HTTPException(status_code=400, detail="Hired date cannot be before applied date")
     previous = candidate.stage
     candidate.stage = stage
     if stage == "Hired" and not candidate.hired_date:
