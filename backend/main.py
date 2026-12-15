@@ -1445,12 +1445,10 @@ def serialize_goal(goal: PerformanceGoal, db: Session) -> PerformanceGoalRespons
     return serialize_goals([goal], db)[0]
 
 
-def get_goal_or_404(goal_id: int, db: Session) -> PerformanceGoal:
-    goal = (
-        db.query(PerformanceGoal)
-        .filter(PerformanceGoal.id == goal_id)
-        .first()
-    )
+def get_goal_or_404(goal_id: int, db: Session, *, archived: bool = False, lock: bool = False) -> PerformanceGoal:
+    query = db.query(PerformanceGoal).filter(PerformanceGoal.id == goal_id)
+    query = query.filter(PerformanceGoal.deleted_at.is_not(None) if archived else PerformanceGoal.deleted_at.is_(None))
+    goal = (query.with_for_update() if lock else query).first()
 
     if not goal:
         raise HTTPException(
@@ -1470,14 +1468,19 @@ def get_goals(
     employee_id: Optional[int] = Query(default=None),
     cycle: Optional[str] = Query(default=None),
     status: Optional[str] = Query(default=None),
+    archived: bool = Query(default=False),
+    priority: Optional[str] = Query(default=None),
+    search: Optional[str] = Query(default=None, max_length=200),
     db: Session = Depends(get_db),
     skip: int = Query(default=0, ge=0),
     limit: Optional[int] = Query(default=None, ge=1, le=500),
 ):
     role = request.state.user.get("role")
 
+    if archived and role == 'employee':
+        raise HTTPException(status_code=403, detail='Archive access denied')
     query = (
-        db.query(PerformanceGoal)
+        db.query(PerformanceGoal).filter(PerformanceGoal.deleted_at.is_not(None) if archived else PerformanceGoal.deleted_at.is_(None))
         .order_by(
             PerformanceGoal.created_at.desc(),
             PerformanceGoal.id.desc(),
@@ -1525,6 +1528,10 @@ def get_goals(
             PerformanceGoal.status == status
         )
 
+    if priority:
+        query = query.filter(PerformanceGoal.priority == priority)
+    if search:
+        query = query.filter(PerformanceGoal.title.ilike('%' + search.strip() + '%'))
     return serialize_goals(_apply_optional_page(query, skip, limit).all(), db)
 
 
@@ -1537,7 +1544,7 @@ def get_goals_summary(
 ):
     role = request.state.user.get("role")
 
-    query = db.query(PerformanceGoal)
+    query = db.query(PerformanceGoal).filter(PerformanceGoal.deleted_at.is_(None))
 
     if role == "employee":
         linked_employee_id = get_linked_employee_id(request, db)
@@ -1586,6 +1593,8 @@ def get_goals_summary(
     goals = query.all()
 
     total = len(goals)
+    today = datetime.utcnow().date()
+    overdue = sum(1 for goal in goals if goal.due_date and goal.due_date.date() < today and goal.status != 'Completed')
     completed = sum(
         1 for goal in goals
         if goal.status == "Completed"
@@ -1617,6 +1626,7 @@ def get_goals_summary(
     )
 
     return {
+        "overdue_goals": overdue,
         "total_goals": total,
         "completed_goals": completed,
         "in_progress_goals": in_progress,
@@ -1773,6 +1783,7 @@ def update_goal(
     goal_data: PerformanceGoalUpdate,
     request: Request,
     db: Session = Depends(get_db),
+    expected_updated_at: Optional[datetime] = Query(default=None),
 ):
     role = request.state.user.get("role")
     if role not in {"admin", "hr", "manager"}:
@@ -1781,9 +1792,11 @@ def update_goal(
             detail="Only administrators, HR and managers can update goals",
         )
 
-    goal = get_goal_or_404(goal_id, db)
+    goal = get_goal_or_404(goal_id, db, lock=True)
     ensure_manager_employee_access(request, goal.employee_id, db, allow_self=True)
 
+    if expected_updated_at is not None and goal.updated_at != expected_updated_at:
+        raise HTTPException(status_code=409, detail='Goal changed. Refresh before saving.')
     employee_id_for_access = goal.employee_id
     previous_status = goal.status
 
@@ -1866,6 +1879,8 @@ def update_goal(
             else None
         )
 
+    if any(updates.get(k, 0) is None for k in ("progress", "status", "priority") if k in updates):
+        raise HTTPException(status_code=400, detail="Progress, status and priority cannot be null")
     if "progress" in updates:
         goal.progress = updates["progress"]
 
@@ -2012,13 +2027,13 @@ def delete_goal(
     deleted_title = goal.title
     deleted_employee_id = goal.employee_id
 
-    db.delete(goal)
+    goal.deleted_at = datetime.utcnow()
     db.commit()
 
     log_audit(
         db,
         request,
-        "GOAL_DELETED",
+        "GOAL_ARCHIVED",
         "Performance & Goals",
         target_type="PerformanceGoal",
         target_id=goal_id,
@@ -2029,12 +2044,25 @@ def delete_goal(
     )
 
     return {
-        "message": "Performance goal deleted successfully",
+        "message": "Performance goal archived successfully",
         "goal_id": goal_id,
     }
 
 
 # ============================================================
+@app.post("/goals/{goal_id}/restore", response_model=PerformanceGoalResponse)
+def restore_goal(goal_id: int, request: Request, db: Session = Depends(get_db)):
+    if request.state.user.get("role") not in {"admin", "hr", "manager"}:
+        raise HTTPException(status_code=403, detail="Goal restoration denied")
+    goal = get_goal_or_404(goal_id, db, archived=True, lock=True)
+    ensure_manager_employee_access(request, goal.employee_id, db, allow_self=True)
+    goal.deleted_at = None
+    db.commit()
+    db.refresh(goal)
+    log_audit(db, request, "GOAL_RESTORED", "Performance & Goals", target_type="PerformanceGoal", target_id=goal.id)
+    return serialize_goal(goal, db)
+
+
 # AI-GENERATED HYPER-PERSONALIZED ONBOARDING
 # ============================================================
 
@@ -3323,7 +3351,7 @@ def _manager_owns_friction_finding(finding_id: str, direct_report_ids: set[int],
         plan = db.query(OnboardingPlan).filter(OnboardingPlan.id == task.plan_id).first()
         return bool(plan and plan.employee_id in direct_report_ids)
     if kind == "performance_goal":
-        goal = db.query(PerformanceGoal).filter(PerformanceGoal.id == rec_id).first()
+        goal = db.query(PerformanceGoal).filter(PerformanceGoal.id == rec_id, PerformanceGoal.deleted_at.is_(None)).first()
         return bool(goal and goal.employee_id in direct_report_ids)
     return False
 
