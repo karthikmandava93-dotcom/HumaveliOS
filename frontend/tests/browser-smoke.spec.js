@@ -199,3 +199,43 @@ test('Onboarding V5 employee retains own-task completion but no management contr
   await expect(page.getByRole('button',{name:'Remove Review milestones'})).toHaveCount(0);
   await expect(page.getByRole('checkbox',{name:/Review milestones/})).toBeEnabled();
 });
+
+for (const width of [375, 1440]) {
+  test('Recruitment V6 candidate views and archive '+width, async ({page}) => {
+    await page.setViewportSize({width,height:900});
+    await loginFixture(page,'hr');
+    let archived=false;
+    const candidate={id:1,candidate_id:'SYN-ATS-1',full_name:'Synthetic candidate',email:'candidate@example.com',role:'Analyst',department:'Operations',source:'Direct',stage:'Applied',applied_date:'2026-12-01',updated_at:'2026-12-01T00:00:00',notes:'Synthetic notes'};
+    await page.route('**/api/candidates**', async route=>{
+      const url=new URL(route.request().url());
+      const method=route.request().method();
+      if(method==='DELETE') archived=true;
+      if(method==='POST' && url.pathname.endsWith('/restore')) archived=false;
+      if(method==='PATCH') candidate.stage=url.searchParams.get('stage');
+      await route.fulfill({json:method==='GET' ? (archived===(url.searchParams.get('archived')==='true') ? [candidate] : []) : candidate});
+    });
+    await page.route('**/api/recruitment/summary',route=>route.fulfill({json:{total_candidates:1,open_pipeline:1,hired_candidates:0,hire_conversion_rate:0,stage_breakdown:{Applied:1}}}));
+    await page.goto(base+'/app/recruitment');
+    await expect(page.getByRole('heading',{name:'Recruitment & ATS'})).toBeVisible();
+    await page.getByRole('button',{name:'Pipeline',exact:true}).click();
+    await page.getByRole('button',{name:'Synthetic candidate',exact:true}).click();
+    await expect(page.getByRole('dialog',{name:'Candidate 360'})).toBeVisible();
+    await expect(page.getByText('Synthetic notes')).toBeVisible();
+    await page.getByRole('button',{name:'Close',exact:true}).click();
+    await page.getByRole('button',{name:'Table',exact:true}).click();
+    page.once('dialog',d=>d.accept());
+    await page.getByTitle('Archive',{exact:true}).click();
+    await expect(page.getByText('No candidates recorded')).toBeVisible();
+    await page.getByRole('button',{name:'Archived candidates'}).click();
+    await page.getByRole('button',{name:'Restore',exact:true}).click();
+    await expect(page.getByText('No candidates recorded')).toBeVisible();
+    await page.getByRole('button',{name:'Show active'}).click();
+    await expect(page.getByRole('button',{name:'Synthetic candidate',exact:true})).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  });
+}
+test('Recruitment V6 direct manager access denied',async({page})=>{
+  await loginFixture(page,'manager');
+  await page.goto(base+'/app/recruitment');
+  await expect(page.getByRole('heading',{name:'Access restricted'})).toBeVisible();
+});
