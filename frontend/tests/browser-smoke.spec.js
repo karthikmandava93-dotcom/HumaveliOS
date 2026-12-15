@@ -360,3 +360,23 @@ test('V10.3 HR assignment, resolution and confidential comment controls',async({
   await page.getByRole('button',{name:'Apply filters'}).click();
   await expect(page.getByText('No requests in your scope.')).toBeVisible();
 });
+
+for(const width of [375,1440]){
+  test('V10.4 employee scoped document centre '+width,async({page})=>{
+    await page.setViewportSize({width,height:900});
+    await loginFixture(page,'employee');
+    const doc={id:92,title:'Experience Certificate',employee_id:1,status:'Issued',version:2,template_id:1};
+    await page.route('**/api/hr-documents**',async route=>{
+      const p=new URL(route.request().url()).pathname;
+      return route.fulfill({json:p.endsWith('/92')?{...doc,versions:[{version:2,sha256:'a'.repeat(64)}],events:[]}:[doc]});
+    });
+    await page.goto(base+'/app/hr-operations');
+    await page.getByRole('button',{name:'Document Centre',exact:true}).click();
+    const panel=page.getByRole('region',{name:'Document Centre'});
+    await panel.getByRole('button',{name:/Experience Certificate/}).click();
+    await expect(panel.getByRole('button',{name:'Download PDF',exact:true})).toBeVisible();
+    await expect(panel.getByRole('button',{name:'Approve and issue'})).toHaveCount(0);
+    await expect(panel.getByRole('heading',{name:'Template library'})).toHaveCount(0);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  });
+}
