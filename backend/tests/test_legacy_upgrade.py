@@ -73,7 +73,7 @@ def test_upgrade_preserves_legacy_records_and_enables_friction(tmp_path):
     assert before["status"] == "migration_required", before
     assert "users.token_version" in before["additive_columns_required"]
     assert "friction_signals" in before["new_tables_required"]
-    assert {"hr_requests", "hr_request_events"} <= set(before["new_tables_required"])
+    assert {"hr_requests", "hr_request_events", "hr_request_comments"} <= set(before["new_tables_required"])
     assert before["unexpected_missing_columns"] == []
     for _ in range(2):
         upgrade()
