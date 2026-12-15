@@ -80,3 +80,38 @@ def test_work_lifecycle(tmp_path):
         assert db.query(HRWorkEvent).filter_by(item_id=aid).count()==3
     assert o.get(root+"/summary").json()["overdue"]==1
     assert x.get(root+"/summary").json()["active"]==0
+
+
+    # Explicit self-approval prohibition, immutable workflow version, and deadline edges.
+    self_w=a.post(root+"/workflows",json={"name":"Self review","approver_ids":[ids["author"]]})
+    assert self_w.status_code==201
+    assert a.post(root+"/items",json={**approval,"workflow_id":self_w.json()["id"],"prerequisites":[]}).status_code==403
+    assert a.post(root+"/items",json={**task,"due_at":"2099-01-01T00:00:00"}).status_code==422
+    from hr_work_router import timing
+    from types import SimpleNamespace
+    fixed=datetime(2026,12,15,12)
+    for state in ("Pending","In Progress"):
+        for seconds,expected in [(86401,"on_track"),(86400,"due_soon"),(1,"due_soon"),(0,"overdue"),(-1,"overdue")]:
+            assert timing(SimpleNamespace(status=state,due_at=fixed+timedelta(seconds=seconds)),now=fixed)==expected
+    for state in ("Approved","Rejected","Completed","Cancelled"):
+        assert timing(SimpleNamespace(status=state,due_at=fixed-timedelta(seconds=1)),now=fixed)=="inactive"
+    # Rejected or cancelled prerequisites never unlock a dependent task.
+    rejected_id=second.json()["id"]
+    dependent=a.post(root+"/items",json={**task,"prerequisites":[rejected_id]})
+    assert dependent.status_code==201 and dependent.json()["blocked"]
+    dp=root+"/items/"+str(dependent.json()["id"])
+    assert decide(o,dp,"Start",1).status_code==403
+    assert decide(a,dp,"Cancel",1).status_code==200
+    assert decide(o,dp,"Start",2).status_code==409
+    # A reviewer losing their role cannot reject or approve a previously assigned item.
+    pending=a.post(root+"/items",json={**approval,"prerequisites":[]})
+    assert pending.status_code==201
+    pp=root+"/items/"+str(pending.json()["id"])
+    with SessionLocal() as db:
+        reviewer=db.get(User,ids["reviewer"]);reviewer.role="employee";db.commit()
+    downgraded=TestClient(app)
+    assert downgraded.post("/auth/login",json={"email":"work-reviewer@example.com","password":password}).status_code==200
+    assert not set(downgraded.get(pp).json()["actions"]) & {"Approve","Reject"}
+    assert decide(downgraded,pp,"Reject",1).status_code==403
+    assert decide(downgraded,pp,"Approve",1).status_code==403
+    assert a.get(pp).json()["version"]==1
