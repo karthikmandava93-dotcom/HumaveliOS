@@ -87,16 +87,30 @@ def test_postgres_operations(tmp_path):
     analytics=a.get("/hr-operations-intelligence").json()
     assert analytics["offboarding"]["ready"]==1 and analytics["work"]["approval_turnaround"]["samples"]==1
     assert "PRIVATE_" not in str(analytics)
-    post(a,cp+"/decision",{"expected_version":a.get(cp).json()["version"],"action":"Submit"})
+    creator_client=a if a.get(cp).json()["created_by"]==ids["author"] else b
+    post(creator_client,cp+"/decision",{"expected_version":a.get(cp).json()["version"],"action":"Submit"})
     v=a.get(cp).json()["version"]
-    def fail(*args):raise RuntimeError("synthetic rollback")
+    # The concurrent case creator is nondeterministic. Choose the other HR
+    # account for completion, otherwise the self-review guard prevents injection.
+    reviewer="reviewer" if a.get(cp).json()["created_by"]==ids["author"] else "author"
+    # Submission must also be by someone other than the final reviewer.
+    # See submission actor selection above.
+    final_client=b if reviewer=="reviewer" else a
+    final_peer=login(reviewer)
+    injected=[]
+    def fail(mapper,connection,target):
+        if target.action=="HR_EXIT_COMPLETE":
+            injected.append(True)
+            raise RuntimeError("synthetic rollback")
     event.listen(AuditLog,"before_insert",fail)
     try:
         with pytest.raises(RuntimeError,match="synthetic rollback"):
-            b.post(cp+"/decision",json={"expected_version":v,"action":"Complete"})
+            final_client.post(cp+"/decision",json={"expected_version":v,"action":"Complete"})
     finally:event.remove(AuditLog,"before_insert",fail)
+    assert injected==[True]
     assert a.get(cp).json()["version"]==v and a.get(cp).json()["status"]=="Review"
-    assert race(cp+"/decision",{"expected_version":v,"action":"Complete"},b,b2)==[200,409]
+    assert race(cp+"/decision",{"expected_version":v,"action":"Complete"},final_client,final_peer)==[200,409]
+    final_peer.close()
     with SessionLocal() as db:
         assert db.query(HROperationEvent).filter_by(request_id=h["id"],action="TRANSITION").count()==1
         assert db.query(HRWorkEvent).filter_by(item_id=item["id"],action="APPROVE").count()==1
