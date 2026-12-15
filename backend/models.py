@@ -921,3 +921,55 @@ class PayrollPayslipEvent(Base):
     actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     action: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+# V11.7.1: external payment evidence only; no transfer execution.
+class PayrollDisbursement(Base):
+    __tablename__ = "payroll_disbursements"
+    __table_args__ = (
+        UniqueConstraint("entry_id", "attempt", name="uq_disbursement_attempt"),
+        UniqueConstraint("entry_id", "active_slot", name="uq_disbursement_active"),
+        UniqueConstraint("reference", name="uq_disbursement_reference"),
+        CheckConstraint("attempt >= 1 AND version >= 1", name="ck_disbursement_version"),
+        CheckConstraint("amount > 0 AND amount <= 999999999999", name="ck_disbursement_amount"),
+        CheckConstraint("currency = 'INR'", name="ck_disbursement_currency"),
+        CheckConstraint("method IN ('BankTransfer','Cheque','Other')", name="ck_disbursement_method"),
+        CheckConstraint("length(trim(reference)) > 0", name="ck_disbursement_reference"),
+        CheckConstraint("status IN ('Pending','Processing','Paid','Failed')", name="ck_disbursement_status"),
+        CheckConstraint("(status='Failed' AND active_slot IS NULL) OR (status<>'Failed' AND active_slot IS NOT NULL AND active_slot=1)", name="ck_disbursement_slot"),
+        CheckConstraint("reviewed_by IS NULL OR reviewed_by <> created_by", name="ck_disbursement_checker"),
+        CheckConstraint("(status='Pending' AND reviewed_by IS NULL AND reviewed_at IS NULL) OR (status<>'Pending' AND reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)", name="ck_disbursement_review"),
+        CheckConstraint("(status='Paid' AND payment_date IS NOT NULL) OR (status<>'Paid' AND payment_date IS NULL)", name="ck_disbursement_paid_date"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    finalization_id: Mapped[int] = mapped_column(ForeignKey("payroll_finalizations.id"), index=True)
+    entry_id: Mapped[int] = mapped_column(ForeignKey("payroll_entries.id"), index=True)
+    attempt: Mapped[int] = mapped_column(Integer, default=1)
+    active_slot: Mapped[int | None] = mapped_column(Integer, nullable=True, default=1)
+    amount: Mapped[Decimal] = mapped_column(PayrollPaise())
+    currency: Mapped[str] = mapped_column(String(3), default="INR")
+    method: Mapped[str] = mapped_column(String(20))
+    reference: Mapped[str] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(16), default="Pending")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    payment_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class PayrollDisbursementEvent(Base):
+    __tablename__ = "payroll_disbursement_events"
+    __table_args__ = (
+        UniqueConstraint("disbursement_id", "version", name="uq_disbursement_event_version"),
+        CheckConstraint("version >= 1", name="ck_disbursement_event_version"),
+        CheckConstraint("action IN ('Recorded','Processing','Paid','Failed')", name="ck_disbursement_event_action"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    disbursement_id: Mapped[int] = mapped_column(ForeignKey("payroll_disbursements.id"), index=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    version: Mapped[int] = mapped_column(Integer)
+    action: Mapped[str] = mapped_column(String(16))
+    reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
