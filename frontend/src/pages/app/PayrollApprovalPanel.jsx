@@ -33,7 +33,7 @@ export function PayrollApprovalPanel({canAudit,onChanged}){
     try{
       const result=await apiRequest(root+path,{method:'POST',body});
       setSelected(String(result.id));setNotice(message);setReason('');setRev(v=>v+1);
-      onChanged?.();
+      onChanged?.(result);
     }catch(e){fail(e);}
     finally{setSaving(false);}
   }
