@@ -33,6 +33,7 @@ function QuickJumpDialog({query, onQuery, onClose, children}) {
   useEffect(() => {
     const dialog = ref.current;
     dialog.showModal();
+    dialog.querySelector('input')?.focus();
     return () => { if (dialog.open) dialog.close(); };
   }, []);
   return <dialog ref={ref} className="modal-panel flagship-jump" aria-label="Quick jump" onCancel={e=>{e.preventDefault();onClose();}} onClick={e=>{if(e.target===e.currentTarget)onClose();}}>
