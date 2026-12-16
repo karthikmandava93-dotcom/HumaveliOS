@@ -27,6 +27,7 @@ import { WhatsAppContactWidget } from './components/brand/WhatsAppContactWidget'
 
 
 const AppShell = lazy(() => import('./pages/app/AppShell').then(module => ({ default: module.AppShell })));
+const PricingPage = lazy(() => import('./pages/public/PricingPage').then(module => ({ default: module.PricingPage })));
 const OverviewPage = lazy(() => import('./pages/app/OverviewPage').then(module => ({ default: module.OverviewPage })));
 const FrictionRadarAppPage = lazy(() => import('./pages/app/FrictionRadarAppPage').then(module => ({ default: module.FrictionRadarAppPage })));
 const ActionCentrePage = lazy(() => import('./pages/app/ActionCentrePage').then(module => ({ default: module.ActionCentrePage })));
@@ -96,6 +97,7 @@ export function App() {
               <Route path="/platform" element={<PlatformPage />} />
               <Route path="/friction-radar" element={<FrictionRadarPage />} />
               <Route path="/solutions" element={<SolutionsPage />} />
+              <Route path="/pricing" element={<Suspense fallback={<div role="status">Loading pricing…</div>}><PricingPage /></Suspense>} />
               <Route path="/about" element={<AboutPage />} />
               <Route path="/demo" element={<DemoPage />} />
               <Route path="/privacy" element={<PrivacyPage />} />
