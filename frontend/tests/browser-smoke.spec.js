@@ -1133,3 +1133,28 @@ test('V11.7.5 unavailable release service fails closed',async({page})=>{
   await expect(page.getByRole('region',{name:'Disbursement Centre'})).toHaveCount(0);
   expect(paymentRequests).toBe(0);
 });
+
+
+test('Admin partial failures preserve users and password controls', async ({page}) => {
+  await loginFixture(page,'admin');
+  await page.route('**/api/users',route=>route.fulfill({json:[{id:1,email:'admin@example.com',role:'admin',is_active:true}]}));
+  await page.route('**/api/audit-logs?**',route=>route.fulfill({status:503,json:{detail:'Audit temporarily unavailable'}}));
+  await page.route('**/api/users/employee-link-options?**',route=>route.fulfill({json:[{id:7,full_name:'Synthetic employee',employee_id:'SYN-007'}]}));
+  await page.goto(base+'/app/admin');
+  await expect(page.getByRole('heading',{name:'User Accounts (1)'})).toBeVisible();
+  await expect(page.getByText('Audit logs: Audit temporarily unavailable')).toBeVisible();
+  await page.getByRole('button',{name:'Create User',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Create user'});
+  const password=dialog.getByLabel('Temporary Password (min 10 chars) *',{exact:true});
+  await expect(password).toHaveAttribute('type','password');
+  await dialog.getByRole('button',{name:'Generate password'}).click();
+  await expect(password).not.toHaveValue('');
+  await dialog.getByRole('button',{name:'Show password'}).click();
+  await expect(password).toHaveAttribute('type','text');
+  await dialog.getByRole('button',{name:'Hide password'}).click();
+  await expect(password).toHaveAttribute('type','password');
+  await expect(dialog.getByLabel('Link Employee Profile (optional)')).toContainText('Synthetic employee (SYN-007)');
+  await dialog.getByRole('button',{name:'Cancel'}).click();
+  await page.getByRole('button',{name:'Create User',exact:true}).click();
+  await expect(password).toHaveValue('');
+});
