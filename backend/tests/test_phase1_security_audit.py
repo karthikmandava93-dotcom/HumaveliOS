@@ -116,6 +116,7 @@ def test_02_provision_roles_authorization_matrix_and_denied_audit_logging():
     matrix = [
         ("GET", "/audit-logs", {anon_c: 401, emp_c: 403, mgr_c: 403, hr_c: 403, admin_c: 200}),
         ("GET", "/users", {anon_c: 401, emp_c: 403, mgr_c: 403, hr_c: 403, admin_c: 200}),
+        ("GET", "/users/employee-link-options", {anon_c: 401, emp_c: 403, mgr_c: 403, hr_c: 403, admin_c: 200}),
         ("GET", "/employees", {anon_c: 401, emp_c: 403, mgr_c: 200, hr_c: 200, admin_c: 403}),
         ("GET", "/employees/me", {anon_c: 401, emp_c: 200}),
         ("GET", "/candidates", {anon_c: 401, emp_c: 403, mgr_c: 403, hr_c: 200, admin_c: 403}),
@@ -126,6 +127,11 @@ def test_02_provision_roles_authorization_matrix_and_denied_audit_logging():
         for actor_client, expected in expectations.items():
             r = actor_client.request(method, route)
             assert r.status_code == expected, f"{method} {route} expected {expected}, got {r.status_code}"
+
+    lookup = admin_c.get("/users/employee-link-options?search=EMP-9001")
+    assert lookup.status_code == 200
+    assert lookup.json() == [{"id": emp_pk, "full_name": "Riya Kulkarni", "employee_id": "EMP-9001"}]
+    assert admin_c.get("/employees/search").status_code == 403
 
     # Audit log is append-only
     assert admin_c.delete("/audit-logs").status_code in {403, 405}

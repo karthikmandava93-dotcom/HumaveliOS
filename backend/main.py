@@ -1184,6 +1184,22 @@ def list_users(
     return _build_users_page(users, db)
 
 
+@app.get("/users/employee-link-options")
+def employee_link_options(request: Request, db: Session = Depends(get_db),
+                          search: str = Query("", max_length=100),
+                          skip: int = Query(0, ge=0),
+                          limit: int = Query(100, ge=1, le=200)):
+    """Minimal directory for admin account linking; never return HR profile details."""
+    ensure_admin_request(request)
+    query = db.query(Employee.id, Employee.full_name, Employee.employee_id).filter(
+        Employee.deleted_at.is_(None), Employee.is_active.is_(True))
+    if search.strip():
+        term = "%" + search.strip() + "%"
+        query = query.filter(Employee.full_name.ilike(term) | Employee.employee_id.ilike(term))
+    return [dict(id=row.id, full_name=row.full_name, employee_id=row.employee_id)
+            for row in query.order_by(Employee.full_name, Employee.id).offset(skip).limit(limit).all()]
+
+
 @app.delete("/users/{user_id}")
 def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
     ensure_admin_request(request)
