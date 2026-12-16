@@ -96,3 +96,13 @@
 .flagship-workspace dialog.flagship-jump:not([open]) { display:none; }
 .flagship-workspace dialog.flagship-jump::backdrop { background:#0f172a80; }
 .flagship-workspace .flagship-jump .flagship-panel-head { align-items:center; }
+
+/* V12.4.2: compact mobile workspace chrome without changing module layouts. */
+@media(max-width:640px) {
+  .app-shell.flagship-workspace .flagship-topbar { grid-template-columns:minmax(0,1fr); gap:8px; }
+  .flagship-workspace .flagship-crumb { min-height:36px; }
+  .flagship-workspace .flagship-quick { grid-row:auto; grid-column:1; }
+  .flagship-workspace .flagship-tools { justify-content:flex-start; flex-wrap:wrap; gap:6px; }
+  .flagship-workspace .flagship-tools .flagship-icon { width:36px; height:36px; }
+  .flagship-workspace .flagship-tools .btn { min-width:36px; }
+}

@@ -1238,3 +1238,27 @@ test('workspace keyboard skip and quick jump modal', async ({page}) => {
   await dialog.getByRole('button',{name:'Close quick jump'}).click();
   await expect(dialog).toHaveCount(0);
 });
+
+test('V12.4.2 mobile navigation focus and resize recovery', async ({page}) => {
+  await page.setViewportSize({width:320,height:740});
+  await loginFixture(page,'hr');
+  await page.goto(base+'/app/action-centre');
+  const trigger = page.getByRole('button',{name:'Open workspace navigation'});
+  await trigger.click();
+  const drawer = page.getByRole('dialog',{name:'Workspace navigation'});
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByRole('button',{name:'Close sidebar'})).toBeFocused();
+  await expect(page.locator('.app-main-wrap')).toHaveAttribute('inert','');
+  await drawer.getByRole('button',{name:'Sign out'}).focus();
+  await page.keyboard.press('Tab');
+  await expect(drawer.getByRole('link',{name:'HumaveliOS overview'})).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(drawer).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(page.locator('.app-main-wrap')).not.toHaveAttribute('inert','');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  await trigger.click();
+  await page.setViewportSize({width:1440,height:900});
+  await expect(drawer).toHaveCount(0);
+  await expect(page.locator('.app-main-wrap')).not.toHaveAttribute('inert','');
+});

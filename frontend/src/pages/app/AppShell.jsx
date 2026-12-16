@@ -64,6 +64,36 @@ export function AppShell() {
   const { pathname: rawPathname } = useLocation();
   const pathname = rawPathname.replace(/\/+$/, '') || '/';
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileTrigger = useRef(null);
+  const sidebarRef = useRef(null);
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const sidebar = sidebarRef.current;
+    const trigger = mobileTrigger.current;
+    const media = window.matchMedia('(max-width: 960px)');
+    if (!media.matches || !sidebar) { setMobileMenuOpen(false); return; }
+    const closeOnResize = e => { if (!e.matches) setMobileMenuOpen(false); };
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    sidebar.querySelector('[aria-label="Close sidebar"]')?.focus();
+    const trap = e => {
+      if (e.key !== 'Tab') return;
+      const nodes = Array.from(sidebar.querySelectorAll('a[href],button:not([disabled])')).filter(el => el.getClientRects().length);
+      if (!nodes.length) return;
+      const first = nodes[0], last = nodes[nodes.length - 1];
+      if (!sidebar.contains(document.activeElement) || (e.shiftKey && document.activeElement === first) || (!e.shiftKey && document.activeElement === last)) {
+        e.preventDefault(); (e.shiftKey ? last : first).focus();
+      }
+    };
+    media.addEventListener('change', closeOnResize);
+    document.addEventListener('keydown', trap);
+    return () => {
+      media.removeEventListener('change', closeOnResize);
+      document.removeEventListener('keydown', trap);
+      document.body.style.overflow = previousOverflow;
+      if (media.matches) trigger?.focus();
+    };
+  }, [mobileMenuOpen]);
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickQuery, setQuickQuery] = useState('');
   const closeQuick = () => { setQuickOpen(false); setQuickQuery(''); };
@@ -129,6 +159,7 @@ export function AppShell() {
     const onKeyDown = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        setMobileMenuOpen(false);
         setQuickOpen((prev) => !prev);
         setQuickQuery('');
       } else if (e.key === 'Escape') {
@@ -175,17 +206,17 @@ export function AppShell() {
     const initials=(user.full_name||user.name||user.email||role).split(/[\s._@-]+/).filter(Boolean).slice(0,2).map(x=>x[0].toUpperCase()).join('') || 'HR';
   return (
     <div className={`app-shell flagship-workspace ${flagshipCollapsed ? 'flagship-collapsed' : ''}`}>
-      <a className="flagship-skip" href="#workspace-main" onClick={e=>{e.preventDefault();document.getElementById('workspace-main')?.focus();}}>Skip to workspace content</a>
-      {mobileMenuOpen && <button className="flagship-backdrop" aria-label="Close navigation" onClick={() => setMobileMenuOpen(false)} />}
-      <aside className={`app-sidebar ${mobileMenuOpen ? 'is-mobile-open' : ''}`} aria-label="Workspace navigation">
+      <a className="flagship-skip" tabIndex={mobileMenuOpen ? -1 : undefined} href="#workspace-main" onClick={e=>{e.preventDefault();document.getElementById('workspace-main')?.focus();}}>Skip to workspace content</a>
+      {mobileMenuOpen && <button className="flagship-backdrop" tabIndex={-1} aria-label="Close navigation" onClick={() => setMobileMenuOpen(false)} />}
+      <aside ref={sidebarRef} id="workspace-navigation" role={mobileMenuOpen ? "dialog" : undefined} aria-modal={mobileMenuOpen ? true : undefined} className={`app-sidebar ${mobileMenuOpen ? 'is-mobile-open' : ''}`} aria-label="Workspace navigation">
         <div className="flagship-side-main">
           <div className="flagship-brand"><Link to="/app" aria-label="HumaveliOS overview" onClick={() => setMobileMenuOpen(false)}><HumaveliLogo size={32} showWordmark={!flagshipCollapsed || mobileMenuOpen} /></Link><button className="flagship-icon flagship-collapse" aria-label={flagshipCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!flagshipCollapsed} onClick={() => setFlagshipCollapsed(v => !v)}><PanelLeft size={18} strokeWidth={1.5}/></button><button className="flagship-icon app-mobile-nav-btn" aria-label="Close sidebar" onClick={() => setMobileMenuOpen(false)}><X size={18}/></button></div>
           {groups.map(([heading, paths]) => { const items = navItems.filter(item => paths.includes(item.to)); return items.length || heading==='ADMINISTRATION' ? <div className="app-nav-group" key={heading}><div className="app-nav-label">{heading}</div>{items.sort((a,b) => paths.indexOf(a.to)-paths.indexOf(b.to)).map(item => <NavLink key={item.to} to={item.to} end={item.end} title={item.label} aria-label={item.label} onClick={() => setMobileMenuOpen(false)} className={({isActive})=>`app-nav-link ${isActive?'is-active':''}`}><item.icon size={19} strokeWidth={1.5} aria-hidden="true"/><span>{item.label}</span></NavLink>)}{heading==='ADMINISTRATION' && <button type="button" className="app-nav-link" title="Profile & Settings" aria-label="Profile & Settings" onClick={()=>{setMobileMenuOpen(false);setSettingsOpen(true);}}><Settings size={19} strokeWidth={1.5} aria-hidden="true"/><span>Profile &amp; Settings</span></button>}</div> : null; })}
         </div>
         <div className="flagship-footer"><div className="flagship-user"><span className="flagship-avatar">{initials}</span><div className="flagship-user-text"><strong title={user.email}>{user.email}</strong><small>{role === 'hr' ? 'Hr Workspace' : `${role} Workspace`}</small></div></div><Link className="app-nav-link" to="/" title="Public Website" aria-label="Public Website"><ExternalLink size={18} strokeWidth={1.5}/><span>Public Website</span></Link><button className="app-nav-link" onClick={handleLogout} title="Sign out" aria-label="Sign out"><LogOut size={18} strokeWidth={1.5}/><span>Sign out</span></button></div>
       </aside>
-      <div className="app-main-wrap"><header className="app-topbar flagship-topbar">
-        <div className="flagship-crumb"><button className="flagship-icon app-mobile-nav-btn" aria-label="Open workspace navigation" aria-expanded={mobileMenuOpen} onClick={() => setMobileMenuOpen(true)}><Menu size={19}/></button><span>HumaveliOS</span><ChevronRight size={14}/><strong>{activeLabel}</strong></div>
+      <div className="app-main-wrap" inert={mobileMenuOpen ? true : undefined}><header className="app-topbar flagship-topbar">
+        <div className="flagship-crumb"><button className="flagship-icon app-mobile-nav-btn" ref={mobileTrigger} aria-label="Open workspace navigation" aria-controls="workspace-navigation" aria-expanded={mobileMenuOpen} onClick={() => setMobileMenuOpen(true)}><Menu size={19}/></button><span>HumaveliOS</span><ChevronRight size={14}/><strong>{activeLabel}</strong></div>
         <button className="flagship-quick" onClick={() => setQuickOpen(true)}><Search size={17} strokeWidth={1.5}/><span>Quick jump</span><kbd>Ctrl K</kbd></button>
         <div className="flagship-tools">{canEdit && canAccessWorkspace(role, '/app/employees') && <Link className="btn btn-primary btn-sm" to="/app/employees?create=1" aria-label="Add Employee" title="Add Employee"><Plus size={16}/><span>Add Employee</span></Link>}{navItems.some(i=>i.to==='/app/employees') && <Link className="btn btn-secondary btn-sm" to="/app/employees" aria-label="Directory" title="Directory"><Users size={16}/><span>Directory</span></Link>}<button className="flagship-icon" title="Refresh workspace" aria-label="Refresh workspace" onClick={()=>window.location.reload()}><RefreshCw size={17}/></button><button className="flagship-icon" aria-label="Operational notifications" aria-expanded={noticeOpen} onClick={async()=>{if(noticeOpen){setNoticeOpen(false);return;}setNoticeOpen(true);setNotices(null);if(!canEdit){setNotices({restricted:true});return;}const results=await Promise.allSettled([apiRequest('/onboarding/summary'),apiRequest('/people-friction')]);setNotices({onboarding:results[0].status==='fulfilled'?results[0].value:null,friction:results[1].status==='fulfilled'?results[1].value:null});}}><Bell size={18} strokeWidth={1.5}/></button><button className="flagship-icon" aria-label={`Switch to ${theme==='dark'?'light':'dark'} theme`} onClick={toggleTheme}>{theme==='dark'?<Sun size={18}/>:<Moon size={18}/>}</button></div>
         {noticeOpen && <section className="flagship-notices" aria-label="Operational notifications"><div className="flagship-panel-head"><strong>Operational alerts</strong><button className="flagship-icon" aria-label="Close alerts" onClick={()=>setNoticeOpen(false)}><X size={16}/></button></div>{!notices?<p role="status">Loading alerts…</p>:notices.restricted?<p>Open your assigned modules to review work.</p>:<><Link to="/app/onboarding" onClick={()=>setNoticeOpen(false)}>Onboarding needing attention: {notices.onboarding?.needs_attention_count ?? 'Unavailable'}</Link><Link to="/app/friction-radar" onClick={()=>setNoticeOpen(false)}>Critical friction: {notices.friction?.summary?.critical_findings ?? 'Unavailable'}</Link><small>Current operational counts, not a notification history.</small></>}</section>}
