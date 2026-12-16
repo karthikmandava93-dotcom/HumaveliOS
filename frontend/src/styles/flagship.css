@@ -106,3 +106,21 @@
   .flagship-workspace .flagship-tools .flagship-icon { width:36px; height:36px; }
   .flagship-workspace .flagship-tools .btn { min-width:36px; }
 }
+
+/* V12.4.4 — shared Thread workspace controls, isolated from public pages. */
+.app-shell.flagship-workspace .btn-primary,
+.app-shell.flagship-workspace .btn-violet { background:var(--brand-primary); border-color:var(--brand-primary); color:#fff; }
+[data-theme='dark'] .app-shell.flagship-workspace .btn-primary,
+[data-theme='dark'] .app-shell.flagship-workspace .btn-violet { color:#101921; }
+.app-shell.flagship-workspace .btn-primary:hover:not(:disabled),
+.app-shell.flagship-workspace .btn-violet:hover:not(:disabled) { background:var(--brand-primary-hover); border-color:var(--brand-primary-hover); }
+.app-shell.flagship-workspace .app-content .surface-card { border-radius:var(--radius-md); }
+.app-shell.flagship-workspace .app-content .app-toolbar { border-radius:var(--radius-md); gap:12px; }
+.app-shell.flagship-workspace .app-content .app-alert { border-radius:var(--radius-sm); }
+.app-shell.flagship-workspace .app-content .app-empty-state { border-radius:var(--radius-md); }
+.app-shell.flagship-workspace .form-input,
+.app-shell.flagship-workspace .form-select,
+.app-shell.flagship-workspace .form-textarea { background:var(--bg-surface); color:var(--text-primary); border-color:var(--border-strong); border-radius:var(--radius-sm); }
+.app-shell.flagship-workspace .form-input::placeholder,
+.app-shell.flagship-workspace .form-textarea::placeholder { color:var(--text-muted); opacity:1; }
+.app-shell.flagship-workspace .btn:disabled { cursor:not-allowed; }

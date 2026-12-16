@@ -1290,3 +1290,29 @@ test('Employee overview distinguishes unavailable onboarding from an empty plan 
   await page.getByRole('button',{name:'Refresh',exact:true}).click();
   await expect(page.getByText('No active onboarding plan',{exact:true})).toBeVisible();
 });
+
+
+test('V12.4.4 shared workspace controls follow light and dark theme tokens', async ({page}) => {
+  await page.setViewportSize({width:1440,height:900});
+  await loginFixture(page,'hr');
+  await page.goto(base+'/app/action-centre');
+  const primary = page.getByRole('link',{name:'Add Employee',exact:true});
+  await expect(primary).toBeVisible();
+  const matchesBrand = () => primary.evaluate(el => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--brand-primary)';
+    el.appendChild(probe);
+    const matches = getComputedStyle(el).backgroundColor === getComputedStyle(probe).color;
+    probe.remove();
+    return matches;
+  });
+  await page.evaluate(()=>document.documentElement.setAttribute('data-theme','light'));
+  await expect.poll(matchesBrand).toBe(true);
+  await page.evaluate(()=>document.documentElement.setAttribute('data-theme','dark'));
+  await expect.poll(matchesBrand).toBe(true);
+  await expect(primary).toHaveCSS('color','rgb(16, 25, 33)');
+  await page.getByRole('button',{name:/Quick jump/}).click();
+  const input=page.getByRole('dialog',{name:'Quick jump'}).getByLabel('Jump to module');
+  await expect(input).toHaveCSS('background-color','rgb(23, 35, 46)');
+  await expect(input).toHaveCSS('color','rgb(237, 245, 247)');
+});
