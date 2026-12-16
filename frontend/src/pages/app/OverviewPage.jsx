@@ -23,11 +23,16 @@ export function OverviewPage() {
           apiRequest('/goals/summary'),
           apiRequest('/onboarding'),
         ]);
+        const onboardingAvailable = onboardingRes.status === 'fulfilled' && Array.isArray(onboardingRes.value);
+        if ([profileRes, goalsRes, onboardingRes].every(result => result.status === 'rejected')) {
+          throw new Error('Your employee portal is temporarily unavailable. Please retry.');
+        }
         setData({
           profile: profileRes.status === 'fulfilled' ? profileRes.value : null,
-          profileError: profileRes.status === 'rejected' ? profileRes.reason.message : '',
+          profileError: profileRes.status === 'rejected' ? profileRes.reason?.message || 'Employee profile unavailable.' : '',
           goals: goalsRes.status === 'fulfilled' ? goalsRes.value : null,
-          onboarding: onboardingRes.status === 'fulfilled' ? onboardingRes.value[0] || null : null,
+          onboarding: onboardingAvailable ? onboardingRes.value[0] || null : null,
+          onboardingAvailable,
         });
       } else if (role === 'manager') {
         const workspace = await apiRequest('/manager/workspace');
@@ -46,6 +51,9 @@ export function OverviewPage() {
         );
         const unavailable = ['Employees', 'Onboarding', 'Performance', 'Recruitment', 'Friction Radar']
           .filter((_, index) => results[index].status === 'rejected');
+        if (unavailable.length === reqs.length) {
+          throw new Error('Workspace metrics are temporarily unavailable. Please retry.');
+        }
         setData({ analytics, onboarding, goals, recruitment, friction, unavailable });
       }
     } catch (err) {
@@ -80,7 +88,7 @@ export function OverviewPage() {
   }
 
   if (role === 'employee') {
-    const { profile, profileError, goals, onboarding } = data || {};
+    const { profile, profileError, goals, onboarding, onboardingAvailable } = data || {};
     return (
       <>
         <div className="app-page-header">
@@ -97,7 +105,7 @@ export function OverviewPage() {
         </div>
 
         {profileError && (
-          <div className="app-alert app-alert--info">{profileError}</div>
+          <div className="app-alert app-alert--info" role="status">{profileError}</div>
         )}
 
         {profile && (
@@ -138,7 +146,7 @@ export function OverviewPage() {
           <div className="app-kpi-card">
             <div className="kpi-tile-label">Onboarding Progress</div>
             <div className="kpi-tile-value">{onboarding ? `${onboarding.progress}%` : '—'}</div>
-            <div className="kpi-tile-sub">{onboarding ? onboarding.status : 'No active onboarding plan'}</div>
+            <div className="kpi-tile-sub">{onboarding ? onboarding.status : onboardingAvailable ? 'No active onboarding plan' : 'Onboarding unavailable'}</div>
           </div>
         </div>
 

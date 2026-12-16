@@ -1262,3 +1262,31 @@ test('V12.4.2 mobile navigation focus and resize recovery', async ({page}) => {
   await expect(drawer).toHaveCount(0);
   await expect(page.locator('.app-main-wrap')).not.toHaveAttribute('inert','');
 });
+
+
+test('Overview distinguishes total service failure from empty metrics and retries', async ({page}) => {
+  await loginFixture(page,'hr');
+  let unavailable = true;
+  await page.route(/\/api\/(analytics\/summary|onboarding\/summary|goals\/summary|recruitment\/summary|people-friction)$/, route => {
+    if (unavailable) return route.fulfill({status:503,json:{detail:'Synthetic outage'}});
+    return route.fulfill({json:{}});
+  });
+  await page.goto(base+'/app');
+  await expect(page.getByText('Workspace metrics are temporarily unavailable. Please retry.')).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Overview',exact:true})).toHaveCount(0);
+  unavailable = false;
+  await page.getByRole('button',{name:'Retry',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Overview',exact:true})).toBeVisible();
+});
+
+test('Employee overview distinguishes unavailable onboarding from an empty plan list', async ({page}) => {
+  await loginFixture(page,'employee');
+  let unavailable = true;
+  await page.route('**/api/onboarding', route => unavailable ? route.fulfill({status:503,json:{detail:'Synthetic outage'}}) : route.fulfill({json:[]}));
+  await page.goto(base+'/app');
+  await expect(page.getByText('Onboarding unavailable',{exact:true})).toBeVisible();
+  await expect(page.getByText('No active onboarding plan',{exact:true})).toHaveCount(0);
+  unavailable = false;
+  await page.getByRole('button',{name:'Refresh',exact:true}).click();
+  await expect(page.getByText('No active onboarding plan',{exact:true})).toBeVisible();
+});
