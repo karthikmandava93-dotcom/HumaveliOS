@@ -967,12 +967,15 @@ test('V11.6 independent publication and confidential history',async({page})=>{
 });
 test('V11.6 employee published statement download',async({page})=>{
   await loginFixture(page,'employee');
-  await page.route('**/api/payroll/**',route=>{
+  await page.context().addCookies([{name:'humavelios_auth',value:'synthetic-test-only',url:base,httpOnly:true,sameSite:'Lax'}]);
+  await page.route('**/api/payroll/**',async route=>{
     const path=new URL(route.request().url()).pathname;
     if(path.endsWith('/payroll/release-availability'))return route.fulfill({json:{disbursements:false}});
     if(path.endsWith('/access'))return route.fulfill({json:{capabilities:[],own_employee_id:7}});
     if(path.endsWith('/payslips/31/pdf')){
-      expect(route.request().headers()['authorization']).toBe('Bearer synthetic-test-only');
+      const headers=await route.request().allHeaders();
+      expect(headers.authorization).toBeUndefined();
+      expect(headers.cookie?.split(';').map(v=>v.trim())).toContain('humavelios_auth=synthetic-test-only');
       return route.fulfill({contentType:'application/pdf',body:'%PDF-1.4\nSynthetic fixture\n%%EOF'});
     }
     if(path.endsWith('/payslips'))return route.fulfill({json:[{...slipFixture,status:'Published'}]});
