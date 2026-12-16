@@ -1,8 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Plus, Shield, Trash2, Eye, EyeOff } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
 
 export function AdminPage() {
+  const {user:currentUser}=useAuth();
+  const dialogRef=useRef(null);
+  const [editing,setEditing]=useState(null);
+  const [editMode,setEditMode]=useState('role');
+  const [modalError,setModalError]=useState('');
+  const [copyNotice,setCopyNotice]=useState('');
+  const [rowBusy,setRowBusy]=useState(false);
   const [users, setUsers] = useState([]);
   const [logs, setLogs] = useState([]);
   const [employees, setEmployees] = useState([]);
@@ -23,7 +31,7 @@ export function AdminPage() {
   const [lookupBusy, setLookupBusy] = useState(false);
   const [lookupPage, setLookupPage] = useState(0);
   const closeModal = () => {
-    setModalOpen(false); setShowPassword(false); setConfirmPassword('');
+    setModalOpen(false); setShowPassword(false); setConfirmPassword(''); setEditing(null); setModalError(''); setCopyNotice(''); setEmployees([]);
     setForm({ email: '', password: '', role: 'employee', employee_id: '' });
   };
   const passwordValid = form.password.length >= 10 && /[A-Z]/.test(form.password) && /[a-z]/.test(form.password) && /\d/.test(form.password) && /[^A-Za-z0-9]/.test(form.password);
@@ -32,6 +40,23 @@ export function AdminPage() {
     const values = crypto.getRandomValues(new Uint32Array(20));
     const password = 'Aa1!' + Array.from(values, n => chars[n % chars.length]).join('');
     setForm(f => ({ ...f, password })); setConfirmPassword(password);
+  };
+  const openModal=(account=null,mode='role')=>{
+    setEditing(account);setEditMode(mode);setModalError('');setCopyNotice('');setShowPassword(false);setConfirmPassword('');
+    setEmployees([]);setEmployeeSearch('');setLookupPage(0);setLookupError('');
+    setForm(account?{email:account.email,password:'',role:account.role,employee_id:account.employee_id?String(account.employee_id):''}:{email:'',password:'',role:'employee',employee_id:''});
+    setModalOpen(true);
+  };
+  useEffect(()=>{
+    if(!modalOpen)return;
+    const dialog=dialogRef.current;
+    const previous=document.activeElement;
+    dialog.showModal();
+    return ()=>{if(dialog.open)dialog.close();if(previous instanceof HTMLElement&&previous.isConnected)previous.focus();};
+  },[modalOpen]);
+  const copyPassword=async()=>{
+    try{await navigator.clipboard.writeText(form.password);setCopyNotice('Password copied. Share securely and clear your clipboard afterward.');}
+    catch{setCopyNotice('Clipboard unavailable. Reveal the password to copy manually.');}
   };
   const visibleUsers = users.filter(u => (!roleFilter || u.role === roleFilter) &&
     (u.email + ' ' + (u.employee_name || '')).toLowerCase().includes(userSearch.toLowerCase()));
@@ -61,7 +86,7 @@ export function AdminPage() {
   }, []);
 
   useEffect(() => {
-    if (!modalOpen || form.role !== 'employee') return;
+    if (!modalOpen || form.role !== 'employee' || (editing && editMode!=='link')) return;
     const controller = new AbortController();
     setLookupBusy(true); setLookupError('');
     apiRequest(`/users/employee-link-options?limit=100&skip=${lookupPage * 100}&search=${encodeURIComponent(employeeSearch)}`, { signal: controller.signal })
@@ -69,16 +94,25 @@ export function AdminPage() {
       .catch(err => { if (!controller.signal.aborted) { setEmployees([]); setLookupError(err.message || 'Employee lookup unavailable'); } })
       .finally(() => { if (!controller.signal.aborted) setLookupBusy(false); });
     return () => controller.abort();
-  }, [modalOpen, form.role, employeeSearch, lookupPage]);
+  }, [modalOpen, form.role, employeeSearch, lookupPage, editing, editMode]);
 
   const handleCreateUser = async (e) => {
     e.preventDefault();
-    if (!passwordValid || form.password !== confirmPassword) { setError('Use a valid password and matching confirmation.'); return; }
+    if ((!editing || editMode==='password') && (!passwordValid || form.password !== confirmPassword)) { setModalError('Use a valid password and matching confirmation.'); return; }
+    setModalError('');
     setSaving(true);
     setError('');
     setNotice('');
     try {
-      await apiRequest('/users', {
+      if(editing){
+        if(editMode==='role') {
+          if(form.role!==editing.role)await apiRequest(`/users/${editing.id}`,{method:'PUT',body:{role:form.role}});
+        }else if(editMode==='password'){
+          await apiRequest(`/users/${editing.id}`,{method:'PUT',body:{password:form.password}});
+        }else{
+          await apiRequest(`/users/${editing.id}/employee`,{method:'PUT',body:{employee_id:form.employee_id?Number(form.employee_id):null}});
+        }
+      }else await apiRequest('/users', {
         method: 'POST',
         body: {
           email: form.email.trim(),
@@ -88,16 +122,17 @@ export function AdminPage() {
         },
       });
       closeModal();
-      setNotice('User account created.');
+      setNotice(editing?'User account updated.':'User account created.');
       await loadData();
     } catch (err) {
-      setError(err.message || 'Could not create user.');
+      setModalError(err.message || 'Could not save user.');
     } finally {
       setSaving(false);
     }
   };
 
   const handleToggleActive = async (u) => {
+    setRowBusy(true);
     setError('');
     setNotice('');
     try {
@@ -109,11 +144,12 @@ export function AdminPage() {
       await loadData();
     } catch (err) {
       setError(err.message || 'Could not update user.');
-    }
+    } finally {setRowBusy(false);}
   };
 
   const handleDeleteUser = async (u) => {
     if (!window.confirm(`Delete user ${u.email}?`)) return;
+    setRowBusy(true);
     setError('');
     setNotice('');
     try {
@@ -122,7 +158,7 @@ export function AdminPage() {
       await loadData();
     } catch (err) {
       setError(err.message || 'Could not delete user.');
-    }
+    } finally {setRowBusy(false);}
   };
 
   return (
@@ -135,7 +171,7 @@ export function AdminPage() {
             Manage user roles, employee links and inspect server-recorded security audit events.
           </p>
         </div>
-        <button type="button" className="btn btn-primary btn-sm" onClick={() => { setEmployeeSearch(''); setLookupPage(0); setModalOpen(true); }}>
+        <button type="button" className="btn btn-primary btn-sm" onClick={()=>openModal()}>
           <Plus size={14} />
           <span>Create User</span>
         </button>
@@ -193,11 +229,14 @@ export function AdminPage() {
                         </span>
                       </td>
                       <td>
-                        <div style={{ display: 'flex', gap: '0.4rem' }}>
-                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleToggleActive(u)}>
+                        <div style={{ display: 'flex', gap: '0.4rem',flexWrap:'wrap' }}>
+                          <button type="button" className="btn btn-secondary btn-sm" disabled={rowBusy||String(u.id)===String(currentUser?.sub)} onClick={()=>openModal(u,'role')}>Edit role</button>
+                          {u.role==='employee'&&<button type="button" className="btn btn-secondary btn-sm" disabled={rowBusy} onClick={()=>openModal(u,'link')}>Link profile</button>}
+                          <button type="button" className="btn btn-secondary btn-sm" disabled={rowBusy||String(u.id)===String(currentUser?.sub)} onClick={()=>openModal(u,'password')}>Reset password</button>
+                          <button type="button" className="btn btn-secondary btn-sm" disabled={rowBusy||String(u.id)===String(currentUser?.sub)} onClick={() => handleToggleActive(u)}>
                             {u.is_active ? 'Deactivate' : 'Activate'}
                           </button>
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleDeleteUser(u)} title="Delete user">
+                          <button type="button" className="btn btn-ghost btn-sm" disabled={rowBusy||String(u.id)===String(currentUser?.sub)} onClick={() => handleDeleteUser(u)} aria-label={`Delete ${u.email}`} title="Delete user">
                             <Trash2 size={14} color="var(--status-danger)" />
                           </button>
                         </div>
@@ -260,35 +299,38 @@ export function AdminPage() {
       )}
 
       {modalOpen && (
-        <div className="modal-backdrop" onClick={()=>{if(!saving)closeModal();}}>
-          <div className="modal-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Create user">
-            <h2 style={{ fontSize: '1.3rem', marginBottom: '1rem' }}>Create User Account</h2>
+        <dialog ref={dialogRef} className="modal-panel" aria-label={editing?'Edit user':'Create user'} onCancel={e=>{e.preventDefault();if(!saving)closeModal();}} style={{maxHeight:'90vh',overflowY:'auto',margin:'auto'}}>
+            <h2 style={{ fontSize: '1.3rem', marginBottom: '1rem' }}>{editing?'Edit User Account':'Create User Account'}</h2>
+            {modalError&&<div role="alert" className="app-alert app-alert--error">{modalError}</div>}
             <form onSubmit={handleCreateUser} style={{ display: 'grid', gap: '0.9rem' }}>
               <div className="form-field">
-                <label className="form-label">Email *</label>
-                <input type="email" className="form-input" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+                <label className="form-label" htmlFor="admin-email">Email *</label>
+                <input id="admin-email" type="email" readOnly={Boolean(editing)} className="form-input" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
               </div>
-              <div className="form-field">
+              {(!editing||editMode==='password')&&<div className="form-field">
                 <label className="form-label" htmlFor="temporary-password">Temporary Password (min 10 chars) *</label>
                 <div style={{display:'flex',gap:'0.5rem'}}>
                   <input id="temporary-password" type={showPassword?'text':'password'} autoComplete="new-password" className="form-input" required minLength={10} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
                   <button type="button" className="btn btn-secondary" aria-label={showPassword?'Hide password':'Show password'} onClick={()=>setShowPassword(v=>!v)}>{showPassword?<EyeOff size={16}/>:<Eye size={16}/>}</button>
                 </div>
                 <small>At least 10 characters, uppercase, lowercase, number and symbol. {passwordValid?'Format requirements met.':''}</small>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={generatePassword}>Generate password</button>
+                <div style={{display:'flex',gap:'0.5rem',flexWrap:'wrap'}}><button type="button" className="btn btn-secondary btn-sm" onClick={generatePassword}>Generate password</button>
+                <button type="button" className="btn btn-secondary btn-sm" disabled={!form.password} onClick={copyPassword}>Copy password</button></div>
+                {copyNotice&&<small role="status">{copyNotice}</small>}
                 <label className="form-label" htmlFor="confirm-password">Confirm password *</label>
                 <input id="confirm-password" type={showPassword?'text':'password'} autoComplete="new-password" className="form-input" required value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)}/>
-              </div>
-              <div className="form-field">
-                <label className="form-label">Role *</label>
-                <select className="form-select" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value, employee_id:'' })}>
+              </div>}
+              {(!editing||editMode==='role')&&<div className="form-field">
+                <label className="form-label" htmlFor="admin-role">Role *</label>
+                <select id="admin-role" className="form-select" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value, employee_id:'' })}>
                   <option value="employee">Employee</option>
                   <option value="manager">Manager</option>
                   <option value="hr">HR</option>
                   <option value="admin">Admin</option>
                 </select>
-              </div>
-              {form.role === 'employee' && (
+              </div>}
+              {editing&&editMode==='role'&&editing.role==='employee'&&form.role!=='employee'&&<p role="status">Changing role removes the employee link and revokes existing sessions.</p>}
+              {form.role === 'employee' && (!editing||editMode==='link') && (
                 <div className="form-field">
                   <label className="form-label" htmlFor="employee-link">Link Employee Profile (optional)</label>
                   <input className="form-input" aria-label="Search employee profiles" value={employeeSearch} onChange={e=>{setEmployeeSearch(e.target.value);setLookupPage(0);setForm(f=>({...f,employee_id:''}));}} placeholder="Search name or employee ID"/>
@@ -300,6 +342,7 @@ export function AdminPage() {
                   </div>
                   <select id="employee-link" className="form-select" disabled={lookupBusy} value={form.employee_id} onChange={(e) => setForm({ ...form, employee_id: e.target.value })}>
                     <option value="">Not linked</option>
+                    {form.employee_id&&!employees.some(e=>String(e.id)===String(form.employee_id))&&<option value={form.employee_id}>{editing?.employee_name||"Selected employee"}</option>}
                     {employees.map((emp) => (
                       <option key={emp.id} value={emp.id}>{emp.full_name} ({emp.employee_id})</option>
                     ))}
@@ -308,11 +351,10 @@ export function AdminPage() {
               )}
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
                 <button type="button" className="btn btn-secondary" disabled={saving} onClick={closeModal}>Cancel</button>
-                <button type="submit" className="btn btn-primary" disabled={saving || !passwordValid || form.password !== confirmPassword}>{saving ? 'Creating...' : 'Create User'}</button>
+                <button type="submit" className="btn btn-primary" disabled={saving || ((!editing||editMode==='password')&&(!passwordValid||form.password!==confirmPassword)) || ((!editing||editMode==='link')&&form.role==='employee'&&lookupBusy)}>{saving?'Saving...':editing?'Save changes':'Create User'}</button>
               </div>
             </form>
-          </div>
-        </div>
+        </dialog>
       )}
     </>
   );
