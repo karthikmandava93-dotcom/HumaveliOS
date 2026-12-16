@@ -248,3 +248,72 @@ def test_06_recovery_rate_limits_and_token_invalidation(monkeypatch):
         for _ in range(auth_rate_limiter.max_ip_requests):
             assert anon.post(route, json=payload).status_code in (200, 400)
         assert anon.post(route, json=payload).status_code == 429
+
+
+def test_07_cookie_only_mfa_and_expired_session(monkeypatch):
+    import base64
+    import hashlib
+    import hmac
+    import struct
+    from datetime import datetime, timedelta
+    import rbac_engine
+    from models import UserSession
+    from security import hash_session_token
+    key = b"synthetic-ci-mfa-key!"
+    secret = base64.b32encode(key).decode("ascii")
+    monkeypatch.setenv("PEOPLEOS_MFA_TOTP_SECRET", secret)
+    fixed_time = 1800000000
+    monkeypatch.setattr(rbac_engine.time, "time", lambda: fixed_time)
+
+    def code_for(counter):
+        digest = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
+        offset = digest[-1] & 15
+        return f"{(struct.unpack('>I', digest[offset:offset+4])[0] & 0x7fffffff) % 1000000:06d}"
+
+    current = fixed_time // 30
+    code = code_for(current)
+    stale = code_for(current - 5)
+    assert not rbac_engine.verify_totp_code(secret, stale)
+    assert not rbac_engine.verify_totp_code(secret, "１２３４５６")
+    client = TestClient(app)
+    payload = {"identifier": "admin@humavelios.cv", "password": "Adm1n#StrongPass2026", "session_mode": "cookie"}
+    assert client.post("/auth/login", json=payload).status_code == 401
+    assert client.post("/auth/login", json={**payload, "mfa_code": stale}).status_code == 401
+    assert client.post("/auth/login", json={**payload, "mfa_code": "invalid"}).status_code == 401
+    response = client.post("/auth/login", json={**payload, "mfa_code": code})
+    assert response.status_code == 200
+    assert "access_token" not in response.json()
+    assert "httponly" in response.headers["set-cookie"].lower()
+    assert client.get("/auth/me").status_code == 200
+    token = client.cookies.get(AUTH_COOKIE_NAME)
+    with SessionLocal() as db:
+        session = db.query(UserSession).filter(UserSession.token_hash == hash_session_token(token)).one()
+        session.expires_at = datetime.utcnow() - timedelta(seconds=1)
+        db.commit()
+    assert client.get("/auth/me").status_code == 401
+    assert TestClient(app).get("/auth/me", headers={"Authorization": "Bearer " + token}).status_code == 401
+
+
+def test_08_rate_limiter_concurrent_requests_and_cleanup(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from fastapi import HTTPException
+    from security import AuthRateLimiter
+    import security
+    limiter = AuthRateLimiter(max_ip_requests=5, window_seconds=10, lockout_seconds=10)
+    clock = [100.0]
+    monkeypatch.setattr(security.time, "monotonic", lambda: clock[0])
+
+    def attempt(_):
+        try:
+            limiter.check_ip_rate("synthetic-ip", "login")
+            return 200
+        except HTTPException as exc:
+            return exc.status_code
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        results = list(pool.map(attempt, range(30)))
+    assert results.count(200) == 5
+    assert results.count(429) == 25
+    clock[0] += 61
+    limiter.check_ip_rate("new-ip", "login")
+    assert "login:synthetic-ip" not in limiter._ip_hits

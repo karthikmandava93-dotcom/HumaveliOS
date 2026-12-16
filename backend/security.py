@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import time
+from threading import RLock
 from urllib.parse import urlsplit
 from typing import Any
 
@@ -276,15 +277,10 @@ def parse_audit_json(raw: str | None) -> Any:
 
 
 class AuthRateLimiter:
-    """Sliding-window rate limiter and failed-login lockout guard."""
+    """Thread-safe, process-local sliding windows and failed-login lockouts."""
 
-    def __init__(
-        self,
-        window_seconds: int = 900,
-        max_ip_requests: int = 20,
-        max_failed_logins: int = 5,
-        lockout_seconds: int = 900,
-    ) -> None:
+    def __init__(self, window_seconds: int = 900, max_ip_requests: int = 20,
+                 max_failed_logins: int = 5, lockout_seconds: int = 900) -> None:
         self.window_seconds = window_seconds
         self.max_ip_requests = max_ip_requests
         self.max_failed_logins = max_failed_logins
@@ -292,55 +288,72 @@ class AuthRateLimiter:
         self._ip_hits: dict[str, deque[float]] = defaultdict(deque)
         self._failed_logins: dict[str, deque[float]] = defaultdict(deque)
         self._lockouts: dict[str, float] = {}
+        self._guard = RLock()
+        self._next_cleanup = 0.0
 
     def reset(self) -> None:
-        self._ip_hits.clear()
-        self._failed_logins.clear()
-        self._lockouts.clear()
+        with self._guard:
+            self._ip_hits.clear()
+            self._failed_logins.clear()
+            self._lockouts.clear()
+            self._next_cleanup = 0.0
 
     def _prune(self, dq: deque[float], now: float, window: int) -> None:
         cutoff = now - window
         while dq and dq[0] < cutoff:
             dq.popleft()
 
+    def _cleanup(self, now: float) -> None:
+        if now < self._next_cleanup:
+            return
+        self._next_cleanup = now + 60
+        for buckets in (self._ip_hits, self._failed_logins):
+            for key, dq in list(buckets.items()):
+                self._prune(dq, now, self.window_seconds)
+                if not dq:
+                    buckets.pop(key, None)
+        for key, expiry in list(self._lockouts.items()):
+            if expiry <= now:
+                self._lockouts.pop(key, None)
+
     def check_ip_rate(self, ip: str, bucket: str) -> None:
-        now = time.monotonic()
-        key = f"{bucket}:{ip}"
-        dq = self._ip_hits[key]
-        self._prune(dq, now, self.window_seconds)
-        if len(dq) >= self.max_ip_requests:
-            raise HTTPException(
-                status_code=429,
-                detail="Too many authentication requests. Please try again later.",
-            )
-        dq.append(now)
+        with self._guard:
+            now = time.monotonic()
+            self._cleanup(now)
+            key = f"{bucket}:{ip}"
+            dq = self._ip_hits[key]
+            self._prune(dq, now, self.window_seconds)
+            if len(dq) >= self.max_ip_requests:
+                raise HTTPException(status_code=429, detail="Too many authentication requests. Please try again later.")
+            dq.append(now)
 
     def check_login_lockout(self, ip: str, identifier: str) -> None:
-        now = time.monotonic()
-        key = f"{ip}:{identifier.strip().lower()}"
-        locked_until = self._lockouts.get(key, 0.0)
-        if locked_until > now:
-            raise HTTPException(
-                status_code=429,
-                detail="Account temporarily locked due to repeated failed sign-in attempts. Try again later.",
-            )
-        if locked_until:
+        with self._guard:
+            now = time.monotonic()
+            self._cleanup(now)
+            key = f"{ip}:{identifier.strip().lower()}"
+            locked_until = self._lockouts.get(key, 0.0)
+            if locked_until > now:
+                raise HTTPException(status_code=429, detail="Account temporarily locked due to repeated failed sign-in attempts. Try again later.")
             self._lockouts.pop(key, None)
 
     def record_login_failure(self, ip: str, identifier: str) -> None:
-        now = time.monotonic()
-        key = f"{ip}:{identifier.strip().lower()}"
-        dq = self._failed_logins[key]
-        self._prune(dq, now, self.window_seconds)
-        dq.append(now)
-        if len(dq) >= self.max_failed_logins:
-            self._lockouts[key] = now + self.lockout_seconds
-            dq.clear()
+        with self._guard:
+            now = time.monotonic()
+            self._cleanup(now)
+            key = f"{ip}:{identifier.strip().lower()}"
+            dq = self._failed_logins[key]
+            self._prune(dq, now, self.window_seconds)
+            dq.append(now)
+            if len(dq) >= self.max_failed_logins:
+                self._lockouts[key] = now + self.lockout_seconds
+                self._failed_logins.pop(key, None)
 
     def clear_login_failures(self, ip: str, identifier: str) -> None:
-        key = f"{ip}:{identifier.strip().lower()}"
-        self._failed_logins.pop(key, None)
-        self._lockouts.pop(key, None)
+        with self._guard:
+            key = f"{ip}:{identifier.strip().lower()}"
+            self._failed_logins.pop(key, None)
+            self._lockouts.pop(key, None)
 
 
 auth_rate_limiter = AuthRateLimiter()

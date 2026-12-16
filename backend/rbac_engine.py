@@ -431,7 +431,7 @@ def record_employee_visible_change(
 def verify_totp_code(secret_b32: str, code: str, window: int = 1) -> bool:
     """RFC 6238 TOTP verification for HR and Admin MFA."""
     cleaned_code = (code or "").strip()
-    if not cleaned_code.isdigit() or len(cleaned_code) != 6:
+    if len(cleaned_code) != 6 or any(ch not in '0123456789' for ch in cleaned_code):
         return False
     secret_clean = (secret_b32 or "").strip().replace(" ", "").upper()
     if not secret_clean:
@@ -444,6 +444,8 @@ def verify_totp_code(secret_b32: str, code: str, window: int = 1) -> bool:
 
     counter = int(time.time()) // 30
     for offset in range(-window, window + 1):
+        if counter + offset < 0:
+            continue
         msg = struct.pack(">Q", counter + offset)
         digest = hmac.new(key, msg, hashlib.sha1).digest()
         offset_byte = digest[-1] & 0x0F
