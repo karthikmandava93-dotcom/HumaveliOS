@@ -39,11 +39,11 @@ export function AuthProvider({ children }) {
     refreshUser();
   }, [refreshUser]);
 
-  const login = useCallback(async (email, password) => {
+  const login = useCallback(async (email, password, mfaCode = '') => {
     const res = await apiRequest('/auth/login', {
       method: 'POST',
       auth: false,
-      body: { email, password },
+      body: { identifier: email, password, ...(mfaCode ? {mfa_code:mfaCode} : {}) },
     });
     setStoredToken(res.access_token);
     setUser({

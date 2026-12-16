@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
-import { AlertCircle, ArrowLeft, CheckCircle2, Lock, Moon, Sun } from 'lucide-react';
+import { AlertCircle, ArrowLeft, CheckCircle2, Lock, Moon, Sun, Eye, EyeOff } from 'lucide-react';
 import { HumaveliLogo } from '../../components/brand/HumaveliLogo';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
@@ -18,6 +18,12 @@ export function LoginPage() {
   const [resetToken, setResetToken] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [identifier, setIdentifier] = useState('');
+  const [mfaCode,setMfaCode]=useState('');
+  const [showMfa,setShowMfa]=useState(false);
+  const [showPassword,setShowPassword]=useState(false);
+  const [confirmPassword,setConfirmPassword]=useState('');
+  const passwordValid=newPassword.length>=10&&/[A-Z]/.test(newPassword)&&/[a-z]/.test(newPassword)&&/\d/.test(newPassword)&&/[^A-Za-z0-9]/.test(newPassword);
+  const switchMode=next=>{setMode(next);setPassword('');setNewPassword('');setConfirmPassword('');setResetToken('');setMfaCode('');setShowMfa(false);setShowPassword(false);setError('');setNotice('');};
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -44,7 +50,7 @@ export function LoginPage() {
     }
     setLoading(true);
     try {
-      await login(email.trim(), password);
+      await login(email.trim(), password, mfaCode.trim());
       navigate('/app', { replace: true });
     } catch (err) {
       setError(err.message || 'Sign in failed.');
@@ -68,11 +74,7 @@ export function LoginPage() {
         auth: false,
         body: { email: email.trim() },
       });
-      setNotice(
-        res.reset_token
-          ? `${res.message} Development reset token: ${res.reset_token}`
-          : res.message
-      );
+      setNotice(res.message || 'If the account is eligible, follow the recovery instructions.');
     } catch (err) {
       setError(err.message || 'Unable to process password reset request.');
     } finally {
@@ -84,8 +86,8 @@ export function LoginPage() {
     e.preventDefault();
     setError('');
     setNotice('');
-    if (!resetToken.trim() || newPassword.length < 8) {
-      setError('Enter your reset token and a new password of at least 8 characters.');
+    if (!resetToken.trim() || !passwordValid || newPassword !== confirmPassword) {
+      setError('Enter a reset token and matching passwords of at least 10 characters with uppercase, lowercase, number and symbol.');
       return;
     }
     setLoading(true);
@@ -95,9 +97,8 @@ export function LoginPage() {
         auth: false,
         body: { token: resetToken.trim(), new_password: newPassword },
       });
+      switchMode('login');
       setNotice(res.message || 'Password updated. You may now sign in.');
-      setMode('login');
-      setPassword('');
     } catch (err) {
       setError(err.message || 'Could not reset password.');
     } finally {
@@ -120,11 +121,7 @@ export function LoginPage() {
         auth: false,
         body: { identifier: identifier.trim() },
       });
-      setNotice(
-        res.username
-          ? `${res.message} Account email: ${res.username}`
-          : 'No active matching account was found.'
-      );
+      setNotice(res.message || 'If a matching active account exists, contact your administrator for sign-in assistance.');
     } catch (err) {
       setError(err.message || 'Lookup failed.');
     } finally {
@@ -183,10 +180,10 @@ export function LoginPage() {
         {mode === 'login' && (
           <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <div className="form-field">
-              <label htmlFor="login-email" className="form-label">Work email</label>
+              <label htmlFor="login-email" className="form-label">Work email or employee ID</label>
               <input
                 id="login-email"
-                type="email"
+                type="text"
                 className="form-input"
                 autoComplete="username"
                 placeholder="name@company.com"
@@ -200,7 +197,7 @@ export function LoginPage() {
               <label htmlFor="login-password" className="form-label">Password</label>
               <input
                 id="login-password"
-                type="password"
+                type={showPassword?'text':'password'}
                 className="form-input"
                 autoComplete="current-password"
                 placeholder="Enter your password"
@@ -210,6 +207,9 @@ export function LoginPage() {
               />
             </div>
 
+            <button type="button" className="btn btn-secondary btn-sm" onClick={()=>setShowPassword(v=>!v)} aria-label={showPassword?'Hide password':'Show password'}>{showPassword?<EyeOff size={16}/>:<Eye size={16}/>} {showPassword?'Hide password':'Show password'}</button>
+            <button type="button" className="btn btn-ghost btn-sm" aria-expanded={showMfa} onClick={()=>{setShowMfa(v=>!v);setMfaCode('');}}> {showMfa?'Hide authenticator field':'Use authenticator code'}</button>
+            {showMfa&&<div className="form-field"><label htmlFor="login-mfa" className="form-label">Authenticator code</label><input id="login-mfa" className="form-input" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={mfaCode} onChange={e=>setMfaCode(e.target.value)} required/></div>}
             <button type="submit" className="btn btn-primary btn-lg" disabled={loading}>
               <Lock size={15} />
               <span>{loading ? 'Signing in...' : 'Sign in'}</span>
@@ -233,7 +233,7 @@ export function LoginPage() {
             <button type="submit" className="btn btn-primary" disabled={loading}>
               {loading ? 'Requesting...' : 'Send reset token'}
             </button>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setMode('reset-password')}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => switchMode('reset-password')}>
               Already have a reset token?
             </button>
           </form>
@@ -253,17 +253,23 @@ export function LoginPage() {
               />
             </div>
             <div className="form-field">
-              <label htmlFor="rp-pass" className="form-label">New password (min 8 characters)</label>
+              <label htmlFor="rp-pass" className="form-label">New password (min 10 characters)</label>
               <input
                 id="rp-pass"
-                type="password"
+                type={showPassword?'text':'password'}
+                autoComplete="new-password"
+                minLength={10}
                 className="form-input"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 required
               />
             </div>
-            <button type="submit" className="btn btn-primary" disabled={loading}>
+            <small>Use uppercase, lowercase, a number and a symbol.</small>
+            <label htmlFor="rp-confirm" className="form-label">Confirm new password</label>
+            <input id="rp-confirm" className="form-input" type={showPassword?'text':'password'} autoComplete="new-password" required value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)}/>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={()=>setShowPassword(v=>!v)}>{showPassword?'Hide password':'Show password'}</button>
+            <button type="submit" className="btn btn-primary" disabled={loading||!passwordValid||newPassword!==confirmPassword}>
               {loading ? 'Updating...' : 'Reset password'}
             </button>
           </form>
@@ -291,15 +297,15 @@ export function LoginPage() {
 
         <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: '0.5rem', paddingTop: '0.75rem', borderTop: '1px solid var(--border-subtle)', fontSize: '0.82rem' }}>
           {mode !== 'login' ? (
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setMode('login'); setError(''); setNotice(''); }}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => { switchMode('login'); }}>
               Back to sign in
             </button>
           ) : (
             <>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setMode('forgot-password'); setError(''); setNotice(''); }}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => { switchMode('forgot-password'); }}>
                 Forgot password?
               </button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setMode('forgot-username'); setError(''); setNotice(''); }}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => { switchMode('forgot-username'); }}>
                 Forgot username?
               </button>
             </>
