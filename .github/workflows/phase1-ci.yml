@@ -41,3 +41,4 @@ jobs:
       - run: npm run lint
       - run: npm run build
         if: ${{ !cancelled() }}
+      - run: node scripts/check-workspace-bundle.mjs

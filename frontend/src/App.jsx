@@ -13,7 +13,8 @@ import { PrivacyPage, SecurityPage, TermsPage } from './pages/public/LegalPages'
 import { LoginPage } from './pages/auth/LoginPage';
 
 
-import { AppShell } from './pages/app/AppShell';
+import './styles/upcoming-capabilities.css';
+import './styles/flagship.css';
 
 
 
@@ -25,6 +26,7 @@ import { AppShell } from './pages/app/AppShell';
 import { WhatsAppContactWidget } from './components/brand/WhatsAppContactWidget';
 
 
+const AppShell = lazy(() => import('./pages/app/AppShell').then(module => ({ default: module.AppShell })));
 const OverviewPage = lazy(() => import('./pages/app/OverviewPage').then(module => ({ default: module.OverviewPage })));
 const FrictionRadarAppPage = lazy(() => import('./pages/app/FrictionRadarAppPage').then(module => ({ default: module.FrictionRadarAppPage })));
 const ActionCentrePage = lazy(() => import('./pages/app/ActionCentrePage').then(module => ({ default: module.ActionCentrePage })));
@@ -106,7 +108,7 @@ export function App() {
             <Route path="/login" element={<LoginPage />} />
 
             {/* Authenticated Workspace */}
-            <Route path="/app" element={<AppShell />}>
+            <Route path="/app" element={<WorkspaceRoute Page={AppShell} />}>
               <Route index element={<WorkspaceRoute Page={OverviewPage} />} />
               <Route path="friction-radar" element={<WorkspaceRoute Page={FrictionRadarAppPage} />} />
               <Route path="action-centre" element={<WorkspaceRoute Page={ActionCentrePage} />} />
