@@ -1158,3 +1158,55 @@ test('Admin partial failures preserve users and password controls', async ({page
   await page.getByRole('button',{name:'Create User',exact:true}).click();
   await expect(password).toHaveValue('');
 });
+
+
+for (const width of [375,1440]) {
+  test('Admin edit operations and dialog keyboard behavior '+width, async ({page})=>{
+    await page.setViewportSize({width,height:900});
+    await loginFixture(page,'admin');
+    const accounts=[{id:1,email:'admin@example.com',role:'admin',is_active:true},{id:2,email:'worker@example.com',role:'employee',is_active:true,employee_id:null}];
+    const changes=[];
+    await page.route('**/api/users',route=>route.fulfill({json:accounts}));
+    await page.route('**/api/audit-logs?**',route=>route.fulfill({json:[]}));
+    await page.route('**/api/users/employee-link-options?**',route=>route.fulfill({json:[{id:7,full_name:'Synthetic person',employee_id:'SYN-007'}]}));
+    await page.route('**/api/users/2**',async route=>{
+      const body=route.request().postDataJSON();
+      changes.push({path:new URL(route.request().url()).pathname,body});
+      if (body.role) accounts[1].role=body.role;
+      if ('employee_id' in body) {accounts[1].employee_id=body.employee_id;accounts[1].employee_name=body.employee_id?'Synthetic person':null;}
+      await route.fulfill({json:accounts[1]});
+    });
+    await page.goto(base+'/app/admin');
+    const self=page.getByRole('row').filter({hasText:'admin@example.com'});
+    const worker=page.getByRole('row').filter({hasText:'worker@example.com'});
+    await expect(self.getByRole('button',{name:'Edit role'})).toBeDisabled();
+    await expect(self.getByRole('button',{name:'Deactivate'})).toBeDisabled();
+    await worker.getByRole('button',{name:'Link profile'}).click();
+    let dialog=page.getByRole('dialog',{name:'Edit user'});
+    await dialog.getByLabel('Link Employee Profile (optional)').selectOption('7');
+    await dialog.getByRole('button',{name:'Save changes'}).click();
+    await expect(worker).toContainText('Synthetic person');
+    expect(changes[0]).toEqual({path:'/api/users/2/employee',body:{employee_id:7}});
+    await worker.getByRole('button',{name:'Link profile'}).click();
+    await dialog.getByLabel('Link Employee Profile (optional)').selectOption('');
+    await dialog.getByRole('button',{name:'Save changes'}).click();
+    await expect(worker).not.toContainText('Synthetic person');
+    expect(changes[1].body).toEqual({employee_id:null});
+    await worker.getByRole('button',{name:'Edit role'}).click();
+    await dialog.getByLabel('Role *',{exact:true}).selectOption('manager');
+    await dialog.getByRole('button',{name:'Save changes'}).click();
+    await expect(worker).toContainText('manager');
+    expect(changes[2].body).toEqual({role:'manager'});
+    await worker.getByRole('button',{name:'Reset password'}).click();
+    await dialog.getByRole('button',{name:'Generate password'}).click();
+    await dialog.getByRole('button',{name:'Save changes'}).click();
+    await expect(dialog).toHaveCount(0);
+    expect(Object.keys(changes[3].body)).toEqual(['password']);
+    expect(changes[3].body.password.length).toBeGreaterThanOrEqual(10);
+    await worker.getByRole('button',{name:'Reset password'}).click();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(worker.getByRole('button',{name:'Reset password'})).toBeFocused();
+    expect(changes.length).toBe(4);
+  });
+}
