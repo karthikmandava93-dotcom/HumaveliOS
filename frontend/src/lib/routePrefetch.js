@@ -10,7 +10,6 @@ const ROUTE_IMPORTERS = {
   '/app/analytics': () => import('../pages/app/AnalyticsPage'),
   '/app/admin': () => import('../pages/app/AdminPage'),
   '/app/settings': () => import('../pages/app/SettingsPage'),
-  '/pricing': () => import('../pages/public/PricingPage'),
   '/login': () => import('../pages/auth/LoginPage'),
 };
 
