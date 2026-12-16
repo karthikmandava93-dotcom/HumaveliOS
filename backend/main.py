@@ -826,11 +826,18 @@ def _hash_reset_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
+def invalidate_password_reset_tokens(db: Session, user_id: int, now: datetime | None = None) -> None:
+    db.query(PasswordResetToken).filter(
+        PasswordResetToken.user_id == user_id,
+        PasswordResetToken.used_at.is_(None),
+    ).update({PasswordResetToken.used_at: now or datetime.utcnow()}, synchronize_session=False)
+
+
 @app.post("/auth/forgot-password")
 def forgot_password(payload: ForgotPasswordRequest, request: Request, db: Session = Depends(get_db)):
+    auth_rate_limiter.check_ip_rate(get_client_ip(request), 'forgot-password')
     email_norm = payload.email.strip().lower()
-    user = db.query(User).filter(User.email == email_norm, User.is_active == True).first()
-    reset_token_plain = None
+    user = db.query(User).filter(User.email == email_norm, User.is_active == True, User.deleted_at.is_(None)).first()
     if user:
         raw_tok = secrets.token_urlsafe(24)
         rec = PasswordResetToken(
@@ -851,29 +858,19 @@ def forgot_password(payload: ForgotPasswordRequest, request: Request, db: Sessio
             actor_email=user.email,
         )
         db.commit()
-        email_sent = False
         try:
-            email_sent = _send_reset_email(user.email, raw_tok, expires_minutes=30)
+            _send_reset_email(user.email, raw_tok, expires_minutes=30)
         except Exception as smtp_err:
-            print(f"[SMTP_RESET_ERROR] {type(smtp_err).__name__}: {smtp_err}", flush=True)
-        if os.getenv("EXPOSE_RESET_TOKEN", "").strip().lower() in ("1", "true", "yes"):
-            reset_token_plain = raw_tok
-    msg_text = (
-        "Password reset token has been sent to your email."
-        if ("email_sent" in locals() and email_sent)
-        else "Automated email reset is currently unavailable. Please contact your HumaveliOS administrator to reset your password."
-    )
-    resp = {
-        "message": msg_text,
+            print(f"[SMTP_RESET_ERROR] {type(smtp_err).__name__}", flush=True)
+    return {
+        "message": "If an eligible account exists, follow the reset instructions sent to your registered email. If no email arrives, contact your administrator.",
         "expires_in_minutes": 30,
     }
-    if reset_token_plain:
-        resp["reset_token"] = reset_token_plain
-    return resp
 
 
 @app.post("/auth/reset-password")
 def reset_password(payload: ResetPasswordRequest, request: Request, db: Session = Depends(get_db)):
+    auth_rate_limiter.check_ip_rate(get_client_ip(request), 'reset-password')
     validate_password_policy(payload.new_password)
     tok_hash = _hash_reset_token((payload.token or "").strip())
     now_dt = datetime.utcnow()
@@ -888,13 +885,23 @@ def reset_password(payload: ResetPasswordRequest, request: Request, db: Session 
     )
     if not token_row:
         raise HTTPException(status_code=400, detail="Invalid or expired password reset token")
-    user = db.query(User).filter(User.id == token_row.user_id, User.is_active == True).first()
+    user = db.query(User).filter(User.id == token_row.user_id, User.is_active == True, User.deleted_at.is_(None)).with_for_update().first()
     if not user:
         raise HTTPException(status_code=400, detail="Account is inactive or not found")
+    # Serialize password changes per user on PostgreSQL, then atomically claim the token.
+    claimed = db.query(PasswordResetToken).filter(
+        PasswordResetToken.id == token_row.id,
+        PasswordResetToken.used_at.is_(None),
+        PasswordResetToken.expires_at > datetime.utcnow(),
+    ).update({PasswordResetToken.used_at: now_dt}, synchronize_session=False)
+    if claimed != 1:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Invalid or expired password reset token")
     salt_bytes = secrets.token_bytes(16)
     user.password_salt = base64.urlsafe_b64encode(salt_bytes).decode("ascii")
     user.password_hash = hash_password(payload.new_password, salt_bytes)
-    token_row.used_at = now_dt
+    invalidate_password_reset_tokens(db, user.id, now_dt)
+    revoke_all_user_sessions(db, user.id)
     log_audit(
         db,
         request,
@@ -906,13 +913,12 @@ def reset_password(payload: ResetPasswordRequest, request: Request, db: Session 
         actor_user_id=user.id,
         actor_email=user.email,
     )
-    db.commit()
-    revoke_all_user_sessions(db, user.id)
     return {"message": "Password has been reset successfully. You can now sign in with your new password."}
 
 
 @app.post("/auth/forgot-username")
-def forgot_username(payload: ForgotUsernameRequest, db: Session = Depends(get_db)):
+def forgot_username(payload: ForgotUsernameRequest, request: Request, db: Session = Depends(get_db)):
+    auth_rate_limiter.check_ip_rate(get_client_ip(request), "forgot-username")
     return {"message": "If a matching active account exists, contact your HR administrator for sign-in assistance."}
 
 
@@ -1337,6 +1343,7 @@ def update_user(user_id: int, user_data: UserUpdateRequest, request: Request, db
         salt = secrets.token_bytes(16)
         user.password_salt = base64.urlsafe_b64encode(salt).decode("ascii")
         user.password_hash = hash_password(user_data.password, salt)
+        invalidate_password_reset_tokens(db, user.id)
         changes.append("password changed")
 
     if user_data.is_active is not None:
@@ -1346,6 +1353,7 @@ def update_user(user_id: int, user_data: UserUpdateRequest, request: Request, db
                 raise HTTPException(status_code=400, detail="At least one active administrator must remain")
         user.is_active = user_data.is_active
         if old_active != user_data.is_active:
+            invalidate_password_reset_tokens(db, user.id)
             changes.append(f"status: {'active' if old_active else 'inactive'} -> {'active' if user_data.is_active else 'inactive'}")
 
     if changes:

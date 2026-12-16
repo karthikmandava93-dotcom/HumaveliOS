@@ -205,3 +205,46 @@ def test_05_reversible_migration_down_and_up():
     with SessionLocal() as db:
         assert db.query(User).count() >= 1
         assert db.query(AuditLog).count() >= 1
+
+
+def test_06_recovery_rate_limits_and_token_invalidation(monkeypatch):
+    import main
+    from models import PasswordResetToken
+    delivered = []
+    monkeypatch.setattr(main, "_send_reset_email", lambda email, token, **kw: delivered.append(token) or True)
+    monkeypatch.setenv("EXPOSE_RESET_TOKEN", "1")
+    admin, resp = login_as("admin@humavelios.cv", "Adm1n#StrongPass2026")
+    assert resp.status_code == 200
+    account = "recovery-test@humavelios.cv"
+    old_password = "Recover!Old2026"
+    new_password = "Recover!New2026"
+    assert admin.post("/users", json={"email": account, "password": old_password, "role": "employee"}).status_code == 201
+    worker, resp = login_as(account, old_password)
+    assert resp.status_code == 200
+    anon = TestClient(app)
+    real = anon.post("/auth/forgot-password", json={"email": account})
+    fake = anon.post("/auth/forgot-password", json={"email": "missing-recovery@humavelios.cv"})
+    assert real.json() == fake.json()
+    assert "reset_token" not in real.json()
+    assert anon.post("/auth/forgot-password", json={"email": account}).status_code == 200
+    first, second = delivered
+    assert anon.post("/auth/reset-password", json={"token": first, "new_password": new_password}).status_code == 200
+    assert worker.get("/auth/me").status_code == 401
+    for token in (first, second):
+        assert anon.post("/auth/reset-password", json={"token": token, "new_password": old_password}).status_code == 400
+    worker, resp = login_as(account, new_password)
+    assert resp.status_code == 200
+    assert anon.post("/auth/forgot-password", json={"email": account}).status_code == 200
+    uid = next(u["id"] for u in admin.get("/users").json() if u["email"] == account)
+    assert admin.put(f"/users/{uid}", json={"password": old_password}).status_code == 200
+    assert worker.get("/auth/me").status_code == 401
+    assert anon.post("/auth/reset-password", json={"token": delivered[-1], "new_password": new_password}).status_code == 400
+    for route, payload in [
+        ("/auth/forgot-password", {"email": "missing-recovery@humavelios.cv"}),
+        ("/auth/forgot-username", {"identifier": "missing"}),
+        ("/auth/reset-password", {"token": "invalid", "new_password": new_password}),
+    ]:
+        auth_rate_limiter.reset()
+        for _ in range(auth_rate_limiter.max_ip_requests):
+            assert anon.post(route, json=payload).status_code in (200, 400)
+        assert anon.post(route, json=payload).status_code == 429
