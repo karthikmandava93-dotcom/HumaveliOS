@@ -28,6 +28,7 @@ export function Footer() {
               <li><Link to="/platform#recruitment" className="footer-link">Recruitment</Link></li>
               <li><Link to="/friction-radar" className="footer-link">Friction Radar</Link></li>
               <li><Link to="/platform#analytics" className="footer-link">Analytics</Link></li>
+              <li><Link to="/pricing" className="footer-link">Pricing</Link></li>
             </ul>
           </div>
 
