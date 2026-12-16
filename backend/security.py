@@ -141,30 +141,31 @@ def verify_session_token(db: Session, raw_token: str) -> tuple[User, UserSession
         return None
     token_hash = hash_session_token(raw_token)
     now = datetime.utcnow()
-    session = (
-        db.query(UserSession)
+    verified = (
+        db.query(User, UserSession)
+        .join(UserSession, UserSession.user_id == User.id)
         .filter(
             UserSession.token_hash == token_hash,
             UserSession.revoked_at.is_(None),
             UserSession.expires_at > now,
-        )
-        .first()
-    )
-    if not session:
-        return None
-    user = (
-        db.query(User)
-        .filter(
-            User.id == session.user_id,
             User.is_active == True,
             User.deleted_at.is_(None),
         )
         .first()
     )
-    if not user:
+    if not verified:
         return None
-    session.last_seen_at = now
-    db.commit()
+    user, session = verified
+    # Activity is telemetry only: do not extend expiry or cache authorization.
+    cutoff = now - timedelta(minutes=5)
+    if session.last_seen_at is None or session.last_seen_at < cutoff:
+        db.query(UserSession).filter(
+            UserSession.id == session.id,
+            UserSession.revoked_at.is_(None),
+            UserSession.expires_at > now,
+            (UserSession.last_seen_at.is_(None) | (UserSession.last_seen_at < cutoff)),
+        ).update({UserSession.last_seen_at: now}, synchronize_session=False)
+        db.commit()
     return user, session
 
 

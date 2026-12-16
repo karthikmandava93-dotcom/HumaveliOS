@@ -317,3 +317,46 @@ def test_08_rate_limiter_concurrent_requests_and_cleanup(monkeypatch):
     clock[0] += 61
     limiter.check_ip_rate("new-ip", "login")
     assert "login:synthetic-ip" not in limiter._ip_hits
+
+
+def test_09_session_verification_read_path_and_revocation():
+    from datetime import datetime, timedelta
+    from sqlalchemy import event
+    from database import engine
+    from models import UserSession
+    from security import hash_session_token, verify_session_token
+    client, response = login_as("admin@humavelios.cv", "Adm1n#StrongPass2026")
+    assert response.status_code == 200
+    token = client.cookies.get(AUTH_COOKIE_NAME)
+    statements = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement.strip().split()[0].upper())
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        with SessionLocal() as db:
+            assert verify_session_token(db, token) is not None
+            assert statements == ["SELECT"]
+        with SessionLocal() as db:
+            row = db.query(UserSession).filter(UserSession.token_hash == hash_session_token(token)).one()
+            row.last_seen_at = datetime.utcnow() - timedelta(minutes=6)
+            expiry = row.expires_at
+            db.commit()
+        statements.clear()
+        with SessionLocal() as db:
+            assert verify_session_token(db, token) is not None
+            assert statements.count("UPDATE") == 1
+        with SessionLocal() as db:
+            row = db.query(UserSession).filter(UserSession.token_hash == hash_session_token(token)).one()
+            assert row.last_seen_at > datetime.utcnow() - timedelta(minutes=1)
+            assert row.expires_at == expiry
+            row.revoked_at = datetime.utcnow()
+            db.commit()
+        statements.clear()
+        with SessionLocal() as db:
+            assert verify_session_token(db, token) is None
+            assert statements == ["SELECT"]
+        assert client.get("/auth/me").status_code == 401
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
