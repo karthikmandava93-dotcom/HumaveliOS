@@ -76,10 +76,11 @@ class LoginRequest(BaseModel):
     password: str
     portal: str = 'workspace'
     mfa_code: Optional[str] = None
+    session_mode: str = 'bearer'
 
 
 class LoginResponse(BaseModel):
-    access_token: str
+    access_token: Optional[str] = None
     portal_home: Optional[str] = None
     token_type: str = "bearer"
     expires_in: int
@@ -703,7 +704,7 @@ def clean_dimension(value: Optional[str]) -> Optional[str]:
 # AUTH LOGIN
 # ============================================================
 
-@app.post("/auth/login", response_model=LoginResponse)
+@app.post("/auth/login", response_model=LoginResponse, response_model_exclude_none=True)
 def login(login_data: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     email = str(login_data.identifier or login_data.email or "").strip().lower()
     ip = get_client_ip(request)
@@ -749,7 +750,7 @@ def login(login_data: LoginRequest, request: Request, response: Response, db: Se
         actor_email=user.email,
     )
     return LoginResponse(
-        access_token=token,
+        access_token=None if login_data.session_mode == 'cookie' else token,
         expires_in=ttl,
         portal_home=PORTAL_HOME_MAP.get(user.role, '/app'),
         user={"id": user.id, "email": user.email, "role": user.role, "portal_home": PORTAL_HOME_MAP.get(user.role, "/app")},

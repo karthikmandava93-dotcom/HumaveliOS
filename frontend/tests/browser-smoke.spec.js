@@ -2,7 +2,6 @@ import { test, expect } from '@playwright/test';
 const base = 'http://127.0.0.1:5173';
 const period = {transitions:1,resolutions:1,reopenings:0,mean_action_hours:24,duration_samples:1};
 async function loginFixture(page,role) {
-  await page.addInitScript(()=>sessionStorage.setItem('humavelios_access_token','synthetic-test-only'));
   await page.route('**/api/**', async route=>{
     const path = new URL(route.request().url()).pathname;
     const payload = path.endsWith('/auth/me') ? {email:role+'@example.com',role,sub:'1'} :

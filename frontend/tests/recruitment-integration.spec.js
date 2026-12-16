@@ -12,7 +12,7 @@ test('real recruitment lifecycle through Vite proxy and FastAPI',async({page,req
   const created=await request.post(base+'/api/candidates',{headers,data:payload});
   expect(created.status()).toBe(201);
   const c=await created.json();
-  await page.addInitScript(t=>sessionStorage.setItem('humavelios_access_token',t),token);
+  await page.context().addCookies([{name:'humavelios_auth',value:token,url:base,httpOnly:true,sameSite:'Lax'}]);
   await page.goto(base+'/app/recruitment');
   await expect(page.getByRole('button',{name:'Integration candidate',exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Pipeline',exact:true}).click();

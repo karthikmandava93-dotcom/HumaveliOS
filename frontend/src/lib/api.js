@@ -1,25 +1,11 @@
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
-const TOKEN_KEY = 'humavelios_access_token';
-
-export function getStoredToken() {
-  try {
-    return window.sessionStorage.getItem(TOKEN_KEY) || window.localStorage.getItem(TOKEN_KEY) || '';
-  } catch {
-    return '';
+export function clearLegacyTokens() {
+  for (const storage of ['sessionStorage','localStorage']) {
+    try { window[storage].removeItem('humavelios_access_token'); } catch { /* unavailable storage */ }
   }
 }
-
-export function setStoredToken(token) {
-  try {
-    if (!token) {
-      window.sessionStorage.removeItem(TOKEN_KEY);
-      window.localStorage.removeItem(TOKEN_KEY);
-      return;
-    }
-    window.sessionStorage.setItem(TOKEN_KEY, token);
-  } catch {
-    // Ignore storage errors
-  }
+export function notifyExpired(response) {
+  if (response.status === 401) window.dispatchEvent(new Event('humavelios:session-expired'));
 }
 
 export class ApiError extends Error {
@@ -52,18 +38,13 @@ export async function apiRequest(path, { method = 'GET', body, auth = true, sign
     headers['Content-Type'] = 'application/json';
   }
 
-  if (auth) {
-    const token = getStoredToken();
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
-  }
-
   let response;
   try {
     response = await fetch(`${API_BASE}${path.startsWith('/') ? path : `/${path}`}`, {
       method,
       headers,
+      credentials: 'same-origin',
+      cache: 'no-store',
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal,
     });
@@ -82,6 +63,7 @@ export async function apiRequest(path, { method = 'GET', body, auth = true, sign
     : null;
 
   if (!response.ok) {
+    if(auth) notifyExpired(response);
     const msg = parseDetail(data, `Request failed with status ${response.status}`);
     throw new ApiError(msg, response.status, data);
   }
@@ -91,8 +73,8 @@ export async function apiRequest(path, { method = 'GET', body, auth = true, sign
 
 
 export async function downloadHRDocument(id,version){
-  const token=getStoredToken();
-  const response=await fetch(API_BASE+'/hr-documents/'+Number(id)+'/pdf?version='+Number(version),{headers:{Accept:'application/pdf',...(token?{Authorization:'Bearer '+token}:{})},credentials:'same-origin',cache:'no-store'});
+  const response=await fetch(API_BASE+'/hr-documents/'+Number(id)+'/pdf?version='+Number(version),{headers:{Accept:'application/pdf'},credentials:'same-origin',cache:'no-store'});
+  notifyExpired(response);
   if(!response.ok)throw new ApiError('Document download denied or unavailable',response.status,null);
   if(!response.headers.get('content-type')?.includes('application/pdf'))throw new Error('Unexpected document format');
   const url=URL.createObjectURL(await response.blob());
@@ -101,8 +83,8 @@ export async function downloadHRDocument(id,version){
 
 export async function downloadPayslip(id,signal){
   if(!Number.isSafeInteger(id)||id<1)throw new Error('Invalid salary statement reference');
-  const token=getStoredToken();
-  const response=await fetch(API_BASE+'/payroll/payslips/'+id+'/pdf',{headers:{Accept:'application/pdf',...(token?{Authorization:'Bearer '+token}:{})},credentials:'same-origin',cache:'no-store',signal});
+  const response=await fetch(API_BASE+'/payroll/payslips/'+id+'/pdf',{headers:{Accept:'application/pdf'},credentials:'same-origin',cache:'no-store',signal});
+  notifyExpired(response);
   if(!response.ok)throw new ApiError('Salary statement download denied or unavailable',response.status,null);
   if(!response.headers.get('content-type')?.startsWith('application/pdf'))throw new Error('Unexpected salary statement format');
   const blob=await response.blob();

@@ -14,7 +14,7 @@ test('real V7 goal and OKR lifecycle',async({page,request})=>{
   const created=await request.post(base+'/api/goals',{headers,data:{employee_id:employee.id,title:'V7 integration goal',cycle:'2027',progress:20,status:'In Progress'}});
   expect(created.status()).toBe(201);
   const goal=await created.json();
-  await page.addInitScript(t=>sessionStorage.setItem('humavelios_access_token',t),token);
+  await page.context().addCookies([{name:'humavelios_auth',value:token,url:base,httpOnly:true,sameSite:'Lax'}]);
   await page.goto(base+'/app/goals');
   await expect(page.getByText('V7 integration goal',{exact:true}).first()).toBeVisible();
   await page.getByRole('button',{name:'Alignment',exact:true}).click();

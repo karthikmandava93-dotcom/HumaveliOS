@@ -142,7 +142,7 @@ export function AppShell() {
   );
 
   const handleLogout = async () => {
-    await logout();
+    try { await logout(); } catch { window.alert('Sign out could not be confirmed. Check your connection and try again.'); return; }
     navigate('/login', { replace: true });
   };
 
