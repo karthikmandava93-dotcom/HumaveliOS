@@ -1212,3 +1212,29 @@ for (const width of [375,1440]) {
     expect(changes.length).toBe(4);
   });
 }
+
+test('workspace keyboard skip and quick jump modal', async ({page}) => {
+  await page.setViewportSize({width:1440,height:900});
+  await loginFixture(page,'hr');
+  await page.goto(base+'/app/action-centre');
+  await expect(page.getByRole('heading',{name:'HR Action Centre'})).toBeVisible();
+  const skip = page.getByRole('link',{name:'Skip to workspace content'});
+  await skip.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#workspace-main')).toBeFocused();
+  const trigger = page.getByRole('button',{name:/Quick jump/});
+  await trigger.click();
+  const dialog = page.getByRole('dialog',{name:'Quick jump'});
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByLabel('Jump to module')).toBeFocused();
+  await dialog.getByLabel('Jump to module').fill('no matching synthetic module');
+  await expect(dialog.getByText('No matching modules.')).toBeVisible();
+  await page.keyboard.press('Tab');
+  expect(await dialog.evaluate(el=>el.contains(document.activeElement)||document.activeElement===document.body)).toBeTruthy();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await trigger.click();
+  await expect(dialog.getByLabel('Jump to module')).toHaveValue('');
+  await dialog.getByRole('button',{name:'Close quick jump'}).click();
+  await expect(dialog).toHaveCount(0);
+});

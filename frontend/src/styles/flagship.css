@@ -88,3 +88,11 @@
 .app-shell.flagship-workspace .flagship-operational .flagship-note { margin-top: 0; }
 .app-shell.flagship-workspace .flagship-operational .flagship-empty { padding-block: 10px; }
 @media (max-width: 640px) { .app-shell.flagship-workspace .flagship-operational > .flagship-panel { padding: 14px; } }
+
+/* V12.4 keyboard navigation: workspace-scoped, native modal focus containment. */
+.flagship-workspace .flagship-skip { position:fixed; top:8px; left:8px; z-index:1100; transform:translateY(-200%); padding:10px 16px; background:var(--bg-surface); color:var(--brand-primary); border:2px solid var(--brand-primary); border-radius:8px; }
+.flagship-workspace .flagship-skip:focus { transform:none; }
+.flagship-workspace dialog.flagship-jump { position:fixed; inset:0; margin:auto; max-height:85dvh; overflow:auto; padding:20px; background:var(--bg-surface); color:var(--text-primary); border:1px solid var(--border-subtle); border-radius:16px; }
+.flagship-workspace dialog.flagship-jump:not([open]) { display:none; }
+.flagship-workspace dialog.flagship-jump::backdrop { background:#0f172a80; }
+.flagship-workspace .flagship-jump .flagship-panel-head { align-items:center; }

@@ -28,6 +28,20 @@ import { usePageMeta } from '../../lib/seo';
 import { canAccessWorkspace } from '../../lib/workspaceAccess';
 import { useTheme } from '../../lib/theme';
 
+function QuickJumpDialog({query, onQuery, onClose, children}) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    dialog.showModal();
+    return () => { if (dialog.open) dialog.close(); };
+  }, []);
+  return <dialog ref={ref} className="modal-panel flagship-jump" aria-label="Quick jump" onCancel={e=>{e.preventDefault();onClose();}} onClick={e=>{if(e.target===e.currentTarget)onClose();}}>
+    <div className="flagship-panel-head"><label className="form-label" htmlFor="quick-jump-input">Jump to module</label><button type="button" className="flagship-icon" aria-label="Close quick jump" onClick={onClose}><X size={18}/></button></div>
+    <input id="quick-jump-input" className="form-input" autoFocus value={query} placeholder="Search workspace modules" onChange={e=>onQuery(e.target.value)}/>
+    {children}
+  </dialog>;
+}
+
 function FlagshipAccountSettings({user, role, theme, toggleTheme, onClose}) {
   const dialogRef = useRef(null);
   useEffect(() => {
@@ -51,6 +65,7 @@ export function AppShell() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickQuery, setQuickQuery] = useState('');
+  const closeQuick = () => { setQuickOpen(false); setQuickQuery(''); };
   const [flagshipCollapsed,setFlagshipCollapsed]=useState(false);
   const [noticeOpen,setNoticeOpen]=useState(false);
   const [settingsOpen,setSettingsOpen]=useState(false);
@@ -114,9 +129,12 @@ export function AppShell() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setQuickOpen((prev) => !prev);
+        setQuickQuery('');
       } else if (e.key === 'Escape') {
         setQuickOpen(false);
+        setQuickQuery('');
         setMobileMenuOpen(false);
+        setNoticeOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -156,6 +174,7 @@ export function AppShell() {
     const initials=(user.full_name||user.name||user.email||role).split(/[\s._@-]+/).filter(Boolean).slice(0,2).map(x=>x[0].toUpperCase()).join('') || 'HR';
   return (
     <div className={`app-shell flagship-workspace ${flagshipCollapsed ? 'flagship-collapsed' : ''}`}>
+      <a className="flagship-skip" href="#workspace-main" onClick={e=>{e.preventDefault();document.getElementById('workspace-main')?.focus();}}>Skip to workspace content</a>
       {mobileMenuOpen && <button className="flagship-backdrop" aria-label="Close navigation" onClick={() => setMobileMenuOpen(false)} />}
       <aside className={`app-sidebar ${mobileMenuOpen ? 'is-mobile-open' : ''}`} aria-label="Workspace navigation">
         <div className="flagship-side-main">
@@ -169,9 +188,9 @@ export function AppShell() {
         <button className="flagship-quick" onClick={() => setQuickOpen(true)}><Search size={17} strokeWidth={1.5}/><span>Quick jump</span><kbd>Ctrl K</kbd></button>
         <div className="flagship-tools">{canEdit && canAccessWorkspace(role, '/app/employees') && <Link className="btn btn-primary btn-sm" to="/app/employees?create=1" aria-label="Add Employee" title="Add Employee"><Plus size={16}/><span>Add Employee</span></Link>}{navItems.some(i=>i.to==='/app/employees') && <Link className="btn btn-secondary btn-sm" to="/app/employees" aria-label="Directory" title="Directory"><Users size={16}/><span>Directory</span></Link>}<button className="flagship-icon" title="Refresh workspace" aria-label="Refresh workspace" onClick={()=>window.location.reload()}><RefreshCw size={17}/></button><button className="flagship-icon" aria-label="Operational notifications" aria-expanded={noticeOpen} onClick={async()=>{if(noticeOpen){setNoticeOpen(false);return;}setNoticeOpen(true);setNotices(null);if(!canEdit){setNotices({restricted:true});return;}const results=await Promise.allSettled([apiRequest('/onboarding/summary'),apiRequest('/people-friction')]);setNotices({onboarding:results[0].status==='fulfilled'?results[0].value:null,friction:results[1].status==='fulfilled'?results[1].value:null});}}><Bell size={18} strokeWidth={1.5}/></button><button className="flagship-icon" aria-label={`Switch to ${theme==='dark'?'light':'dark'} theme`} onClick={toggleTheme}>{theme==='dark'?<Sun size={18}/>:<Moon size={18}/>}</button></div>
         {noticeOpen && <section className="flagship-notices" aria-label="Operational notifications"><div className="flagship-panel-head"><strong>Operational alerts</strong><button className="flagship-icon" aria-label="Close alerts" onClick={()=>setNoticeOpen(false)}><X size={16}/></button></div>{!notices?<p role="status">Loading alerts…</p>:notices.restricted?<p>Open your assigned modules to review work.</p>:<><Link to="/app/onboarding" onClick={()=>setNoticeOpen(false)}>Onboarding needing attention: {notices.onboarding?.needs_attention_count ?? 'Unavailable'}</Link><Link to="/app/friction-radar" onClick={()=>setNoticeOpen(false)}>Critical friction: {notices.friction?.summary?.critical_findings ?? 'Unavailable'}</Link><small>Current operational counts, not a notification history.</small></>}</section>}
-      </header><main className="app-content" id="workspace-main">{canAccessWorkspace(user?.role, pathname) ? <><Outlet /><UpcomingCapabilities pathname={pathname} role={role}/></> : <section className="app-empty-state" role="alert"><Shield size={28}/><h1 className="app-page-title">Access restricted</h1><p>This workspace module is not available for your current role.</p><Link to="/app">Return to overview</Link></section>}</main></div>
+      </header><main className="app-content" id="workspace-main" tabIndex={-1}>{canAccessWorkspace(user?.role, pathname) ? <><Outlet /><UpcomingCapabilities pathname={pathname} role={role}/></> : <section className="app-empty-state" role="alert"><Shield size={28}/><h1 className="app-page-title">Access restricted</h1><p>This workspace module is not available for your current role.</p><Link to="/app">Return to overview</Link></section>}</main></div>
       {settingsOpen && <FlagshipAccountSettings user={user} role={role} theme={theme} toggleTheme={toggleTheme} onClose={()=>setSettingsOpen(false)}/>}
-      {quickOpen && <div className="modal-backdrop" onClick={()=>setQuickOpen(false)}><div className="modal-panel flagship-jump" role="dialog" aria-label="Quick jump" aria-modal="true" onClick={e=>e.stopPropagation()}><label className="form-label" htmlFor="quick-jump-input">Jump to module</label><input id="quick-jump-input" className="form-input" autoFocus value={quickQuery} placeholder="Search workspace modules" onChange={e=>setQuickQuery(e.target.value)}/>{filteredQuick.length===0 && !'profile & settings'.includes(quickQuery.trim().toLowerCase()) && <p>No matching modules.</p>}{'profile & settings'.includes(quickQuery.trim().toLowerCase()) && <button type="button" className="app-nav-link" onClick={()=>{setQuickOpen(false);setQuickQuery('');setSettingsOpen(true);}}><Settings size={18}/><span>Profile &amp; Settings</span></button>}{filteredQuick.map(item=><button className="app-nav-link" key={item.to} onClick={()=>{setQuickOpen(false);setQuickQuery('');navigate(item.to);}}><item.icon size={18}/><span>{item.label}</span></button>)}</div></div>}
+      {quickOpen && <QuickJumpDialog query={quickQuery} onQuery={setQuickQuery} onClose={closeQuick}>{filteredQuick.length===0 && !'profile & settings'.includes(quickQuery.trim().toLowerCase()) && <p>No matching modules.</p>}{'profile & settings'.includes(quickQuery.trim().toLowerCase()) && <button type="button" className="app-nav-link" onClick={()=>{setQuickOpen(false);setQuickQuery('');setSettingsOpen(true);}}><Settings size={18}/><span>Profile &amp; Settings</span></button>}{filteredQuick.map(item=><button className="app-nav-link" key={item.to} onClick={()=>{setQuickOpen(false);setQuickQuery('');navigate(item.to);}}><item.icon size={18}/><span>{item.label}</span></button>)}</QuickJumpDialog>}
     </div>
   );
 }
