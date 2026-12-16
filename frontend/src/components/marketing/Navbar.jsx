@@ -148,52 +148,7 @@ export function Navbar() {
         </Link>
 
         <nav className="site-nav-links" aria-label="Primary navigation">
-          {NAV_MENUS.slice(0, 3).map((menu) => {
-            const isOpen = openMenu === menu.key;
-            const isActive = location.pathname === menu.to;
-            return (
-              <div
-                key={menu.key}
-                className="nav-item"
-                onMouseEnter={() => setOpenMenu(menu.key)}
-                onMouseLeave={() => setOpenMenu(null)}
-              >
-                <button
-                  type="button"
-                  className={`nav-trigger ${isActive ? 'nav-link-active' : ''}`}
-                  aria-expanded={isOpen}
-                  aria-haspopup="true"
-                  onClick={() => setOpenMenu(isOpen ? null : menu.key)}
-                >
-                  <span>{menu.label}</span>
-                  <ChevronDown size={15} aria-hidden="true" />
-                </button>
-                {isOpen && (
-                  <div className="nav-dropdown" role="menu">
-                    {menu.items.map((item) => (
-                      <Link
-                        key={item.to + item.title}
-                        to={item.to}
-                        role="menuitem"
-                        className="nav-dropdown-item"
-                        onClick={() => setOpenMenu(null)}
-                      >
-                        <span className="nav-dropdown-title">{item.title}</span>
-                        <span className="nav-dropdown-desc">{item.desc}</span>
-                      </Link>
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-          <Link
-            to="/pricing"
-            className={`nav-trigger ${location.pathname === '/pricing' ? 'nav-link-active' : ''}`}
-          >
-            Pricing
-          </Link>
-          {NAV_MENUS.slice(3).map((menu) => {
+          {NAV_MENUS.map((menu) => {
             const isOpen = openMenu === menu.key;
             const isActive = location.pathname === menu.to;
             return (
@@ -294,11 +249,7 @@ export function Navbar() {
             </div>
           ))}
           <div className="mobile-nav-group">
-            <div className="mobile-nav-heading">Plans &amp; Company</div>
-            <Link to="/pricing" className="mobile-nav-link" onClick={() => setMobileOpen(false)}>
-              <span>Pricing</span>
-              <ArrowRight size={15} aria-hidden="true" />
-            </Link>
+            <div className="mobile-nav-heading">Company</div>
             <Link to="/about" className="mobile-nav-link" onClick={() => setMobileOpen(false)}>
               <span>About HumaveliOS</span>
               <ArrowRight size={15} aria-hidden="true" />
