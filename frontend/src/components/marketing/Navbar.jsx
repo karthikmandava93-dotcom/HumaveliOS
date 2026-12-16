@@ -187,6 +187,7 @@ export function Navbar() {
               </div>
             );
           })}
+          <Link to="/pricing" className={`nav-trigger ${location.pathname === '/pricing' ? 'nav-link-active' : ''}`}>Pricing</Link>
           <Link
             to="/about"
             className={`nav-trigger ${location.pathname === '/about' ? 'nav-link-active' : ''}`}
@@ -250,6 +251,7 @@ export function Navbar() {
           ))}
           <div className="mobile-nav-group">
             <div className="mobile-nav-heading">Company</div>
+            <Link to="/pricing" className="mobile-nav-link" onClick={() => setMobileOpen(false)}><span>Pricing</span><ArrowRight size={15} aria-hidden="true" /></Link>
             <Link to="/about" className="mobile-nav-link" onClick={() => setMobileOpen(false)}>
               <span>About HumaveliOS</span>
               <ArrowRight size={15} aria-hidden="true" />
