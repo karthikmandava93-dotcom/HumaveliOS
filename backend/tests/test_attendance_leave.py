@@ -77,6 +77,10 @@ def test_attendance_leave_workflow(tmp_path):
     assert other.post(base + "/clock/out").status_code == 409
     out = emp.post(base + "/clock/out")
     assert out.status_code == 200 and out.json()["worked_minutes"] >= 0
+    day = out.json()["work_date"]
+    report = emp.get(base + f"/summary?start={day}&end={day}").json()
+    assert report["daily_attendance"] == [{"date": day, "recorded": 1, "completed": 1, "open": 0}]
+    assert other.get(base + f"/summary?start={day}&end={day}").json()["daily_attendance"] == []
     assert emp.post(base + "/clock/out").status_code == 409
 
     # Leave policies are explicit; no automatic entitlements or cross-account writes.
