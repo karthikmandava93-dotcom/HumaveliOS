@@ -1317,7 +1317,7 @@ test('V12.4.4 shared workspace controls follow light and dark theme tokens', asy
   await expect(input).toHaveCSS('color','rgb(237, 245, 247)');
 });
 
-async function attendanceFixture(page,role) {
+async function attendanceFixture(page,role,{configured=true}={}) {
   await loginFixture(page,role);
   const day=new Date().toISOString().slice(0,10);
   let clock=[],requests=role==='manager'?[{id:5,employee_id:21,leave_type_id:1,start_date:day,end_date:day,days:1,status:'Pending',version:1}]:[];
@@ -1328,7 +1328,7 @@ async function attendanceFixture(page,role) {
     if(path==='/clock/in'){clock=[{id:1,employee_id:20,work_date:day,check_in_at:day+'T09:00:00Z',check_out_at:null,status:'Checked In',worked_minutes:null}];return route.fulfill({status:201,json:clock[0]});}
     if(path==='/clock/out'){clock[0]={...clock[0],check_out_at:day+'T10:00:00Z',status:'Completed',worked_minutes:60};return route.fulfill({json:clock[0]});}
     if(path==='/attendance')return route.fulfill({json:clock});
-    if(path==='/leave-types')return route.fulfill({json:[{id:1,code:'ANNUAL',label:'Annual leave',active:true}]});
+    if(path==='/leave-types')return route.fulfill({json:configured?[{id:1,code:'ANNUAL',label:'Annual leave',active:true}]:[]});
     if(path==='/allocations')return route.fulfill({json:[{employee_id:20,leave_type_id:1,year:Number(day.slice(0,4)),allocated_days:10,approved_days:0,pending_days:0,available_days:10}]});
     if(path==='/directory')return route.fulfill({json:[{id:21,employee_id:'SYN-21',full_name:'Synthetic team member',manager_user_id:2}]});
     if(path==='/managers')return route.fulfill({json:[{user_id:2,employee_id:20,full_name:'Synthetic manager'}]});
@@ -1382,4 +1382,31 @@ test('Attendance and Leave HR configuration is visible only in HR workspace',asy
   await expect(page.getByRole('heading',{name:'Leave types',exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Configure leave allocation'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Reporting links'})).toBeVisible();
+});
+
+
+test('Attendance leave shows HR setup guidance for unconfigured organization',async({page})=>{
+  await attendanceFixture(page,'employee',{configured:false});
+  await page.goto(base+'/app/attendance-leave');
+  await page.getByRole('button',{name:'Leave requests',exact:true}).click();
+  await expect(page.getByText('No leave types have been configured.',{exact:false})).toBeVisible();
+  await expect(page.getByLabel('Leave type',{exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Submit leave request'})).toBeDisabled();
+  await page.getByRole('button',{name:'View leave balances'}).click();
+  await expect(page.getByRole('heading',{name:'Leave balances'})).toBeVisible();
+});
+
+test('Attendance leave prevents an earlier or cross-year end date',async({page})=>{
+  await attendanceFixture(page,'employee');
+  await page.goto(base+'/app/attendance-leave');
+  await page.getByRole('button',{name:'Leave requests',exact:true}).click();
+  await page.getByLabel('Leave type',{exact:true}).selectOption('1');
+  const start=new Date().toISOString().slice(0,10);
+  await page.getByLabel('End date',{exact:true}).fill((Number(start.slice(0,4))-1)+'-12-31');
+  await expect(page.getByText('End date must not precede start date.',{exact:false})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Submit leave request'})).toBeDisabled();
+  await page.getByLabel('End date',{exact:true}).fill((Number(start.slice(0,4))+1)+'-01-01');
+  await expect(page.getByRole('button',{name:'Submit leave request'})).toBeDisabled();
+  await page.getByLabel('End date',{exact:true}).fill(start);
+  await expect(page.getByRole('button',{name:'Submit leave request'})).toBeEnabled();
 });
