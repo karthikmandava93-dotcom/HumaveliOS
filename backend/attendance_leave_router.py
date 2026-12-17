@@ -456,9 +456,12 @@ def summary(request: Request, response: Response, db: Session = Depends(get_db),
     l = db.query(LeaveRequest) if user.role == "admin" else scoped(db, user, LeaveRequest)
     a = a.filter(AttendanceRecord.work_date >= start, AttendanceRecord.work_date <= end)
     l = l.filter(LeaveRequest.start_date <= end, LeaveRequest.end_date >= start)
-    return {"start": start, "end": end, "attendance_records": a.count(),
-            "completed_records": a.filter(AttendanceRecord.check_out_at.is_not(None)).count(),
-            "open_records": a.filter(AttendanceRecord.check_out_at.is_(None)).count(),
+    daily = [{"date": day, "recorded": recorded, "completed": completed, "open": recorded - completed}
+             for day, recorded, completed in a.with_entities(AttendanceRecord.work_date, func.count(AttendanceRecord.id),
+                 func.count(AttendanceRecord.check_out_at)).group_by(AttendanceRecord.work_date).order_by(AttendanceRecord.work_date).all()]
+    return {"start": start, "end": end, "attendance_records": sum(row["recorded"] for row in daily),
+            "completed_records": sum(row["completed"] for row in daily),
+            "open_records": sum(row["open"] for row in daily), "daily_attendance": daily,
             "leave_requests_by_status": dict(l.with_entities(LeaveRequest.status, func.count(LeaveRequest.id)).group_by(LeaveRequest.status).all()),
             "scope": "aggregate" if user.role == "admin" else "all" if user.role == "hr" else "assigned_and_own" if user.role == "manager" else "own",
             "clock_timezone": "UTC", "leave_unit": "calendar days"}
