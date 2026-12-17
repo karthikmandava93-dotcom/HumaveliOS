@@ -1316,3 +1316,69 @@ test('V12.4.4 shared workspace controls follow light and dark theme tokens', asy
   await expect(input).toHaveCSS('background-color','rgb(23, 35, 46)');
   await expect(input).toHaveCSS('color','rgb(237, 245, 247)');
 });
+
+async function attendanceFixture(page,role) {
+  await loginFixture(page,role);
+  const day=new Date().toISOString().slice(0,10);
+  let clock=[],requests=role==='manager'?[{id:5,employee_id:21,leave_type_id:1,start_date:day,end_date:day,days:1,status:'Pending',version:1}]:[];
+  await page.route('**/api/attendance-leave/**',async route=>{
+    const req=route.request(),url=new URL(req.url()),path=url.pathname.split('/attendance-leave')[1],method=req.method();
+    if(path==='/access')return route.fulfill({json:{role,own_employee_id:20,configure:role==='hr',team_review:['manager','hr'].includes(role),aggregate:role==='admin',clock_timezone:'UTC',leave_unit:'calendar days'}});
+    if(path==='/summary')return route.fulfill({json:{start:day,end:day,attendance_records:clock.length,completed_records:clock.filter(r=>r.status==='Completed').length,open_records:clock.filter(r=>r.status==='Checked In').length,leave_requests_by_status:{Pending:requests.filter(r=>r.status==='Pending').length},scope:role==='hr'?'all':role==='manager'?'assigned_and_own':'own'}});
+    if(path==='/clock/in'){clock=[{id:1,employee_id:20,work_date:day,check_in_at:day+'T09:00:00Z',check_out_at:null,status:'Checked In',worked_minutes:null}];return route.fulfill({status:201,json:clock[0]});}
+    if(path==='/clock/out'){clock[0]={...clock[0],check_out_at:day+'T10:00:00Z',status:'Completed',worked_minutes:60};return route.fulfill({json:clock[0]});}
+    if(path==='/attendance')return route.fulfill({json:clock});
+    if(path==='/leave-types')return route.fulfill({json:[{id:1,code:'ANNUAL',label:'Annual leave',active:true}]});
+    if(path==='/allocations')return route.fulfill({json:[{employee_id:20,leave_type_id:1,year:Number(day.slice(0,4)),allocated_days:10,approved_days:0,pending_days:0,available_days:10}]});
+    if(path==='/directory')return route.fulfill({json:[{id:21,employee_id:'SYN-21',full_name:'Synthetic team member',manager_user_id:2}]});
+    if(path==='/managers')return route.fulfill({json:[{user_id:2,employee_id:20,full_name:'Synthetic manager'}]});
+    if(path==='/requests'&&method==='POST'){requests=[{id:7,employee_id:20,...req.postDataJSON(),days:1,status:'Pending',version:1}];return route.fulfill({status:201,json:requests[0]});}
+    if(path==='/requests')return route.fulfill({json:requests});
+    if(path.startsWith('/requests/')&&method==='PATCH'){requests[0]={...requests[0],status:req.postDataJSON().status,version:2};return route.fulfill({json:requests[0]});}
+    return route.fulfill({status:404,json:{detail:'Synthetic route unavailable'}});
+  });
+}
+
+test('Attendance and Leave employee self service on mobile',async({page})=>{
+  await page.setViewportSize({width:375,height:900});
+  await attendanceFixture(page,'employee');
+  await page.goto(base+'/app/attendance-leave');
+  await expect(page.getByRole('heading',{name:'Attendance & Leave',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Check in',exact:true}).click();
+  await expect(page.getByText('Checked in successfully.')).toBeVisible();
+  await page.getByRole('button',{name:'Check out',exact:true}).click();
+  await expect(page.getByText('Checked out successfully.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Check in',exact:true})).toBeDisabled();
+  await page.getByRole('button',{name:'Leave requests',exact:true}).click();
+  await page.getByLabel('Leave type',{exact:true}).selectOption('1');
+  await page.getByRole('button',{name:'Submit leave request'}).click();
+  await expect(page.getByText('Leave request submitted.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Approve leave'})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'HR setup'})).toHaveCount(0);
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Cancel request'}).click();
+  await expect(page.locator('.attendance-leave .status-pill')).toHaveText('Cancelled');
+  await page.getByRole('button',{name:'Leave balances',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Leave balances'})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+});
+
+test('Attendance and Leave assigned manager approval and HR setup visibility',async({page})=>{
+  await attendanceFixture(page,'manager');
+  await page.goto(base+'/app/attendance-leave');
+  await page.getByRole('button',{name:'Leave requests',exact:true}).click();
+  await expect(page.getByText('Synthetic team member · Annual leave',{exact:true})).toBeVisible();
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Approve leave'}).click();
+  await expect(page.locator('.attendance-leave .status-pill')).toHaveText('Approved');
+  await expect(page.getByRole('button',{name:'HR setup'})).toHaveCount(0);
+});
+
+test('Attendance and Leave HR configuration is visible only in HR workspace',async({page})=>{
+  await attendanceFixture(page,'hr');
+  await page.goto(base+'/app/attendance-leave');
+  await page.getByRole('button',{name:'HR setup',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Leave types',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Configure leave allocation'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Reporting links'})).toBeVisible();
+});
