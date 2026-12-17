@@ -6,7 +6,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, text
+from sqlalchemy import func, text, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -170,9 +170,13 @@ def committed_days(db, employee_id, leave_type_id, year, statuses):
         LeaveRequest.status.in_(statuses)).scalar())
 
 
-def allocation_shape(db, row):
-    approved = committed_days(db, row.employee_id, row.leave_type_id, row.year, ["Approved"])
-    pending = committed_days(db, row.employee_id, row.leave_type_id, row.year, ["Pending"])
+def allocation_shape(db, row, totals=None):
+    if totals is None:
+        approved = committed_days(db, row.employee_id, row.leave_type_id, row.year, ["Approved"])
+        pending = committed_days(db, row.employee_id, row.leave_type_id, row.year, ["Pending"])
+    else:
+        approved = totals.get((row.employee_id, row.leave_type_id, "Approved"), 0)
+        pending = totals.get((row.employee_id, row.leave_type_id, "Pending"), 0)
     return {"employee_id": row.employee_id, "leave_type_id": row.leave_type_id, "year": row.year,
             "allocated_days": row.allocated_days, "approved_days": approved, "pending_days": pending,
             "available_days": row.allocated_days - approved - pending, "unit": "calendar days"}
@@ -192,8 +196,15 @@ def access(request: Request, response: Response, db: Session = Depends(get_db)):
 def directory(request: Request, response: Response, db: Session = Depends(get_db), limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
     private(response)
     user = identity(request, db)
-    require_hr(user)
-    rows = db.query(Employee).filter(Employee.deleted_at.is_(None), Employee.is_active.is_(True)).order_by(Employee.id).offset(offset).limit(limit).all()
+    if user.role not in {"hr", "manager"}:
+        raise HTTPException(403, "HR or assigned manager access required")
+    q = db.query(Employee).filter(Employee.deleted_at.is_(None), Employee.is_active.is_(True))
+    if user.role == "manager":
+        own = own_employee(db, user)
+        q = q.filter((Employee.id == own) | Employee.id.in_(manager_reports(db, user))) if own is not None else q.filter(False)
+    rows = q.order_by(Employee.id).offset(offset).limit(limit).all()
+    if user.role == "manager":
+        return [{"id": e.id, "employee_id": e.employee_id, "full_name": e.full_name} for e in rows]
     links = {r.employee_id: r.manager_user_id for r in db.query(AttendanceReportingLink).filter(AttendanceReportingLink.employee_id.in_([e.id for e in rows])).all()}
     return [{"id": e.id, "employee_id": e.employee_id, "full_name": e.full_name, "manager_user_id": links.get(e.id)} for e in rows]
 
@@ -350,7 +361,18 @@ def allocations(request: Request, response: Response, db: Session = Depends(get_
     q = q.filter(LeaveAllocation.year == (year if year is not None else utc_now().year))
     if employee_id is not None:
         q = q.filter(LeaveAllocation.employee_id == employee_id)
-    return [allocation_shape(db, row) for row in q.order_by(LeaveAllocation.id).offset(offset).limit(limit).all()]
+    rows = q.order_by(LeaveAllocation.id).offset(offset).limit(limit).all()
+    if not rows:
+        return []
+    selected_year = rows[0].year
+    pairs = [(row.employee_id, row.leave_type_id) for row in rows]
+    totals = {(emp, typ, state): int(days) for emp, typ, state, days in db.query(
+        LeaveRequest.employee_id, LeaveRequest.leave_type_id, LeaveRequest.status, func.sum(LeaveRequest.days)
+    ).filter(tuple_(LeaveRequest.employee_id, LeaveRequest.leave_type_id).in_(pairs),
+             LeaveRequest.start_date >= date(selected_year, 1, 1), LeaveRequest.start_date <= date(selected_year, 12, 31),
+             LeaveRequest.status.in_(["Pending", "Approved"])).group_by(
+                 LeaveRequest.employee_id, LeaveRequest.leave_type_id, LeaveRequest.status).all()}
+    return [allocation_shape(db, row, totals) for row in rows]
 
 
 @router.post("/requests", status_code=201)
@@ -372,7 +394,7 @@ def request_leave(payload: RequestInput, request: Request, response: Response, d
                                             LeaveRequest.start_date <= payload.end_date, LeaveRequest.end_date >= payload.start_date).first()
     if overlap:
         raise HTTPException(409, "Leave overlaps a pending or approved request")
-    row = LeaveRequest(employee_id=own, **payload.model_dump(), days=days, status="Pending", version=1)
+    row = LeaveRequest(employee_id=own, created_by=user.id, **payload.model_dump(), days=days, status="Pending", version=1)
     db.add(row)
     flush(db)
     audit(db, user, "REQUEST_CREATED", "LeaveRequest", row.id)
@@ -406,7 +428,7 @@ def decide(request_id: int, payload: DecisionInput, request: Request, response: 
         if own != row.employee_id:
             raise HTTPException(403, "Only the requester may cancel pending leave")
     else:
-        if own == row.employee_id or user.role not in {"hr", "manager"}:
+        if own == row.employee_id or row.created_by == user.id or user.role not in {"hr", "manager"}:
             raise HTTPException(403, "Independent HR or assigned manager approval required")
         if not active_employee(db, row.employee_id):
             raise HTTPException(409, "Employee is no longer active")
