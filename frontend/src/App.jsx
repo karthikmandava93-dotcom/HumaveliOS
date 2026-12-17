@@ -37,6 +37,7 @@ const OnboardingPage = lazy(() => import('./pages/app/OnboardingPage').then(modu
 const RecruitmentPage = lazy(() => import('./pages/app/RecruitmentPage').then(module => ({ default: module.RecruitmentPage })));
 const GoalsPage = lazy(() => import('./pages/app/GoalsPage').then(module => ({ default: module.GoalsPage })));
 const PayrollPage = lazy(() => import('./pages/app/PayrollPage').then(module => ({ default: module.PayrollPage })));
+const AttendanceLeavePage = lazy(() => import('./pages/app/AttendanceLeavePage').then(module => ({ default: module.AttendanceLeavePage })));
 const HROperationsPage = lazy(() => import('./pages/app/HROperationsPage').then(module => ({ default: module.HROperationsPage })));
 const AnalyticsPage = lazy(() => import('./pages/app/AnalyticsPage').then(module => ({ default: module.AnalyticsPage })));
 const AdminPage = lazy(() => import('./pages/app/AdminPage').then(module => ({ default: module.AdminPage })));
@@ -120,6 +121,7 @@ export function App() {
               <Route path="recruitment" element={<WorkspaceRoute Page={RecruitmentPage} />} />
               <Route path="goals" element={<WorkspaceRoute Page={GoalsPage} />} />
               <Route path="payroll" element={<WorkspaceRoute Page={PayrollPage} />} />
+              <Route path="attendance-leave" element={<WorkspaceRoute Page={AttendanceLeavePage} />} />
               <Route path="hr-operations" element={<WorkspaceRoute Page={HROperationsPage} />} />
               <Route path="analytics" element={<WorkspaceRoute Page={AnalyticsPage} />} />
               <Route path="admin" element={<WorkspaceRoute Page={AdminPage} />} />
