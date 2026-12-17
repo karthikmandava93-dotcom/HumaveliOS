@@ -989,3 +989,62 @@ class PayrollDisbursementGrant(Base):
     granted_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+# V13 Attendance & Leave. New additive tables only.
+class AttendanceReportingLink(Base):
+    __tablename__ = "attendance_reporting_links"
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), primary_key=True)
+    manager_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+
+
+class AttendanceRecord(Base):
+    __tablename__ = "attendance_records"
+    __table_args__ = (
+        UniqueConstraint("employee_id", "work_date", name="uq_attendance_employee_day"),
+        CheckConstraint("check_out_at IS NULL OR check_out_at >= check_in_at", name="ck_attendance_time_order"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
+    work_date: Mapped[date] = mapped_column(Date, index=True)
+    check_in_at: Mapped[datetime] = mapped_column(DateTime)
+    check_out_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class LeaveType(Base):
+    __tablename__ = "attendance_leave_types"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str] = mapped_column(String(32), unique=True)
+    label: Mapped[str] = mapped_column(String(100))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class LeaveAllocation(Base):
+    __tablename__ = "attendance_leave_allocations"
+    __table_args__ = (
+        UniqueConstraint("employee_id", "leave_type_id", "year", name="uq_leave_allocation_employee_type_year"),
+        CheckConstraint("allocated_days >= 0 AND allocated_days <= 366", name="ck_leave_allocation_days"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
+    leave_type_id: Mapped[int] = mapped_column(ForeignKey("attendance_leave_types.id"))
+    year: Mapped[int] = mapped_column(Integer)
+    allocated_days: Mapped[int] = mapped_column(Integer)
+
+
+class LeaveRequest(Base):
+    __tablename__ = "attendance_leave_requests"
+    __table_args__ = (
+        CheckConstraint("end_date >= start_date AND days > 0", name="ck_leave_request_dates"),
+        CheckConstraint("status IN ('Pending','Approved','Rejected','Cancelled')", name="ck_leave_request_status"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
+    leave_type_id: Mapped[int] = mapped_column(ForeignKey("attendance_leave_types.id"))
+    start_date: Mapped[date] = mapped_column(Date, index=True)
+    end_date: Mapped[date] = mapped_column(Date)
+    days: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), default="Pending", index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
