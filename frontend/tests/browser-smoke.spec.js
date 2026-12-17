@@ -1324,7 +1324,7 @@ async function attendanceFixture(page,role) {
   await page.route('**/api/attendance-leave/**',async route=>{
     const req=route.request(),url=new URL(req.url()),path=url.pathname.split('/attendance-leave')[1],method=req.method();
     if(path==='/access')return route.fulfill({json:{role,own_employee_id:20,configure:role==='hr',team_review:['manager','hr'].includes(role),aggregate:role==='admin',clock_timezone:'UTC',leave_unit:'calendar days'}});
-    if(path==='/summary')return route.fulfill({json:{start:day,end:day,attendance_records:clock.length,completed_records:clock.filter(r=>r.status==='Completed').length,open_records:clock.filter(r=>r.status==='Checked In').length,leave_requests_by_status:{Pending:requests.filter(r=>r.status==='Pending').length},scope:role==='hr'?'all':role==='manager'?'assigned_and_own':'own'}});
+    if(path==='/summary')return route.fulfill({json:{start:day,end:day,attendance_records:clock.length,completed_records:clock.filter(r=>r.status==='Completed').length,open_records:clock.filter(r=>r.status==='Checked In').length,leave_requests_by_status:{Pending:requests.filter(r=>r.status==='Pending').length},daily_attendance:clock.length?[{date:day,recorded:clock.length,completed:clock.filter(r=>r.status==='Completed').length,open:clock.filter(r=>r.status==='Checked In').length}]:[],scope:role==='hr'?'all':role==='manager'?'assigned_and_own':'own'}});
     if(path==='/clock/in'){clock=[{id:1,employee_id:20,work_date:day,check_in_at:day+'T09:00:00Z',check_out_at:null,status:'Checked In',worked_minutes:null}];return route.fulfill({status:201,json:clock[0]});}
     if(path==='/clock/out'){clock[0]={...clock[0],check_out_at:day+'T10:00:00Z',status:'Completed',worked_minutes:60};return route.fulfill({json:clock[0]});}
     if(path==='/attendance')return route.fulfill({json:clock});
@@ -1349,6 +1349,7 @@ test('Attendance and Leave employee self service on mobile',async({page})=>{
   await page.getByRole('button',{name:'Check out',exact:true}).click();
   await expect(page.getByText('Checked out successfully.')).toBeVisible();
   await expect(page.getByRole('button',{name:'Check in',exact:true})).toBeDisabled();
+  await expect(page.getByRole('region',{name:'Daily attendance activity'}).getByText('1 recorded · 1 completed')).toBeVisible();
   await page.getByRole('button',{name:'Leave requests',exact:true}).click();
   await page.getByLabel('Leave type',{exact:true}).selectOption('1');
   await page.getByRole('button',{name:'Submit leave request'}).click();
