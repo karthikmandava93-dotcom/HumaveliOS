@@ -69,9 +69,11 @@ def test_attendance_leave_workflow(tmp_path):
     assert emp.post(base + "/clock/in").status_code == 409
     assert other.get(base + "/attendance").json() == []
     assert manager.get(base + "/attendance").json() == []  # Name match is not authorization.
+    assert {e["id"] for e in manager.get(base + "/directory").json()} == {ids["manager"][1]}
     assert admin.get(base + "/attendance").json() == []
     assert hr.put(base + "/reporting", json={"employee_id": employee_id, "manager_user_id": manager_user}).status_code == 200
     assert len(manager.get(base + "/attendance").json()) == 1
+    assert {e["id"] for e in manager.get(base + "/directory").json()} == {ids["manager"][1], employee_id}
     assert other.post(base + "/clock/out").status_code == 409
     out = emp.post(base + "/clock/out")
     assert out.status_code == 200 and out.json()["worked_minutes"] >= 0
