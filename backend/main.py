@@ -4,9 +4,11 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import time
+from threading import Lock
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,6 +18,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, Field
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import TimeoutError as DatabasePoolTimeout
+from sqlalchemy.pool import QueuePool
 from starlette.concurrency import run_in_threadpool
 
 from security import (AUTH_COOKIE_NAME, SECURITY_HEADERS, secure_auth_cookie, trusted_web_origins, unsafe_browser_origin_allowed, auth_rate_limiter, get_client_ip, create_user_session, verify_session_token, extract_request_token, revoke_session_by_token, validate_password_policy, revoke_all_user_sessions, serialize_audit_json, parse_audit_json)
@@ -326,11 +329,53 @@ async def authentication_middleware(request, call_next):
 # ============================================================
 # Allows local development, custom domain, and Vercel deployments.
 
+_pool_telemetry_lock = Lock()
+_pool_timeout_count = 0
+_pool_timeout_last_log = None
+_stability_logger = logging.getLogger("humavelios.stability")
+
+
+def _record_database_pool_timeout():
+    """Count capacity failures without recording request or database details."""
+    global _pool_timeout_count, _pool_timeout_last_log
+    with _pool_telemetry_lock:
+        _pool_timeout_count += 1
+        now = time.monotonic()
+        should_log = _pool_timeout_last_log is None or now - _pool_timeout_last_log >= 60
+        if should_log:
+            _pool_timeout_last_log = now
+        count = _pool_timeout_count
+    if should_log:
+        _stability_logger.warning("database_pool_timeout total_since_process_start=%d", count)
+
+
+def _database_pool_snapshot():
+    with _pool_telemetry_lock:
+        count = _pool_timeout_count
+    pool = engine.pool
+    snapshot = {
+        "timeout_count": count,
+        "scope": "current process; since startup for timeout count; point-in-time pool gauges",
+        "pool_type": type(pool).__name__,
+        "queue_pool_gauges_available": isinstance(pool, QueuePool),
+    }
+    # Inspect pool counters without checking out a connection or exposing the URL.
+    if isinstance(pool, QueuePool):
+        snapshot.update({
+            "configured_pool_size": pool.size(),
+            "checked_out": pool.checkedout(),
+            "checked_in": pool.checkedin(),
+            "overflow_connections": max(0, pool.overflow()),
+        })
+    return snapshot
+
+
 @app.middleware("http")
 async def security_headers_middleware(request, call_next):
     try:
         response = await call_next(request)
     except DatabasePoolTimeout:
+        _record_database_pool_timeout()
         # Fail closed; never misreport a database capacity problem as invalid credentials.
         response = JSONResponse(
             status_code=503,
@@ -3729,7 +3774,9 @@ def root():
 @app.get("/metrics/performance")
 def get_performance_metrics(request: Request):
     ensure_admin_request(request)
-    return JSONResponse(content=performance_monitor.snapshot(), headers={"Cache-Control": "no-store"})
+    snapshot = performance_monitor.snapshot()
+    snapshot["database_pool"] = _database_pool_snapshot()
+    return JSONResponse(content=snapshot, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/health")
