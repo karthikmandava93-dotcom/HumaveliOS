@@ -30,6 +30,7 @@ function Workspace({role}) {
   const [balanceOffset,setBalanceOffset]=useState(0);
   const [directoryOffset,setDirectoryOffset]=useState(0);
   const [year,setYear]=useState(String(new Date().getUTCFullYear()));
+  const [range,setRange]=useState(()=>({start:today().slice(0,8)+'01',end:today()}));
   const [leaveStatus,setLeaveStatus]=useState('');
   const [result,setResult]=useState(null);
   const [saving,setSaving]=useState(false);
@@ -39,7 +40,7 @@ function Workspace({role}) {
   const [type,setType]=useState({code:'',label:''});
   const [allocation,setAllocation]=useState({employee_id:'',leave_type_id:'',year:String(new Date().getUTCFullYear()),allocated_days:''});
   const [reporting,setReporting]=useState({employee_id:'',manager_user_id:''});
-  const key=JSON.stringify([revision,attendanceOffset,requestOffset,balanceOffset,directoryOffset,year,leaveStatus,role]);
+  const key=JSON.stringify([revision,attendanceOffset,requestOffset,balanceOffset,directoryOffset,year,leaveStatus,role,range.start,range.end]);
   const ready=result?.key===key;
   const data=ready?result.data:null;
   useEffect(()=>{
@@ -53,8 +54,8 @@ function Workspace({role}) {
         const own=access.own_employee_id;
         const hr=access.configure===true&&role==='hr';
         const [summary,attendance,requests,types,balances,personal,directory,managers]=await Promise.all([
-          get(BASE+'/summary'),
-          get(query('/attendance',{limit:PAGE,offset:attendanceOffset})),
+          get(query('/summary',range)),
+          get(query('/attendance',{limit:PAGE,offset:attendanceOffset,...range})),
           get(query('/requests',{limit:PAGE,offset:requestOffset,...(leaveStatus?{status:leaveStatus}:{})})),
           get(BASE+'/leave-types'),
           get(query('/allocations',{limit:PAGE,offset:balanceOffset,year})),
@@ -67,7 +68,7 @@ function Workspace({role}) {
       }catch(e){if(!signal.aborted)setResult({key,error:e.message||'Unable to load attendance and leave.'});}
     }
     load();return()=>controller.abort();
-  },[key,revision,attendanceOffset,requestOffset,balanceOffset,directoryOffset,year,leaveStatus,role]);
+  },[key,revision,attendanceOffset,requestOffset,balanceOffset,directoryOffset,year,leaveStatus,role,range]);
   const refresh=()=>setRevision(v=>v+1);
   async function mutate(path,method,body,message,onDone){
     if(saving)return;
@@ -101,10 +102,19 @@ function Workspace({role}) {
     {mutationError&&<div role="alert" className="app-alert app-alert--error">{mutationError}</div>}
     {!ready?<p role="status">Loading attendance and leave…</p>:result.error?<div role="alert" className="app-alert app-alert--error">{result.error}<div><button type="button" className="btn btn-secondary" onClick={refresh}>Retry</button></div></div>:data&&<>
       <p className="hr-ops-scope">{scopeLabel[data.summary.scope]||'Authorized records'} · {data.summary.start} to {data.summary.end} · UTC</p>
+      <form className="hr-ops-filters surface-card hr-ops-panel" aria-label="Report range" onSubmit={e=>{e.preventDefault();const form=e.currentTarget.elements;const next={start:form.reportStart.value,end:form.reportEnd.value};if(next.end<next.start||(Date.parse(next.end)-Date.parse(next.start))/86400000>366){setMutationError('Select a valid range of at most 367 calendar days.');return;}setMutationError('');setRange(next);setAttendanceOffset(0);}}>
+        <label>Report from<input required name="reportStart" type="date" className="form-input" defaultValue={range.start}/></label>
+        <label>Report to<input required name="reportEnd" type="date" className="form-input" defaultValue={range.end}/></label>
+        <button className="btn btn-secondary" disabled={disabled}>Apply report dates</button>
+      </form>
       <div className="hr-ops-kpis">{[['Attendance records',data.summary.attendance_records],['Completed records',data.summary.completed_records],['Open clock records',data.summary.open_records],['Pending leave requests',data.summary.leave_requests_by_status?.Pending??0]].map(([label,value])=><div className="app-kpi-card" key={label}><span className="kpi-tile-label">{label}</span><strong className="kpi-tile-value">{value??'—'}</strong></div>)}</div>
       <nav className="hr-ops-actions" aria-label="Attendance and leave sections">{['Attendance','Leave requests','Leave balances',...(hr?['HR setup']:[])].map(item=><button type="button" key={item} className={'btn '+(tab===item?'btn-primary':'btn-secondary')} aria-pressed={tab===item} disabled={saving} onClick={()=>setTab(item)}>{item}</button>)}</nav>
       {tab==='Attendance'&&<>
         {own!=null?<Panel title="My attendance"><div className="hr-ops-row"><span><strong>{openRecord?'Checked in':ownRecord?.work_date===today()?'Completed today':'Not checked in today'}</strong><small>{openRecord?'Started '+utc(ownRecord.check_in_at):'One server-recorded check-in and check-out per UTC date.'}</small></span></div><div className="hr-ops-actions"><button className="btn btn-primary" type="button" disabled={disabled||!canCheckIn} onClick={()=>mutate('/clock/in','POST',undefined,'Checked in successfully.')}>Check in</button><button className="btn btn-secondary" type="button" disabled={disabled||!openRecord} onClick={()=>mutate('/clock/out','POST',undefined,'Checked out successfully.')}>Check out</button></div></Panel>:<Panel title="My attendance"><p>No active linked employee record. Ask HR to link your account for personal attendance and leave.</p></Panel>}
+        <Panel title="Daily attendance activity">
+          <p>Recorded activity only; no shift, absence rate or holiday assumptions.</p>
+          {!data.summary.daily_attendance?.length?<p>No recorded activity in the selected range.</p>:data.summary.daily_attendance.map(day=><article className="hr-ops-row" key={day.date}><span><strong>{day.date}</strong><small>{day.recorded} recorded · {day.completed} completed</small></span><span>{day.open} open</span></article>)}
+        </Panel>
         <Panel title="Attendance history">
           {!data.attendance.length?<p>No attendance records in your scope.</p>:data.attendance.map(row=><article key={row.id} className="hr-ops-row"><span><strong>{employeeName(row.employee_id)} · {row.work_date}</strong><small>In: {utc(row.check_in_at)}</small><small>Out: {utc(row.check_out_at)}</small></span><span className="hr-ops-row-status"><span className="status-pill">{row.status}</span><small>{minutes(row.worked_minutes)}</small></span></article>)}
           <Pagination label="attendance" offset={attendanceOffset} length={data.attendance.length} disabled={disabled} onChange={setAttendanceOffset}/>
