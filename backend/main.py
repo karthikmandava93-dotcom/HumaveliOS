@@ -15,6 +15,8 @@ from perf_observability import PerformanceMiddleware, install_sql_monitor, perfo
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, Field
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import TimeoutError as DatabasePoolTimeout
+from starlette.concurrency import run_in_threadpool
 
 from security import (AUTH_COOKIE_NAME, SECURITY_HEADERS, secure_auth_cookie, trusted_web_origins, unsafe_browser_origin_allowed, auth_rate_limiter, get_client_ip, create_user_session, verify_session_token, extract_request_token, revoke_session_by_token, validate_password_policy, revoke_all_user_sessions, serialize_audit_json, parse_audit_json)
 from rbac_engine import PORTAL_ROLE_MAP, PORTAL_HOME_MAP, verify_totp_code, ensure_rbac_seeds
@@ -222,6 +224,23 @@ def ensure_admin_user() -> None:
 WEB_ORIGINS = trusted_web_origins()
 
 
+def _authenticated_user_snapshot(token):
+    """Keep synchronous database work and its session in the same worker."""
+    if not token:
+        return None
+    with SessionLocal() as db:
+        verified = verify_session_token(db, token)
+        if not verified:
+            return None
+        user, _session = verified
+        return {"sub": str(user.id), "email": user.email, "role": user.role}
+
+
+def _audit_authorization_denial(request, path):
+    with SessionLocal() as db:
+        log_audit(db, request, "AUTHZ_DENIED", "Authorization", target_type="Route", target_id=path, result="denied")
+
+
 @app.middleware("http")
 async def authentication_middleware(request, call_next):
     path = request.url.path
@@ -231,16 +250,12 @@ async def authentication_middleware(request, call_next):
         return await call_next(request)
 
     token = extract_request_token(request)
-    with SessionLocal() as db:
-        verified = verify_session_token(db, token) if token else None
-        if not verified:
-            return JSONResponse(status_code=401, content={"detail": "Authentication required"})
-        user, session = verified
-
-        role = user.role
-        request.state.user = {"sub": str(user.id), "email": user.email, "role": role}
-
-        allowed = True
+    snapshot = await run_in_threadpool(_authenticated_user_snapshot, token)
+    if not snapshot:
+        return JSONResponse(status_code=401, content={"detail": "Authentication required"})
+    request.state.user = snapshot
+    role = snapshot["role"]
+    allowed = True
 
     if path.startswith("/audit-logs") or path == "/metrics/performance":
         allowed = role == "admin"
@@ -300,8 +315,7 @@ async def authentication_middleware(request, call_next):
             allowed = role in {"hr", "manager"}
 
     if not allowed:
-        with SessionLocal() as db:
-            log_audit(db, request, "AUTHZ_DENIED", "Authorization", target_type="Route", target_id=path, result="denied")
+        await run_in_threadpool(_audit_authorization_denial, request, path)
         return JSONResponse(status_code=403, content={"detail": "Your role does not have access to this resource"})
 
     return await call_next(request)
@@ -314,7 +328,15 @@ async def authentication_middleware(request, call_next):
 
 @app.middleware("http")
 async def security_headers_middleware(request, call_next):
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except DatabasePoolTimeout:
+        # Fail closed; never misreport a database capacity problem as invalid credentials.
+        response = JSONResponse(
+            status_code=503,
+            content={"detail": "Service temporarily unavailable. Please try again shortly."},
+            headers={"Retry-After": "5", "Cache-Control": "no-store"},
+        )
     for key, value in SECURITY_HEADERS.items():
         response.headers[key] = value
     return response
