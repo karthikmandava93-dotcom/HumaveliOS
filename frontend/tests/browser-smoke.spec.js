@@ -1460,3 +1460,58 @@ test('Compliance HR publishes a draft and tracks acknowledgements',async({page})
   await expect(page.getByText('Policy published.')).toBeVisible();
   await expect(page.getByRole('region',{name:'Acknowledgement tracking'}).getByText('Synthetic employee')).toBeVisible();
 });
+
+async function pulseFixture(page,role){
+  await loginFixture(page,role);
+  const day=new Date().toISOString().slice(0,10);
+  const questions=[['clarity','I understand what is expected of me at work.'],['workload','My workload is manageable.'],['support','I receive the support I need to do my work.'],['belonging','I feel respected and included at work.'],['growth','I have opportunities to learn and grow.']].map(([key,label])=>({key,label}));
+  const surveys=[{id:1,title:'December pulse',description:'Voluntary synthetic survey',deadline:day,status:'Open',eligible:true,submitted:false,can_submit:true,question_set:1}];
+  await page.route('**/api/pulse/**',async route=>{
+    const req=route.request(),url=new URL(req.url()),path=url.pathname.split('/pulse')[1],method=req.method();
+    if(path==='/access')return route.fulfill({json:{role,can_manage:role==='hr',linked:true,minimum_responses:5,questions}});
+    if(path==='/surveys'&&method==='POST'){surveys.unshift({id:2,...req.postDataJSON(),status:'Draft',eligible:false,submitted:false,can_submit:false});return route.fulfill({status:201,json:surveys[0]});}
+    if(path==='/surveys')return route.fulfill({json:surveys});
+    if(path.endsWith('/respond')){surveys[0].submitted=true;surveys[0].can_submit=false;return route.fulfill({status:201,json:{submitted:true}});}
+    if(path.endsWith('/results'))return route.fulfill({json:{status:'available',minimum_responses:5,eligible_count:10,response_count:5,response_rate:50,questions:questions.map(q=>({...q,average:4.2}))}});
+    if(method==='PATCH'){surveys[0].status=req.postDataJSON().action==='open'?'Open':'Closed';surveys[0].can_submit=surveys[0].status==='Open';return route.fulfill({json:surveys[0]});}
+    return route.fulfill({status:404,json:{detail:'Synthetic pulse route unavailable'}});
+  });
+  return questions;
+}
+
+test('Pulse employee can submit all required confidential ratings on mobile',async({page})=>{
+  await page.setViewportSize({width:375,height:900});
+  const questions=await pulseFixture(page,'employee');
+  await page.goto(base+'/app/pulse');
+  await expect(page.getByRole('heading',{name:'Pulse & Surveys',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Open December pulse'}).click();
+  await expect(page.getByRole('button',{name:'Submit feedback'})).toBeDisabled();
+  for(const q of questions)await page.getByLabel(q.label,{exact:true}).selectOption('4');
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Submit feedback'}).click();
+  await expect(page.getByText('Survey response submitted.')).toBeVisible();
+  await expect(page.getByText('Your response has been submitted.',{exact:false})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Create survey'})).toHaveCount(0);
+  await expect(page.getByRole('region',{name:'Aggregate results'})).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+});
+
+test('Pulse HR creates, launches and closes survey before aggregate results',async({page})=>{
+  await pulseFixture(page,'hr');
+  await page.goto(base+'/app/pulse');
+  await page.getByRole('button',{name:'Create survey'}).click();
+  await page.getByLabel('Survey title').fill('New pulse');
+  await page.getByRole('button',{name:'Save survey draft'}).click();
+  await expect(page.getByText('Survey draft created.')).toBeVisible();
+  await page.getByRole('button',{name:'Open New pulse'}).click();
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Launch survey'}).click();
+  await expect(page.getByText('Survey opened.')).toBeVisible();
+  await expect(page.getByRole('region',{name:'Aggregate results'})).toHaveCount(0);
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Close survey',exact:true}).click();
+  await expect(page.getByText('Survey closed.')).toBeVisible();
+  const report=page.getByRole('region',{name:'Aggregate results'});
+  await expect(report.getByText('50%',{exact:true})).toBeVisible();
+  await expect(report.getByText('4.20 / 5',{exact:true})).toHaveCount(5);
+});

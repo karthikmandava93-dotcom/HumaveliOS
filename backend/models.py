@@ -1080,3 +1080,46 @@ class PolicyAcknowledgement(Base):
     employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
     actor_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     acknowledged_at: Mapped[datetime] = mapped_column(DateTime)
+
+# V15 Pulse & Surveys: no individual answer rows or free-text responses.
+class PulseSurvey(Base):
+    __tablename__ = "pulse_surveys"
+    __table_args__ = (
+        CheckConstraint("status IN ('Draft','Open','Closed')", name="ck_pulse_status"),
+        CheckConstraint("question_set = 1", name="ck_pulse_question_set"),
+        CheckConstraint("eligible_count >= 0 AND response_count >= 0 AND response_count <= eligible_count", name="ck_pulse_counts"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(String(1000))
+    deadline: Mapped[date] = mapped_column(Date)
+    question_set: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(16), default="Draft", index=True)
+    eligible_count: Mapped[int] = mapped_column(Integer, default=0)
+    response_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    opened_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class PulseEligibility(Base):
+    __tablename__ = "pulse_eligibilities"
+    __table_args__ = (UniqueConstraint("survey_id", "employee_id", name="uq_pulse_eligible_employee"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    survey_id: Mapped[int] = mapped_column(ForeignKey("pulse_surveys.id"), index=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    submitted: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class PulseAggregate(Base):
+    __tablename__ = "pulse_aggregates"
+    __table_args__ = (
+        UniqueConstraint("survey_id", "question_key", name="uq_pulse_question"),
+        CheckConstraint("score_sum >= 0", name="ck_pulse_score_sum"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    survey_id: Mapped[int] = mapped_column(ForeignKey("pulse_surveys.id"), index=True)
+    question_key: Mapped[str] = mapped_column(String(32))
+    score_sum: Mapped[int] = mapped_column(Integer, default=0)

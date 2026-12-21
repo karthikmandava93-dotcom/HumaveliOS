@@ -151,6 +151,7 @@ export function AppShell() {
       { to: '/app/payroll', label: 'Payroll & Compensation', icon: Briefcase },
       { to: '/app/attendance-leave', label: 'Attendance & Leave', icon: FileClock },
       { to: '/app/compliance', label: 'Compliance & Policies', icon: Shield },
+      { to: '/app/pulse', label: 'Pulse & Surveys', icon: BarChart3 },
       { to: '/app/analytics', label: 'Analytics & Lifecycle', icon: BarChart3 },
       { to: '/app/admin', label: 'Users & Audit Logs', icon: Shield },
     ];
@@ -199,7 +200,7 @@ export function AppShell() {
   };
 
 
-    const groups=[['COMMAND',['/app','/app/friction-radar','/app/action-centre']],['WORKFORCE & TALENT',['/app/employees','/app/onboarding','/app/recruitment']],['PERFORMANCE & INSIGHTS',['/app/goals','/app/analytics','/app/impact']],['OPERATIONS',['/app/hr-operations','/app/payroll','/app/attendance-leave']],['COMPLIANCE',['/app/compliance']],['ADMINISTRATION',['/app/admin','/app/settings','/app/profile']]];
+    const groups=[['COMMAND',['/app','/app/friction-radar','/app/action-centre']],['WORKFORCE & TALENT',['/app/employees','/app/onboarding','/app/recruitment']],['PERFORMANCE & INSIGHTS',['/app/goals','/app/pulse','/app/analytics','/app/impact']],['OPERATIONS',['/app/hr-operations','/app/payroll','/app/attendance-leave']],['COMPLIANCE',['/app/compliance']],['ADMINISTRATION',['/app/admin','/app/settings','/app/profile']]];
     const covered=groups.flatMap(g=>g[1]);
     const extra=navItems.filter(i=>!covered.includes(i.to));
     if(extra.length)groups.push(['MORE',extra.map(i=>i.to)]);

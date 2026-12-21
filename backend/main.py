@@ -440,6 +440,8 @@ from attendance_leave_router import router as attendance_leave_router
 app.include_router(attendance_leave_router)
 from compliance_router import router as compliance_router
 app.include_router(compliance_router)
+from pulse_router import router as pulse_router
+app.include_router(pulse_router)
 
 
 # ============================================================
