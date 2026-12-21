@@ -1410,3 +1410,53 @@ test('Attendance leave prevents an earlier or cross-year end date',async({page})
   await page.getByLabel('End date',{exact:true}).fill(start);
   await expect(page.getByRole('button',{name:'Submit leave request'})).toBeEnabled();
 });
+
+async function policyFixture(page,role) {
+  await loginFixture(page,role);
+  const day=new Date().toISOString().slice(0,10);
+  const policies=[{id:1,code:'WORKPLACE',revision:1,title:'Workplace conduct',category:'Conduct',body:'Read the synthetic conduct policy.',status:'Published',due_date:day,published_at:day+'T01:00:00Z',acknowledged_at:null}];
+  await page.route('**/api/compliance/**',async route=>{
+    const req=route.request(),url=new URL(req.url()),path=url.pathname.split('/compliance')[1],method=req.method();
+    if(path==='/access')return route.fulfill({json:{role,can_manage:role==='hr',can_acknowledge:true}});
+    if(path==='/policies'&&method==='POST'){policies.unshift({id:2,revision:1,...req.postDataJSON(),status:'Draft',published_at:null,acknowledged_at:null});return route.fulfill({status:201,json:policies[0]});}
+    if(path==='/policies')return route.fulfill({json:policies});
+    if(path.endsWith('/acknowledge')){policies[0].acknowledged_at=day+'T02:00:00Z';return route.fulfill({status:201,json:{policy_id:1,acknowledged_at:policies[0].acknowledged_at}});}
+    if(path.endsWith('/coverage'))return route.fulfill({json:{scope:'current_active_linked',eligible:2,acknowledged:1,pending:1,overdue:0,records:[{employee_id:'SYN-1',name:'Synthetic employee',acknowledged_at:day+'T02:00:00Z'}]}});
+    if(method==='PATCH'){policies[0].status='Published';policies[0].published_at=day+'T01:00:00Z';return route.fulfill({json:policies[0]});}
+    return route.fulfill({status:404,json:{detail:'Synthetic policy route unavailable'}});
+  });
+}
+
+test('Compliance employee can read and explicitly acknowledge a policy on mobile',async({page})=>{
+  await page.setViewportSize({width:375,height:900});
+  await policyFixture(page,'employee');
+  await page.goto(base+'/app/compliance');
+  await expect(page.getByRole('heading',{name:'Compliance & Policies',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Open Workplace conduct revision 1'}).click();
+  await expect(page.getByText('Read the synthetic conduct policy.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Acknowledge policy'})).toBeDisabled();
+  await page.getByLabel('I confirm I have read this policy revision.').check();
+  await page.getByRole('button',{name:'Acknowledge policy'}).click();
+  await expect(page.getByText('Policy acknowledgement recorded.')).toBeVisible();
+  await expect(page.getByText('Acknowledged on',{exact:false})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Create policy'})).toHaveCount(0);
+  await expect(page.getByRole('region',{name:'Acknowledgement tracking'})).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+});
+
+test('Compliance HR publishes a draft and tracks acknowledgements',async({page})=>{
+  await policyFixture(page,'hr');
+  await page.goto(base+'/app/compliance');
+  await page.getByRole('button',{name:'Create policy',exact:true}).click();
+  await page.getByLabel('Policy code').fill('HANDBOOK');
+  await page.getByLabel('Policy title').fill('Employee handbook');
+  await page.getByLabel('Category',{exact:true}).fill('HR');
+  await page.getByLabel('Policy text').fill('Synthetic approved handbook content.');
+  await page.getByRole('button',{name:'Save policy draft'}).click();
+  await expect(page.getByText('Policy draft created.')).toBeVisible();
+  await page.getByRole('button',{name:'Open Employee handbook revision 1'}).click();
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Publish policy'}).click();
+  await expect(page.getByText('Policy published.')).toBeVisible();
+  await expect(page.getByRole('region',{name:'Acknowledgement tracking'}).getByText('Synthetic employee')).toBeVisible();
+});

@@ -11,7 +11,7 @@ function visit(key) {
   for (const dependency of manifest[key].imports || []) visit(dependency);
 }
 visit(entry);
-for (const page of ['AppShell', 'OverviewPage', 'PayrollPage', 'RecruitmentPage', 'AttendanceLeavePage']) {
+for (const page of ['AppShell', 'OverviewPage', 'PayrollPage', 'RecruitmentPage', 'AttendanceLeavePage', 'CompliancePoliciesPage']) {
   const key = 'src/pages/app/' + page + '.jsx';
   assert.ok(manifest[key]?.isDynamicEntry, page + ' must remain a dynamic entry');
   assert.ok(!initial.has(key), page + ' must not be in the initial static graph');

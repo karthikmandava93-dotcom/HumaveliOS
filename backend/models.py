@@ -1049,3 +1049,34 @@ class LeaveRequest(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+# V14 Compliance & Policies: immutable policy revisions, explicit receipts.
+class CompliancePolicy(Base):
+    __tablename__ = "compliance_policies"
+    __table_args__ = (
+        UniqueConstraint("code", "revision", name="uq_compliance_policy_revision"),
+        CheckConstraint("revision >= 1", name="ck_compliance_policy_revision"),
+        CheckConstraint("status IN ('Draft','Published','Archived')", name="ck_compliance_policy_status"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str] = mapped_column(String(40), index=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(160))
+    category: Mapped[str] = mapped_column(String(80))
+    body: Mapped[str] = mapped_column(Text)
+    due_date: Mapped[date] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(16), default="Draft", index=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class PolicyAcknowledgement(Base):
+    __tablename__ = "compliance_policy_acknowledgements"
+    __table_args__ = (UniqueConstraint("policy_id", "employee_id", name="uq_policy_ack_employee"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    policy_id: Mapped[int] = mapped_column(ForeignKey("compliance_policies.id"), index=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
+    actor_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    acknowledged_at: Mapped[datetime] = mapped_column(DateTime)

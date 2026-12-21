@@ -1,0 +1,111 @@
+"""Synthetic policy lifecycle, authorization and immutable acknowledgement regression."""
+import base64
+import os
+import sys
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+
+
+def test_policy_lifecycle(tmp_path):
+    os.environ["DATABASE_URL"] = "sqlite:///" + (tmp_path / "policy.db").as_posix()
+    for key in ("PEOPLEOS_ADMIN_EMAIL", "PEOPLEOS_ADMIN_PASSWORD", "PEOPLEOS_MFA_TOTP_SECRET"):
+        os.environ.pop(key, None)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from main import app, hash_password
+    from database import SessionLocal
+    from models import AuditLog, Employee, User, UserEmployeeLink, PolicyAcknowledgement
+    from fastapi.testclient import TestClient
+    from sqlalchemy import event
+    import pytest
+    password = "Synthetic!Policy9"
+    salt = b"synthetic-policy"
+    ids = {}
+    with SessionLocal() as db:
+        for name, role in (("hr", "hr"), ("admin", "admin"), ("manager", "manager"),
+                           ("employee", "employee"), ("other", "employee"), ("unlinked", "employee")):
+            user = User(email=f"policy-{name}@example.com", role=role, password_hash=hash_password(password, salt),
+                        password_salt=base64.urlsafe_b64encode(salt).decode(), is_active=True)
+            employee = Employee(employee_id="POL-" + name, full_name="Synthetic " + name, email=user.email,
+                                department="Test", designation="Analyst", employment_type="Full-Time",
+                                date_of_joining=datetime.utcnow(), manager="Synthetic manager")
+            db.add_all([user, employee])
+            db.flush()
+            ids[name] = employee.id
+            if name != "unlinked":
+                db.add(UserEmployeeLink(user_id=user.id, employee_id=employee.id))
+        db.commit()
+    clients = {}
+    for name in ids:
+        client = TestClient(app)
+        response = client.post("/auth/login", json={"email": f"policy-{name}@example.com", "password": password})
+        assert response.status_code == 200, response.text
+        clients[name] = client
+    hr, admin, manager, emp, other, unlinked = [clients[n] for n in ("hr", "admin", "manager", "employee", "other", "unlinked")]
+    base = "/compliance"
+    url = base + "/policies"
+    assert TestClient(app).get(url).status_code == 401
+    assert emp.get(base+"/access").json() == {"role":"employee", "can_manage":False, "can_acknowledge":True}
+    assert emp.get(url).headers["cache-control"] == "no-store"
+    assert unlinked.get(base+"/access").json()["can_acknowledge"] is False
+    due = (datetime.now(timezone.utc).date()+timedelta(days=5)).isoformat()
+    payload = {"code":"WORKPLACE", "title":"Synthetic policy", "category":"Conduct", "body":"Read this sample policy.", "due_date":due}
+    for client in (emp, manager, admin):
+        assert client.post(url, json=payload).status_code == 403
+    assert hr.post(url, json={**payload,"due_date":"2000-01-01"}).status_code == 400
+    created = hr.post(url, json=payload)
+    assert created.status_code == 201, created.text
+    first = created.json()["id"]
+    first_url = url + f"/{first}"
+    assert created.json()["status"] == "Draft" and created.json()["revision"] == 1
+    assert hr.post(url, json=payload).status_code == 409
+    assert emp.get(url).json() == []
+    assert admin.get(url).json() == []
+    assert manager.get(url).json() == []
+    assert emp.post(first_url+"/acknowledge", json={"acknowledged":True}).status_code == 404
+    assert emp.patch(first_url, json={"action":"publish"}).status_code == 403
+    assert hr.get(first_url+"/coverage").status_code == 404
+    assert hr.patch(first_url, json={"action":"publish"}).status_code == 200
+    assert hr.patch(first_url, json={"action":"publish"}).status_code == 409
+    assert unlinked.get(url).json() == []
+    assert unlinked.post(first_url+"/acknowledge", json={"acknowledged":True}).status_code == 403
+    assert emp.get(url).json()[0]["body"] == payload["body"]
+    assert emp.post(first_url+"/acknowledge", json={"acknowledged":True,"employee_id":ids["other"]}).status_code == 422
+    assert emp.post(first_url+"/acknowledge", json={"acknowledged":False}).status_code == 422
+    assert emp.get(first_url+"/coverage").status_code == 403
+    assert manager.get(first_url+"/coverage").status_code == 403
+    assert admin.get(first_url+"/coverage").status_code == 403
+    def fail_audit(*args):
+        raise RuntimeError("synthetic policy audit failure")
+    event.listen(AuditLog, "before_insert", fail_audit)
+    try:
+        with pytest.raises(RuntimeError, match="synthetic policy audit failure"):
+            emp.post(first_url+"/acknowledge", json={"acknowledged":True})
+    finally:
+        event.remove(AuditLog, "before_insert", fail_audit)
+    assert emp.get(url).json()[0]["acknowledged_at"] is None
+    receipt = emp.post(first_url+"/acknowledge", json={"acknowledged":True})
+    assert receipt.status_code == 201, receipt.text
+    assert emp.post(first_url+"/acknowledge", json={"acknowledged":True}).status_code == 409
+    assert other.get(url).json()[0]["acknowledged_at"] is None
+    assert manager.get(url).json()[0]["acknowledged_at"] is None
+    report = hr.get(first_url+"/coverage").json()
+    assert report["eligible"] == 5 and report["acknowledged"] == 1 and report["pending"] == 4
+    assert len(hr.get(first_url+"/coverage?limit=2&offset=2").json()["records"]) == 2
+    second = hr.post(url,json={**payload,"title":"Synthetic revised policy","body":"New text."}).json()
+    assert second["revision"] == 2
+    second_url = url + f"/{second['id']}"
+    assert hr.patch(second_url,json={"action":"publish"}).status_code == 200
+    visible = emp.get(url).json()
+    assert [p["status"] for p in visible] == ["Published","Archived"]
+    assert visible[0]["acknowledged_at"] is None and visible[1]["acknowledged_at"] == receipt.json()["acknowledged_at"]
+    assert len(other.get(url).json()) == 1
+    assert emp.post(first_url+"/acknowledge",json={"acknowledged":True}).status_code == 404
+    historic = hr.get(first_url+"/coverage").json()
+    assert historic["scope"] == "historical_receipts" and historic["eligible"] is None and historic["acknowledged"] == 1
+    assert emp.post(second_url+"/acknowledge",json={"acknowledged":True}).status_code == 201
+    assert hr.patch(second_url,json={"action":"archive"}).status_code == 200
+    assert other.get(url).json() == []
+    assert len(emp.get(url).json()) == 2
+    with SessionLocal() as db:
+        assert db.query(PolicyAcknowledgement).count() == 2
+        assert db.query(AuditLog).filter(AuditLog.module == "Compliance & Policies").count() >= 8

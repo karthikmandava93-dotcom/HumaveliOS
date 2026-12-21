@@ -438,6 +438,8 @@ app.include_router(payroll_disbursement_router)
 app.include_router(payroll_release_router)
 from attendance_leave_router import router as attendance_leave_router
 app.include_router(attendance_leave_router)
+from compliance_router import router as compliance_router
+app.include_router(compliance_router)
 
 
 # ============================================================
