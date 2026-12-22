@@ -104,7 +104,7 @@ export function AnalyticsPage() {
         </div>
       </div>
 
-      <WorkforceReportPanel key={user?.role} analytics={analytics} role={user?.role} />
+      <WorkforceReportPanel key={String(user?.sub ?? user?.id) + ":" + user?.role} userId={user?.sub ?? user?.id} analytics={analytics} role={user?.role} />
 
       <WorkforcePlanningPanel key={'planning-' + user?.role} analytics={analytics} role={user?.role} />
 

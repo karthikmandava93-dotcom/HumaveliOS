@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reportSections, reportRows, reportCsv } from '../src/lib/workforceReport.js';
+import { reportSections, reportRows, reportCsv, reportTemplateStorageKey, normalizeReportTemplates, loadReportTemplates } from '../src/lib/workforceReport.js';
 
 const fixture = {
   total_employees: 3, active_rate: 100, average_tenure_months: null, recent_joiners_90_days: 0,
@@ -33,4 +33,19 @@ test('CSV quotes labels, uses CRLF, preserves Unicode and neutralizes spreadshee
   for (const label of labels.slice(0,6)) assert.ok(csv.includes('"' + "'" + label + '"'));
   assert.ok(csv.includes('"हिंदी, ""HR""",0,"employees"'));
   assert.ok(csv.endsWith('\r\n'));
+});
+
+test('V19 templates are account and role scoped and retain only allowed section identifiers', () => {
+  const hrKey=reportTemplateStorageKey('1','hr');
+  assert.notEqual(hrKey,reportTemplateStorageKey('2','hr'));
+  assert.notEqual(hrKey,reportTemplateStorageKey('1','manager'));
+  assert.equal(reportTemplateStorageKey('1','employee'),null);
+  assert.equal(reportTemplateStorageKey(null,'hr'),null);
+  const raw=[{name:'Monthly',keys:['department','hiring','department','unknown'],rows:[{email:'private@example.com'}]}, {name:' MONTHLY ',keys:['workforce']},{name:'Invalid',keys:['unknown']}];
+  assert.deepEqual(normalizeReportTemplates(raw,'hr'),[{name:'Monthly',keys:['department','hiring']}]);
+  assert.deepEqual(normalizeReportTemplates(raw,'manager'),[{name:'Monthly',keys:['department']}]);
+  assert.deepEqual(normalizeReportTemplates(raw,'employee'),[]);
+  assert.equal(normalizeReportTemplates(Array.from({length:12},(_,i)=>({name:'T'+i,keys:['workforce']})),'hr').length,10);
+  assert.deepEqual(loadReportTemplates({getItem:()=>'{invalid'},hrKey,'hr'),[]);
+  assert.deepEqual(loadReportTemplates({getItem:()=>JSON.stringify(raw)},hrKey,'hr'),[{name:'Monthly',keys:['department','hiring']}]);
 });

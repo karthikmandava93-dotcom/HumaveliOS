@@ -1662,3 +1662,42 @@ for (const stage of ['Interview', 'Offer']) {
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
   });
 }
+
+
+test('V19 saved report templates persist selection only and are scoped by account role', async ({page}) => {
+  await page.setViewportSize({width:375,height:900});
+  await loginFixture(page,'hr');
+  await page.route('**/api/analytics/summary', route=>route.fulfill({json:v16Analytics}));
+  await page.goto(base+'/app/analytics');
+  let report=page.getByRole('region',{name:'Workforce report builder'});
+  await report.getByRole('button',{name:'Clear selection'}).click();
+  await report.getByRole('checkbox',{name:'Department breakdown'}).check();
+  await report.getByRole('checkbox',{name:'Hiring funnel reach'}).check();
+  await report.getByLabel('Template name').fill('Monthly report');
+  await report.getByRole('button',{name:'Save report template'}).click();
+  await expect(report.getByText('Template saved on this browser.')).toBeVisible();
+  const storage=await page.evaluate(()=>JSON.parse(localStorage.getItem('humavelios:report-templates:v1:hr:1')));
+  expect(storage).toEqual([{name:'Monthly report',keys:['department','hiring']}]);
+  await page.reload();
+  report=page.getByRole('region',{name:'Workforce report builder'});
+  await report.getByLabel('Saved template').selectOption('Monthly report');
+  await report.getByRole('button',{name:'Apply template'}).click();
+  await expect(report.getByRole('checkbox',{name:'Department breakdown'})).toBeChecked();
+  await expect(report.getByRole('checkbox',{name:'Hiring funnel reach'})).toBeChecked();
+  await expect(report.getByRole('checkbox',{name:'Workforce overview'})).not.toBeChecked();
+  await expect(report.getByRole('status')).toHaveText('3 report rows selected');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  await loginFixture(page,'manager');
+  await page.route('**/api/analytics/summary', route=>route.fulfill({json:v16Analytics}));
+  await page.reload();
+  await expect(report.getByLabel('Saved template').locator('option[value="Monthly report"]')).toHaveCount(0);
+  await expect(report.getByRole('checkbox',{name:'Hiring funnel reach'})).toHaveCount(0);
+  await loginFixture(page,'hr');
+  await page.route('**/api/analytics/summary', route=>route.fulfill({json:v16Analytics}));
+  await page.reload();
+  await report.getByLabel('Saved template').selectOption('Monthly report');
+  await report.getByRole('button',{name:'Remove template'}).click();
+  await expect(report.getByLabel('Saved template').locator('option[value="Monthly report"]')).toHaveCount(0);
+  await page.reload();
+  await expect(report.getByLabel('Saved template').locator('option[value="Monthly report"]')).toHaveCount(0);
+});

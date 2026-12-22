@@ -11,7 +11,7 @@ const roadmap = {
   '/app/recruitment': [['Career site and application portal','Branded job listings and candidate self-service.'],['Offer management','Approval-controlled offers and digital acceptance.'],['Talent pools','Consent-based candidate relationship management.']],
   '/app/goals': [['360-degree feedback','Structured peer, manager and self-review cycles.'],['Performance calibration','Controlled review calibration and moderation.'],['Development plans','Individual learning and career development journeys.']],
   '/app/hr-operations': [['POSH Compliance','Restricted, confidential compliance workflows.'],['Employee service automation','Configurable service workflows and knowledge base.']],
-  '/app/analytics': [['Saved report templates','Reusable configurations and scheduled aggregate reports.']],
+  '/app/analytics': [['Scheduled aggregate reports','Scheduled generation and delivery of aggregate reports.']],
   '/app/impact': [['Impact report scheduling','Recurring evidence-based executive reports.'],['Financial system integrations','Validated cost inputs and outcome attribution.']],
   '/app/admin': [['Enterprise identity','Single sign-on and managed identity provisioning.'],['Custom access policies','Fine-grained permission administration.'],['Integration management','Controlled external integration configuration.']],
 };

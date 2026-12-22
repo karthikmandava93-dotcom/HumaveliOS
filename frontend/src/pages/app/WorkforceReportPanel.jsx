@@ -1,12 +1,56 @@
 import { useState } from 'react';
 import { Download } from 'lucide-react';
-import { reportSections, reportRows, reportCsv } from '../../lib/workforceReport';
+import { reportSections, reportRows, reportCsv, reportTemplateStorageKey, loadReportTemplates, normalizeReportTemplates, MAX_REPORT_TEMPLATES } from '../../lib/workforceReport';
 
-export function WorkforceReportPanel({ analytics, role }) {
+export function WorkforceReportPanel({ analytics, role, userId }) {
   const available = reportSections(analytics, role);
   const [selected, setSelected] = useState(['workforce']);
   const [error, setError] = useState('');
   const rows = reportRows(available, selected);
+  const storageKey = reportTemplateStorageKey(userId, role);
+  const [templates, setTemplates] = useState(() => {
+    try { return loadReportTemplates(window.localStorage, storageKey, role); } catch { return []; }
+  });
+  const [templateName, setTemplateName] = useState('');
+  const [chosenTemplate, setChosenTemplate] = useState('');
+  const [templateNotice, setTemplateNotice] = useState('');
+  const currentKeys = available.filter(section => selected.includes(section.key)).map(section => section.key);
+  const activeTemplate = templates.find(template => template.name === chosenTemplate);
+  const trimmedName = templateName.trim();
+  const nameExists = templates.some(template => template.name.toLowerCase() === trimmedName.toLowerCase());
+
+  function persistTemplates(next, message) {
+    try {
+      const clean = normalizeReportTemplates(next, role);
+      window.localStorage.setItem(storageKey, JSON.stringify(clean));
+      setTemplates(clean);
+      setTemplateNotice(message);
+      setError('');
+      return true;
+    } catch {
+      setError('Templates could not be saved on this browser. Your report selection is unchanged.');
+      return false;
+    }
+  }
+
+  function saveTemplate() {
+    if (!storageKey || !trimmedName || nameExists || !currentKeys.length || templates.length >= MAX_REPORT_TEMPLATES) return;
+    if (persistTemplates([...templates, {name:trimmedName, keys:currentKeys}], 'Template saved on this browser.')) {
+      setChosenTemplate(trimmedName);
+      setTemplateName('');
+    }
+  }
+
+  function applyTemplate() {
+    if (!activeTemplate) return;
+    const keys = available.filter(section => activeTemplate.keys.includes(section.key)).map(section => section.key);
+    setSelected(keys);
+    setTemplateNotice(keys.length === activeTemplate.keys.length ? 'Template applied to current analytics.' : 'Template applied; unavailable sections were skipped.');
+  }
+
+  function deleteTemplate() {
+    if (activeTemplate && persistTemplates(templates.filter(template => template.name !== chosenTemplate), 'Template removed.')) setChosenTemplate('');
+  }
 
   function download() {
     if (!rows.length) return;
@@ -56,6 +100,27 @@ export function WorkforceReportPanel({ analytics, role }) {
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelected([])}>Clear selection</button>
         <button type="button" className="btn btn-primary btn-sm" onClick={download} disabled={!rows.length}><Download size={16} aria-hidden="true" /> Download CSV</button>
       </div>
+      {storageKey && <section aria-label="Saved report templates" style={{display:'grid',gap:'0.65rem',minWidth:0}}>
+        <h3 style={{fontSize:'0.95rem'}}>Saved report templates</h3>
+        <p style={{fontSize:'0.8rem',color:'var(--text-secondary)'}}>Save section selections on this browser for this account and role. Report data is not saved. Scheduled reports are not included.</p>
+        <label className="form-label">Template name
+          <input className="form-input" maxLength={48} value={templateName} onChange={e=>{setTemplateName(e.target.value);setTemplateNotice('');}} placeholder="e.g. Monthly workforce" />
+        </label>
+        <button className="btn btn-secondary btn-sm" type="button" disabled={!trimmedName || nameExists || !currentKeys.length || templates.length >= MAX_REPORT_TEMPLATES} onClick={saveTemplate}>Save report template</button>
+        {nameExists && <small>A template with this name already exists.</small>}
+        {templates.length >= MAX_REPORT_TEMPLATES && <small>Maximum 10 templates. Remove one before saving another.</small>}
+        <label className="form-label">Saved template
+          <select className="form-select" value={chosenTemplate} onChange={e=>{setChosenTemplate(e.target.value);setTemplateNotice('');}}>
+            <option value="">Select a template</option>
+            {templates.map(template=><option key={template.name} value={template.name}>{template.name}</option>)}
+          </select>
+        </label>
+        <div style={{display:'flex',flexWrap:'wrap',gap:'0.5rem'}}>
+          <button className="btn btn-secondary btn-sm" type="button" disabled={!activeTemplate} onClick={applyTemplate}>Apply template</button>
+          <button className="btn btn-secondary btn-sm" type="button" disabled={!activeTemplate} onClick={deleteTemplate}>Remove template</button>
+        </div>
+        {templateNotice && <p aria-live="polite" style={{fontSize:'0.85rem'}}>{templateNotice}</p>}
+      </section>}
       {error && <p role="alert" className="app-alert app-alert--error">{error}</p>}
       <p role="status" style={{ fontSize: '0.86rem', color: 'var(--text-secondary)' }}>{rows.length} report rows selected</p>
       {rows.length ? (

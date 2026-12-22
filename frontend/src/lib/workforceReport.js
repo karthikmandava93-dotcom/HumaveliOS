@@ -50,3 +50,35 @@ export function reportCsv(rows) {
     ...rows.map(row => [row.section, row.metric, row.value, row.unit]),
   ].map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
+
+
+// Browser-local templates hold only section identifiers, never metric values or employee data.
+export const MAX_REPORT_TEMPLATES = 10;
+export function reportTemplateStorageKey(userId, role) {
+  if (!['admin', 'hr', 'manager'].includes(role) || !/^\d+$/.test(String(userId ?? ''))) return null;
+  return 'humavelios:report-templates:v1:' + role + ':' + String(userId);
+}
+
+export function normalizeReportTemplates(input, role) {
+  if (!Array.isArray(input) || !['admin', 'hr', 'manager'].includes(role)) return [];
+  const allowed = new Set(sections.map(([key]) => key).filter(key => key !== 'hiring' || role === 'hr'));
+  const output = [];
+  const names = new Set();
+  for (const item of input.slice(0, 100)) {
+    if (!item || typeof item.name !== 'string' || !Array.isArray(item.keys)) continue;
+    const name = item.name.trim();
+    if (!name || name.length > 48 || names.has(name.toLowerCase())) continue;
+    const keys = [...new Set(item.keys.filter(key => allowed.has(key)))];
+    if (!keys.length) continue;
+    names.add(name.toLowerCase());
+    output.push({ name, keys });
+    if (output.length >= MAX_REPORT_TEMPLATES) break;
+  }
+  return output;
+}
+
+export function loadReportTemplates(storage, key, role) {
+  if (!key) return [];
+  try { return normalizeReportTemplates(JSON.parse(storage.getItem(key) || '[]'), role); }
+  catch { return []; }
+}
