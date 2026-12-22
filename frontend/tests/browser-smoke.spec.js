@@ -1564,3 +1564,48 @@ test('V16 manager reporting cannot select recruitment and employee cannot open a
   await expect(page.getByRole('heading',{name:'Access restricted'})).toBeVisible();
   await expect(page.getByRole('region',{name:'Workforce report builder'})).toHaveCount(0);
 });
+
+
+test('V17 HR models month-by-month headcount, target gap and invalid exits on mobile', async ({page}) => {
+  await page.setViewportSize({width:375,height:900});
+  await loginFixture(page,'hr');
+  await page.route('**/api/analytics/summary', route => route.fulfill({json:{...v16Analytics,total_employees:12,active_employees:10}}));
+  await page.goto(base+'/app/analytics');
+  const planner=page.getByRole('region',{name:'Workforce scenario planning'});
+  await expect(planner.getByText('Current active headcount:',{exact:false})).toContainText('10');
+  await planner.getByLabel('Planning horizon').selectOption('3');
+  await planner.getByLabel('Planned hires per month').fill('2');
+  await planner.getByLabel('Planned exits per month').fill('1');
+  await planner.getByLabel('Target active headcount (optional)').fill('15');
+  const summary=planner.getByRole('status',{name:'Scenario summary'});
+  await expect(summary.getByText('13',{exact:true})).toBeVisible();
+  await expect(summary.getByText('-2',{exact:true})).toBeVisible();
+  const projection=planner.getByRole('region',{name:'Monthly headcount projection'});
+  await expect(projection.getByRole('row')).toHaveCount(4);
+  await expect(projection.getByRole('row',{name:'Month 3 12 2 1 13'})).toBeVisible();
+  await planner.getByLabel('Planned hires per month').fill('0');
+  await planner.getByLabel('Planned exits per month').fill('6');
+  await expect(planner.getByRole('alert')).toHaveText('Month 2: planned exits exceed the available headcount.');
+  await expect(projection).toHaveCount(0);
+  await planner.getByRole('button',{name:'Reset scenario'}).click();
+  await expect(planner.getByLabel('Planning horizon')).toHaveValue('6');
+  await expect(planner.getByLabel('Target active headcount (optional)')).toHaveValue('');
+  await expect(projection.getByRole('row')).toHaveCount(7);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+});
+
+test('V17 manager uses exact scoped zero baseline and employee cannot access planning', async ({page}) => {
+  await loginFixture(page,'manager');
+  await page.route('**/api/analytics/summary',route=>route.fulfill({json:{total_employees:0,active_employees:0}}));
+  await page.goto(base+'/app/analytics');
+  const planner=page.getByRole('region',{name:'Workforce scenario planning'});
+  await expect(planner.getByText('Direct reports only.',{exact:false})).toBeVisible();
+  await expect(planner.getByText('Current active headcount:',{exact:false})).toContainText('0');
+  await planner.getByLabel('Planned hires per month').fill('2');
+  await expect(planner.getByRole('status',{name:'Scenario summary'}).getByText('12',{exact:true})).toHaveCount(2);
+  await page.unroute('**/api/**');
+  await loginFixture(page,'employee');
+  await page.goto(base+'/app/analytics');
+  await expect(page.getByRole('heading',{name:'Access restricted'})).toBeVisible();
+  await expect(planner).toHaveCount(0);
+});

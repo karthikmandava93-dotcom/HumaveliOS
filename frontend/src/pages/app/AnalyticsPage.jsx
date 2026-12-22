@@ -3,6 +3,7 @@ import { AlertCircle, BarChart3 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { WorkforceReportPanel } from './WorkforceReportPanel';
+import { WorkforcePlanningPanel } from './WorkforcePlanningPanel';
 
 function BreakdownBars({ title, data }) {
   const entries = Object.entries(data || {});
@@ -58,11 +59,14 @@ export function AnalyticsPage() {
 
   if (!analytics || analytics.total_employees === 0) {
     return (
+      <>
       <div className="app-empty-state">
         <BarChart3 size={28} color="var(--brand-primary)" />
         <strong>No workforce analytics yet</strong>
         <p style={{ fontSize: '0.9rem' }}>Add employee records in Employees 360 to generate analytics.</p>
       </div>
+      {analytics && <WorkforcePlanningPanel key={'planning-' + user?.role} analytics={analytics} role={user?.role} />}
+      </>
     );
   }
 
@@ -102,6 +106,8 @@ export function AnalyticsPage() {
 
       <WorkforceReportPanel key={user?.role} analytics={analytics} role={user?.role} />
 
+      <WorkforcePlanningPanel key={'planning-' + user?.role} analytics={analytics} role={user?.role} />
+
       <div className="workspace-fluid-grid">
         <BreakdownBars title="Department Breakdown" data={analytics.department_breakdown} />
         <BreakdownBars title="Tenure Distribution" data={analytics.tenure_distribution} />
@@ -127,4 +133,5 @@ export function AnalyticsPage() {
     </>
   );
 }
+
 
