@@ -1701,3 +1701,37 @@ test('V19 saved report templates persist selection only and are scoped by accoun
   await page.reload();
   await expect(report.getByLabel('Saved template').locator('option[value="Monthly report"]')).toHaveCount(0);
 });
+
+
+test('V20 onboarding cohort review filters real phase counts, protects employee view, and fits mobile', async ({page}) => {
+  await page.setViewportSize({width:375,height:900});
+  const fixture=[
+    {...onboardingFixture[0],created_at:'2026-01-01T00:00:00',target_date_30:'2000-01-01',tasks:[{id:101,phase:'day_30',title:'Synthetic finished task',category:'General',due_day:30,is_completed:true},{id:102,phase:'day_30',title:'Synthetic pending task',category:'General',due_day:30,is_completed:false}]},
+    {...onboardingFixture[0],id:2,employee_id:2,employee_name:'Synthetic second',created_at:'2026-02-01',tasks:[]}
+  ];
+  await loginFixture(page,'hr');
+  await page.route('**/api/onboarding',route=>route.fulfill({json:fixture}));
+  await page.route('**/api/employees/search',route=>route.fulfill({json:[]}));
+  await page.goto(base+'/app/onboarding');
+  const panel=page.getByRole('region',{name:'Onboarding cohort review'});
+  await panel.getByRole('button',{name:'View cohort review'}).click();
+  const table=panel.getByRole('region',{name:'Milestone completion by phase'});
+  await expect(table.getByRole('row').nth(1)).toContainText('1 / 2 (50%)');
+  await panel.getByLabel('Plan creation cohort').selectOption('2026-02');
+  await expect(table.getByRole('row').nth(1)).toContainText('0 / 0 (not available)');
+  await panel.getByLabel('Plan creation cohort').selectOption('2026-01');
+  await expect(table.getByRole('row').nth(1).getByRole('cell').nth(1)).toHaveText('1');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  await loginFixture(page,'manager');
+  await page.route('**/api/onboarding',route=>route.fulfill({json:[fixture[0]]}));
+  await page.route('**/api/employees/search',route=>route.fulfill({json:[]}));
+  await page.reload();
+  await panel.getByRole('button',{name:'View cohort review'}).click();
+  await expect(panel.getByText('Your authorized team only.',{exact:false})).toBeVisible();
+  await expect(panel.getByLabel('Plan creation cohort').locator('option[value="2026-02"]')).toHaveCount(0);
+  await loginFixture(page,'employee');
+  await page.route('**/api/onboarding',route=>route.fulfill({json:[fixture[0]]}));
+  await page.reload();
+  await expect(page.getByRole('heading',{name:'My onboarding plan'})).toBeVisible();
+  await expect(panel).toHaveCount(0);
+});

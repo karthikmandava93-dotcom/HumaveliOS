@@ -37,7 +37,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
-      - run: node --test tests/workspaceAccess.test.js tests/workforceReport.test.js tests/workforcePlanning.test.js
+      - run: node --test tests/workspaceAccess.test.js tests/workforceReport.test.js tests/workforcePlanning.test.js tests/onboardingCohorts.test.js
       - run: npm run lint
       - run: npm run build
         if: ${{ !cancelled() }}

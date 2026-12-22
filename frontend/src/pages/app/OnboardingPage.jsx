@@ -3,6 +3,7 @@ import { AlertCircle, CheckCircle2, CheckSquare, ClipboardList, Clock, Plus, Ref
 import '../../styles/onboarding-v5.css';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { OnboardingCohortPanel } from './OnboardingCohortPanel';
 
 const PHASES = [{key:'day_30',title:'Days 1–30',subtitle:'Foundation',target:'target_date_30',due:30},{key:'day_60',title:'Days 31–60',subtitle:'Integration',target:'target_date_60',due:60},{key:'day_90',title:'Days 61–90',subtitle:'Ownership',target:'target_date_90',due:90}];
 const completed = plan => plan.status === 'Completed' || plan.progress === 100;
@@ -158,6 +159,7 @@ export function OnboardingPage() {
       {error&&<div className="app-alert app-alert--error" role="alert"><AlertCircle size={16}/>{error}</div>}
       {notice&&<div className="app-alert app-alert--success" role="status"><CheckCircle2 size={16}/>{notice}</div>}
       {!loading&&!error&&<div className="app-kpi-grid ob-kpis" aria-label="Onboarding metrics">{[[ 'Total plans',plans.length,Users],['Active plans',plans.length-doneCount,Clock],['Completed plans',doneCount,CheckCircle2],['Tasks completed',taskCount+' / '+allTasks.length,ClipboardList]].map(([name,value,Icon])=><div key={name} className="app-kpi-card"><div className="ob-kpi-head"><span className="kpi-tile-label">{name}</span><Icon size={18} aria-hidden="true"/></div><div className="kpi-tile-value">{value}</div></div>)}</div>}
+      {canManage&&!loading&&!error&&<OnboardingCohortPanel key={(user?.sub ?? user?.id ?? user?.email)+':'+user?.role} plans={plans} role={user?.role}/>}
       {canManage&&!loading&&!error&&!eligible.length&&<p className="ob-note">No employees without a plan are available. Existing plans are preserved; manage their tasks below.</p>}
       {loading?<div className="surface-card module-loading ob-loading" role="status"><span className="module-loading-label">Loading onboarding plans...</span><div className="workspace-skeleton"/><div className="workspace-skeleton"/></div>
       :error&&!plans.length?<div className="app-empty-state"><strong>Onboarding unavailable</strong><button className="btn btn-secondary" onClick={()=>loadData()}>Retry</button></div>
