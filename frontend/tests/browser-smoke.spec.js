@@ -1515,3 +1515,52 @@ test('Pulse HR creates, launches and closes survey before aggregate results',asy
   await expect(report.getByText('50%',{exact:true})).toBeVisible();
   await expect(report.getByText('4.20 / 5',{exact:true})).toHaveCount(5);
 });
+
+
+const v16Analytics = {
+  total_employees: 3, active_rate: 100, average_tenure_months: 12,
+  recent_joiners_90_days: 0, department_breakdown: {Operations: 2, Finance: 1},
+  tenure_distribution: {'1–2 yr': 3}, lifecycle: {recorded_exits: 0, status_breakdown: {Active: 3}},
+  data_quality: {email: 0}, recruitment: {funnel_intelligence: {stage_reach: {Applied: 9}}},
+};
+
+test('V16 HR builds and downloads only selected aggregate rows on mobile', async ({page}) => {
+  await page.setViewportSize({width:375,height:900});
+  await loginFixture(page,'hr');
+  await page.route('**/api/analytics/summary', route => route.fulfill({json:v16Analytics}));
+  await page.goto(base+'/app/analytics');
+  const report = page.getByRole('region',{name:'Workforce report builder'});
+  await expect(report).toBeVisible();
+  await report.getByRole('button',{name:'Clear selection'}).click();
+  await expect(report.getByRole('button',{name:'Download CSV'})).toBeDisabled();
+  await report.getByRole('checkbox',{name:'Department breakdown'}).check();
+  await expect(report.getByRole('status')).toHaveText('2 report rows selected');
+  const preview = report.getByRole('region',{name:'Report preview'});
+  await expect(preview.getByText('Operations',{exact:true})).toBeVisible();
+  await expect(preview.getByText('Applied',{exact:true})).toHaveCount(0);
+  const pending = page.waitForEvent('download');
+  await report.getByRole('button',{name:'Download CSV'}).click();
+  const download = await pending;
+  expect(download.suggestedFilename()).toMatch(/^humavelios-workforce-report-\d{4}-\d{2}-\d{2}\.csv$/);
+  const { readFile } = await import('node:fs/promises');
+  const csv = await readFile(await download.path(), 'utf8');
+  expect(csv).toContain('"Department breakdown","Operations",2,"employees"');
+  expect(csv).not.toContain('Applied');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+});
+
+test('V16 manager reporting cannot select recruitment and employee cannot open analytics', async ({page}) => {
+  await loginFixture(page,'manager');
+  await page.route('**/api/analytics/summary', route => route.fulfill({json:v16Analytics}));
+  await page.goto(base+'/app/analytics');
+  const report = page.getByRole('region',{name:'Workforce report builder'});
+  await expect(report.getByText('Direct reports only.',{exact:false})).toBeVisible();
+  await expect(report.getByRole('checkbox',{name:'Hiring funnel reach'})).toHaveCount(0);
+  await report.getByRole('button',{name:'Select all'}).click();
+  await expect(report.getByRole('region',{name:'Report preview'}).getByText('Applied',{exact:true})).toHaveCount(0);
+  await page.unroute('**/api/**');
+  await loginFixture(page,'employee');
+  await page.goto(base+'/app/analytics');
+  await expect(page.getByRole('heading',{name:'Access restricted'})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Workforce report builder'})).toHaveCount(0);
+});

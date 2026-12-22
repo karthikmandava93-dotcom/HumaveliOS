@@ -37,8 +37,9 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
-      - run: node --test tests/workspaceAccess.test.js
+      - run: node --test tests/workspaceAccess.test.js tests/workforceReport.test.js
       - run: npm run lint
       - run: npm run build
         if: ${{ !cancelled() }}
       - run: node scripts/check-workspace-bundle.mjs
+

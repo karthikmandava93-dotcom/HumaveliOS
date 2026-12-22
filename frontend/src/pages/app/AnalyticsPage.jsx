@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { AlertCircle, BarChart3 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
+import { WorkforceReportPanel } from './WorkforceReportPanel';
 
 function BreakdownBars({ title, data }) {
   const entries = Object.entries(data || {});
@@ -29,6 +31,7 @@ function BreakdownBars({ title, data }) {
 }
 
 export function AnalyticsPage() {
+  const { user } = useAuth();
   const [analytics, setAnalytics] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -97,6 +100,8 @@ export function AnalyticsPage() {
         </div>
       </div>
 
+      <WorkforceReportPanel key={user?.role} analytics={analytics} role={user?.role} />
+
       <div className="workspace-fluid-grid">
         <BreakdownBars title="Department Breakdown" data={analytics.department_breakdown} />
         <BreakdownBars title="Tenure Distribution" data={analytics.tenure_distribution} />
@@ -122,3 +127,4 @@ export function AnalyticsPage() {
     </>
   );
 }
+
