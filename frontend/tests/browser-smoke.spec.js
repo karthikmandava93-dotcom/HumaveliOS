@@ -1609,3 +1609,56 @@ test('V17 manager uses exact scoped zero baseline and employee cannot access pla
   await expect(page.getByRole('heading',{name:'Access restricted'})).toBeVisible();
   await expect(planner).toHaveCount(0);
 });
+
+for (const stage of ['Interview', 'Offer']) {
+  test('V18 interview scorecards are stage-bound and preserve candidate stage: ' + stage, async ({page}) => {
+    await page.setViewportSize({width:375,height:900});
+    await loginFixture(page,'hr');
+    const candidate={id:1,candidate_id:'SYN-SCORE-1',full_name:'Synthetic interview candidate',email:'candidate@example.com',role:'Analyst',department:'Operations',source:'Direct',stage,applied_date:'2026-12-01',updated_at:'2026-12-01T00:00:00'};
+    const records=[];
+    let submissions=0;
+    await page.route('**/api/candidates**', async route=>{
+      const req=route.request();
+      const url=new URL(req.url());
+      if(url.pathname.endsWith('/interview-scorecards')) {
+        if(req.method()==='POST') {
+          submissions++;
+          const payload=req.postDataJSON();
+          expect(payload).toEqual({round_number:1,role_knowledge:4,problem_solving:0,communication:0,practical_demonstration:0,evidence:'Synthetic observed job-related evidence.'});
+          records.unshift({id:1,round_number:1,rubric_version:1,ratings:{role_knowledge:4,problem_solving:0,communication:0,practical_demonstration:0},evidence:payload.evidence,reviewer:'hr@example.com',own_review:true,created_at:'2026-12-01T00:00:00Z'});
+          return route.fulfill({status:201,json:records[0]});
+        }
+        return route.fulfill({json:{records,has_more:false,can_submit:stage==='Interview',own_rounds:records.map(r=>r.round_number)}});
+      }
+      expect(req.method()).toBe('GET');
+      return route.fulfill({json:[candidate]});
+    });
+    await page.route('**/api/recruitment/summary',route=>route.fulfill({json:{total_candidates:1,open_pipeline:1,hired_candidates:0,hire_conversion_rate:0,stage_breakdown:{[stage]:1}}}));
+    await page.goto(base+'/app/recruitment');
+    await page.getByRole('button',{name:'Pipeline',exact:true}).click();
+    await page.getByRole('button',{name:candidate.full_name,exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:'Candidate 360'});
+    await dialog.getByRole('button',{name:'Interview scorecards'}).click();
+    const panel=dialog.getByRole('region',{name:'Interview scorecard workspace'});
+    await expect(panel.getByText('No scorecards recorded.')).toBeVisible();
+    if(stage==='Interview') {
+      await expect(panel.getByRole('button',{name:'Record scorecard'})).toBeDisabled();
+      await panel.getByLabel('Interview round').selectOption('1');
+      await panel.getByLabel('Role knowledge').selectOption('4');
+      await panel.getByLabel('Job-related evidence').fill('Synthetic observed job-related evidence.');
+      await panel.getByRole('button',{name:'Record scorecard'}).click();
+      await expect(panel.getByText('Interview scorecard recorded.')).toBeVisible();
+      await expect(panel.getByText('Round 1 · Your scorecard')).toBeVisible();
+      await expect(panel.getByText('Synthetic observed job-related evidence.')).toBeVisible();
+      await expect(panel.getByLabel('Interview round').locator('option[value="1"]')).toHaveCount(0);
+      expect(submissions).toBe(1);
+    } else {
+      await expect(panel.getByText('New scorecards can only be recorded in the Interview stage.')).toBeVisible();
+      await expect(panel.getByRole('button',{name:'Record scorecard'})).toHaveCount(0);
+      expect(submissions).toBe(0);
+    }
+    await dialog.getByRole('button',{name:'Close',exact:true}).click();
+    await expect(page.getByLabel('Stage for '+candidate.full_name)).toHaveValue(stage);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  });
+}

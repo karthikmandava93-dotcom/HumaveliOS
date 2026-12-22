@@ -1123,3 +1123,25 @@ class PulseAggregate(Base):
     survey_id: Mapped[int] = mapped_column(ForeignKey("pulse_surveys.id"), index=True)
     question_key: Mapped[str] = mapped_column(String(32))
     score_sum: Mapped[int] = mapped_column(Integer, default=0)
+
+# V18 — interview scorecards are HR-authored evidence, not automatic decisions.
+class InterviewScorecard(Base):
+    __tablename__ = "interview_scorecards"
+    __table_args__ = (
+        UniqueConstraint("candidate_id", "reviewer_id", "round_number", name="uq_interview_scorecard_round_reviewer"),
+        CheckConstraint("round_number >= 1 AND round_number <= 10", name="ck_interview_scorecard_round"),
+        CheckConstraint("rubric_version = 1", name="ck_interview_scorecard_rubric"),
+        CheckConstraint("role_knowledge BETWEEN 0 AND 5 AND problem_solving BETWEEN 0 AND 5 AND communication BETWEEN 0 AND 5 AND practical_demonstration BETWEEN 0 AND 5", name="ck_interview_scorecard_ratings"),
+        CheckConstraint("role_knowledge + problem_solving + communication + practical_demonstration > 0", name="ck_interview_scorecard_assessed"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    candidate_id: Mapped[int] = mapped_column(ForeignKey("candidates.id"), index=True)
+    reviewer_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    round_number: Mapped[int] = mapped_column(Integer)
+    rubric_version: Mapped[int] = mapped_column(Integer, default=1)
+    role_knowledge: Mapped[int] = mapped_column(Integer)
+    problem_solving: Mapped[int] = mapped_column(Integer)
+    communication: Mapped[int] = mapped_column(Integer)
+    practical_demonstration: Mapped[int] = mapped_column(Integer)
+    evidence: Mapped[str] = mapped_column(String(2000))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
