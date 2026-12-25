@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, Briefcase, CheckCircle2, Plus, Trash2, Upload } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import '../../styles/recruitment-v6.css';
@@ -48,6 +48,10 @@ export function RecruitmentPage() {
   const [search, setSearch] = useState('');
   const [filters, setFilters] = useState({department:'',role:'',source:'',recruiter:''});
   const [view, setView] = useState('Table');
+  const isInterviews = view === 'Interviews';
+  const [interviewWindow, setInterviewWindow] = useState('all');
+  const [agendaHasMore, setAgendaHasMore] = useState(false);
+  const requestSequence = useRef(0);
   const [archived, setArchived] = useState(false);
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState(null);
@@ -62,11 +66,15 @@ export function RecruitmentPage() {
   const [saving, setSaving] = useState(false);
 
   const loadData = useCallback(async () => {
+    const requestId = ++requestSequence.current;
     setLoading(true);
     setError('');
     try {
-      const params = new URLSearchParams({skip: String(page * 100), limit: '100', archived: String(archived)});
-      if (stageFilter !== 'All') params.set('stage', stageFilter);
+      const params = new URLSearchParams({skip: String(page * 100), limit: isInterviews ? '101' : '100', archived: String(archived)});
+      if (isInterviews) {
+        params.set('stage', 'Interview');
+        params.set('interview_window', interviewWindow);
+      } else if (stageFilter !== 'All') params.set('stage', stageFilter);
       if (search.trim()) params.set('search', search.trim());
       Object.entries(filters).forEach(([key,value])=>{if(value.trim()) params.set(key,value.trim());});
       const q = params.toString() ? `?${params.toString()}` : '';
@@ -74,14 +82,21 @@ export function RecruitmentPage() {
         apiRequest(`/candidates${q}`),
         apiRequest('/recruitment/summary'),
       ]);
-      setCandidates(Array.isArray(list) ? list : []);
+      if (requestId !== requestSequence.current) return;
+      const records = Array.isArray(list) ? list : [];
+      setAgendaHasMore(isInterviews && records.length > 100);
+      setCandidates(isInterviews ? records.slice(0,100) : records);
       setSummary(sum);
     } catch (err) {
-      setError(err.message || 'Could not load recruitment pipeline.');
+      if (requestId === requestSequence.current) {
+        setCandidates([]);
+        setAgendaHasMore(false);
+        setError(err.message || 'Could not load recruitment pipeline.');
+      }
     } finally {
-      setLoading(false);
+      if (requestId === requestSequence.current) setLoading(false);
     }
-  }, [stageFilter, search, archived, page, filters]);
+  }, [stageFilter, search, archived, page, filters, isInterviews, interviewWindow]);
 
   useEffect(() => {
     loadData();
@@ -265,7 +280,7 @@ export function RecruitmentPage() {
           value={search}
           onChange={(e) => { setPage(0); setSearch(e.target.value); }}
         />
-        <select className="form-select" style={{ width: 'auto' }} value={stageFilter} onChange={(e) => { setPage(0); setStageFilter(e.target.value); }}>
+        <select className="form-select" style={{ width: 'auto' }} aria-label="Candidate stage filter" disabled={isInterviews} value={isInterviews?'Interview':stageFilter} onChange={(e) => { setPage(0); setStageFilter(e.target.value); }}>
           <option value="All">All stages</option>
           {STAGES.map((s) => (
             <option key={s} value={s}>{s}</option>
@@ -273,13 +288,27 @@ export function RecruitmentPage() {
         </select>
         {Object.keys(filters).map(key=><input key={key} aria-label={'Filter by '+key} placeholder={key[0].toUpperCase()+key.slice(1)} className="form-input ats-filter" value={filters[key]} onChange={e=>{setPage(0);setFilters(old=>({...old,[key]:e.target.value}));}}/>)}
         <button type="submit" className="btn btn-secondary btn-sm">Filter</button>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={()=>{setPage(0);setSearch('');setStageFilter('All');setFilters({department:'',role:'',source:'',recruiter:''});}}>Clear filters</button>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={()=>{setPage(0);setSearch('');setStageFilter('All');setInterviewWindow('all');setFilters({department:'',role:'',source:'',recruiter:''});}}>Clear filters</button>
       </form>
 
       <div className="ats-tabs" aria-label="Recruitment views">
-        {['Table','Pipeline','Interviews','Analytics'].map(v => <button key={v} type="button" className={view === v ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'} aria-pressed={view===v} onClick={()=>setView(v)}>{v}</button>)}
+        {['Table','Pipeline','Interviews','Analytics'].map(v => <button key={v} type="button" className={view === v ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'} aria-pressed={view===v} onClick={()=>{if(v!==view && (v==='Interviews'||isInterviews)){setPage(0);setLoading(true);if(v==='Interviews')setArchived(false);}setView(v);}} disabled={view===v && loading}>{v}</button>)}
         <button type="button" className="btn btn-secondary btn-sm" aria-pressed={archived} onClick={()=>{setPage(0);setArchived(!archived);setView('Table');}}>{archived?'Show active':'Archived candidates'}</button>
       </div>
+      {isInterviews && <section aria-label="Interview agenda" className="surface-card" style={{padding:'1rem',marginBottom:'1rem',minWidth:0}}>
+        <h3>Interview agenda</h3>
+        <p>Active Interview-stage candidates only. Dates are recorded calendar dates (UTC); past dates do not imply that an interview occurred or was missed.</p>
+        <label className="form-label">Interview date filter
+          <select className="form-select" value={interviewWindow} onChange={e=>{setLoading(true);setPage(0);setInterviewWindow(e.target.value);}}>
+            <option value="all">All interview candidates</option>
+            <option value="today">Today</option>
+            <option value="upcoming">Today and upcoming</option>
+            <option value="past">Past scheduled dates</option>
+            <option value="unscheduled">No interview date</option>
+          </select>
+        </label>
+        <small>Ordered by earliest recorded interview date, with unscheduled candidates last.</small>
+      </section>}
       {view === 'Analytics' && summary ? <div className="ats-analytics">
         { [['Stage distribution',summary.stage_breakdown],['Candidate sources',summary.source_breakdown],['Departments',summary.department_breakdown]].map(([label,values])=><section className="surface-card" key={label}><h3>{label}</h3>{Object.entries(values||{}).map(([name,n])=><div className="ats-metric" key={name}><span>{name}</span><progress max={Math.max(1,summary.total_candidates)} value={n}/><strong>{n}</strong></div>)}</section>)}
         <section className="surface-card"><h3>Average time to hire</h3><strong>{summary.average_time_to_hire_days ?? 'Not available'} {summary.average_time_to_hire_days != null ? 'days' : ''}</strong><p>Based on recorded application and hire dates.</p></section>
@@ -288,13 +317,13 @@ export function RecruitmentPage() {
       ) : candidates.length === 0 ? (
         <div className="app-empty-state">
           <Briefcase size={28} color="var(--brand-primary)" />
-          <strong>No candidates recorded</strong>
-          <p style={{ fontSize: '0.9rem' }}>Add a candidate manually or import a CSV roster.</p>
+          <strong>{isInterviews?'No interviews match these filters':'No candidates recorded'}</strong>
+          <p style={{ fontSize: '0.9rem' }}>{isInterviews?'Change the date filter or candidate search.':'Add a candidate manually or import a CSV roster.'}</p>
         </div>
       ) : view === 'Pipeline' || view === 'Interviews' ? (
         <div className="ats-board">
           {(view==='Interviews'?['Interview']:STAGES).map(stage=><section key={stage} className="ats-column"><h3>{stage} <small>{candidates.filter(c=>c.stage===stage).length}</small></h3>
-            {candidates.filter(c=>c.stage===stage).map(c=><article className="ats-candidate" key={c.id}><button className="ats-name" onClick={()=>setSelected(c)}>{c.full_name}</button><span>{c.role}</span><small>{c.department} · {c.recruiter || 'Unassigned'}</small>{c.interview_date && <small>Interview: {c.interview_date}</small>}<select aria-label={'Stage for '+c.full_name} className="form-select" value={c.stage} disabled={archived} onChange={e=>handleStageChange(c,e.target.value)}>{STAGES.map(s=><option key={s}>{s}</option>)}</select></article>)}
+            {candidates.filter(c=>c.stage===stage).map(c=><article className="ats-candidate" key={c.id}><button className="ats-name" onClick={()=>setSelected(c)}>{c.full_name}</button><span>{c.role}</span><small>{c.department} · {c.recruiter || 'Unassigned'}</small>{c.interview_date ? <small>Interview: {isInterviews ? String(c.interview_date).slice(0,10) : c.interview_date}</small> : isInterviews ? <small>Interview date not recorded</small> : null}<select aria-label={'Stage for '+c.full_name} className="form-select" value={c.stage} disabled={archived} onChange={e=>handleStageChange(c,e.target.value)}>{STAGES.map(s=><option key={s}>{s}</option>)}</select></article>)}
           </section>)}
         </div>
       ) : (
@@ -348,7 +377,7 @@ export function RecruitmentPage() {
         </div>
       )}
 
-      {view !== 'Analytics' && <div className="ats-tabs"><button className="btn btn-secondary btn-sm" disabled={page===0 || loading} onClick={()=>setPage(p=>p-1)}>Previous</button><span>Page {page+1}</span><button className="btn btn-secondary btn-sm" disabled={candidates.length<100 || loading} onClick={()=>setPage(p=>p+1)}>Next</button></div>}
+      {view !== 'Analytics' && <div className="ats-tabs"><button className="btn btn-secondary btn-sm" disabled={page===0 || loading} onClick={()=>setPage(p=>p-1)}>Previous</button><span>Page {page+1}</span><button className="btn btn-secondary btn-sm" disabled={(isInterviews ? !agendaHasMore : candidates.length<100) || loading} onClick={()=>setPage(p=>p+1)}>Next</button></div>}
       {selected && <div className="modal-backdrop" onClick={()=>setSelected(null)}><section className="modal-panel ats-profile" role="dialog" aria-label="Candidate 360" onClick={e=>e.stopPropagation()}><h2>{selected.full_name}</h2><p>Candidate 360 · {selected.candidate_id}</p>{['email','role','department','source','stage','recruiter','applied_date','interview_date','offer_date','hired_date','notes'].map(k=><div className="ats-metric" key={k}><strong>{k.replaceAll('_',' ')}</strong><span>{selected[k] || 'Not recorded'}</span></div>)}{!archived && <InterviewScorecardsPanel key={selected.id} candidateId={selected.id} />}<div className="ats-tabs"><button className="btn btn-secondary" onClick={()=>setSelected(null)}>Close</button><button className="btn btn-primary" onClick={()=>archived?restore(selected):edit(selected)}>{archived?'Restore':'Edit candidate'}</button></div></section></div>}
       {csvRows && <div className="modal-backdrop"><section className="modal-panel" role="dialog" aria-label="CSV import preview"><h2>Review CSV import</h2><p>{csvRows.length} candidate rows. Existing IDs and emails will be validated by the server.</p><div className="ats-preview">{csvRows.slice(0,20).map((c,i)=><div key={i}>{i+1}. {c.full_name || 'Missing name'} · {c.email || 'Missing email'} · {c.role}</div>)}</div><div className="ats-tabs"><button className="btn btn-secondary" disabled={saving} onClick={()=>setCsvRows(null)}>Cancel</button><button className="btn btn-primary" disabled={saving} onClick={confirmImport}>Confirm import</button></div></section></div>}
       {modalOpen && (

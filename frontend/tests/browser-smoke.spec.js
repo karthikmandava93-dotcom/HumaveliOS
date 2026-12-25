@@ -1735,3 +1735,50 @@ test('V20 onboarding cohort review filters real phase counts, protects employee 
   await expect(page.getByRole('heading',{name:'My onboarding plan'})).toBeVisible();
   await expect(panel).toHaveCount(0);
 });
+
+
+test('V21 interview agenda uses server date filters and pagination without changing stages', async ({page}) => {
+  await page.setViewportSize({width:375,height:900});
+  await loginFixture(page,'hr');
+  const candidate=(id,name,date,stage='Interview')=>({id,candidate_id:'SYN-'+id,full_name:name,email:'synthetic'+id+'@example.com',role:'Analyst',department:'Operations',source:'Direct',stage,applied_date:'2026-12-01',interview_date:date,updated_at:'2026-12-01T00:00:00'});
+  const scheduled=candidate(1,'Scheduled synthetic','2026-12-30T00:00:00');
+  const unscheduled=candidate(2,'Unscheduled synthetic',null);
+  const offer=candidate(3,'Offer synthetic',null,'Offer');
+  let windows=[];
+  await page.route('**/api/candidates**',async route=>{
+    const url=new URL(route.request().url());
+    const filter=url.searchParams.get('interview_window');
+    expect(route.request().method()).toBe('GET');
+    if(!filter)return route.fulfill({json:[offer,scheduled,unscheduled]});
+    windows.push(filter);
+    expect(url.searchParams.get('stage')).toBe('Interview');
+    expect(url.searchParams.get('archived')).toBe('false');
+    expect(url.searchParams.get('limit')).toBe('101');
+    expect(url.searchParams.get('skip')).toBe('0');
+    return route.fulfill({json:filter==='unscheduled'?[unscheduled]:filter==='upcoming'?[scheduled]:filter==='past'?[]:[scheduled,unscheduled]});
+  });
+  await page.route('**/api/recruitment/summary',route=>route.fulfill({json:{total_candidates:3,open_pipeline:3,hired_candidates:0,hire_conversion_rate:0,stage_breakdown:{Interview:2,Offer:1}}}));
+  await page.goto(base+'/app/recruitment');
+  await page.getByRole('button',{name:'Interviews',exact:true}).click();
+  const agenda=page.getByRole('region',{name:'Interview agenda'});
+  await expect(agenda).toBeVisible();
+  await expect(page.getByRole('button',{name:'Scheduled synthetic',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Offer synthetic',exact:true})).toHaveCount(0);
+  await expect(page.getByLabel('Candidate stage filter')).toBeDisabled();
+  await agenda.getByLabel('Interview date filter').selectOption('unscheduled');
+  await expect(page.getByText('Interview date not recorded',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Scheduled synthetic',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Next',exact:true})).toBeDisabled();
+  await agenda.getByLabel('Interview date filter').selectOption('past');
+  await expect(page.getByText('No interviews match these filters')).toBeVisible();
+  await agenda.getByLabel('Interview date filter').selectOption('upcoming');
+  await expect(page.getByText('Interview: 2026-12-30',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Scheduled synthetic',exact:true}).click();
+  await expect(page.getByRole('dialog',{name:'Candidate 360'})).toBeVisible();
+  await page.getByRole('button',{name:'Close',exact:true}).click();
+  await page.getByRole('button',{name:'Table',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Offer synthetic',exact:true})).toBeVisible();
+  await expect(page.getByLabel('Candidate stage filter')).toBeEnabled();
+  expect(windows).toEqual(['all','unscheduled','past','upcoming']);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+});

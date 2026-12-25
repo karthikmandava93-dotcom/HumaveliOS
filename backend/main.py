@@ -1,5 +1,5 @@
-from datetime import date, datetime
-from typing import Optional
+from datetime import date, datetime, timezone
+from typing import Optional, Literal
 import base64
 import hashlib
 import hmac
@@ -4830,9 +4830,24 @@ def get_candidates(
     role: Optional[str] = Query(default=None),
     source: Optional[str] = Query(default=None),
     recruiter: Optional[str] = Query(default=None),
+    interview_window: Optional[Literal['all', 'today', 'upcoming', 'past', 'unscheduled']] = Query(default=None),
     db: Session = Depends(get_db),
 ):
     query = db.query(Candidate).filter(Candidate.deleted_at.is_not(None) if archived else Candidate.deleted_at.is_(None))
+
+    if interview_window is not None:
+        if archived or stage not in (None, "All", "Interview"):
+            raise HTTPException(status_code=400, detail="Interview agenda applies only to active Interview-stage candidates")
+        query = query.filter(Candidate.stage == "Interview")
+        today = datetime.combine(datetime.now(timezone.utc).date(), datetime.min.time())
+        if interview_window == "today":
+            query = query.filter(Candidate.interview_date >= today, Candidate.interview_date < today + timedelta(days=1))
+        elif interview_window == "upcoming":
+            query = query.filter(Candidate.interview_date >= today)
+        elif interview_window == "past":
+            query = query.filter(Candidate.interview_date < today)
+        elif interview_window == "unscheduled":
+            query = query.filter(Candidate.interview_date.is_(None))
 
     if stage and stage != "All":
         query = query.filter(Candidate.stage == stage)
@@ -4853,6 +4868,8 @@ def get_candidates(
             | (Candidate.recruiter.ilike(pattern))
         )
 
+    if interview_window is not None:
+        return query.order_by(Candidate.interview_date.asc().nulls_last(), Candidate.id.asc()).offset(skip).limit(limit).all()
     return query.order_by(Candidate.id.desc()).offset(skip).limit(limit).all()
 
 
