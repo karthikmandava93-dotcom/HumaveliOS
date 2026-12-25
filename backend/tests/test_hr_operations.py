@@ -159,3 +159,45 @@ def test_operations_scope_lifecycle_and_atomic_audit(tmp_path):
     assert counts["breached"]==sum(r["sla"]["state"]=="breached" for r in rows)==4
     assert counts["due_soon"]==sum(r["sla"]["state"]=="due_soon" for r in rows)==3
     assert counts["escalations"]==sum(r["sla"]["escalation_required"] for r in rows)==4
+
+
+    # V23: SLA triage matches existing policy, before pagination and without wider access.
+    def expected_attention(row, attention):
+        state = row["sla"]["state"]
+        if attention == "active":
+            return state != "inactive"
+        if attention == "unassigned":
+            return state != "inactive" and row["assigned_to"] is None
+        if attention == "escalation":
+            return row["sla"]["escalation_required"]
+        return state == attention
+
+    for attention in ("active", "breached", "due_soon", "on_track", "escalation", "unassigned", "inactive"):
+        expected = [r["id"] for r in rows if expected_attention(r, attention)]
+        assert [r["id"] for r in hr.get(base+"/requests", params={"attention":attention}).json()] == expected
+        assert [r["id"] for r in emp.get(base+"/requests", params={"attention":attention}).json()] == expected
+        for c in (other,admin,manager):
+            assert c.get(base+"/requests", params={"attention":attention}).json() == []
+    assert hr.get(base+"/requests?attention=invalid").status_code == 422
+    assert hr.get(base+"/requests?sort=invalid").status_code == 422
+    assert TestClient(app).get(base+"/requests?attention=breached").status_code == 401
+    assert hr.get(base+"/requests?attention=breached&status=Closed").json() == []
+
+    # Newer, unrelated requests must not hide older overdue matches behind the first page.
+    with SessionLocal() as db:
+        for n in range(55):
+            db.add(HROperationRequest(employee_id=emps["other"],created_by=ids["other"],
+                category="General",title="Synthetic page filler",description="Test only",
+                priority="Medium",status="Submitted",created_at=datetime.utcnow()))
+        db.commit()
+    assert all(r["sla"]["state"]=="on_track" for r in hr.get(base+"/requests").json())
+    overdue = hr.get(base+"/requests?attention=breached&sort=oldest").json()
+    assert len(overdue)==4
+    assert [r["created_at"] for r in overdue] == sorted(r["created_at"] for r in overdue)
+    assert [r["id"] for r in hr.get(base+"/requests?attention=breached&sort=oldest&offset=1&limit=2").json()] == [r["id"] for r in overdue[1:3]]
+    assert hr.get(base+"/requests?attention=breached&category=Documentation&search=Urgent").json()[0]["id"] == second_id
+    assert other.get(base+"/requests?attention=breached").json()==[]
+    assert len(other.get(base+"/requests?attention=unassigned&limit=100").json())==55
+    assert len(hr.get(base+"/requests?attention=unassigned&limit=100").json())==56
+    assert len(emp.get(base+"/requests?attention=unassigned").json())==1
+    assert admin.get(base+"/requests?attention=unassigned").json()==[]

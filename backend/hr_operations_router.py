@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, and_
 from database import get_db
 from models import HROperationRequest, HROperationEvent, Employee, User, UserEmployeeLink, AuditLog, HRRequestComment
 from rbac_engine import get_principal_from_request
@@ -61,8 +61,8 @@ def sla(row, now=None):
 def visible_version(db,row):
     return row.version-db.query(HROperationEvent).filter_by(request_id=row.id,action="INTERNAL_COMMENT").count()
 
-def shape(row,db=None,p=None):
-    result={**{k: getattr(row, k) for k in ("id","employee_id","category","title","description","priority","status","version","created_at","updated_at","assigned_to")}, "sla":sla(row)}
+def shape(row,db=None,p=None,now=None):
+    result={**{k: getattr(row, k) for k in ("id","employee_id","category","title","description","priority","status","version","created_at","updated_at","assigned_to")}, "sla":sla(row,now)}
     if p is not None and p.role!="hr":
         result["version"]=visible_version(db,row)
         last=db.query(HROperationEvent.created_at).filter(HROperationEvent.request_id==row.id,HROperationEvent.action!="INTERNAL_COMMENT").order_by(HROperationEvent.version.desc()).first()
@@ -110,15 +110,49 @@ def assignees(request: Request, db: Session = Depends(get_db)):
     if p.role!="hr": raise HTTPException(403,"HR authorization required")
     return [{"id":u.id,"email":u.email} for u in db.query(User).filter(User.role=="hr",User.is_active.is_(True),User.deleted_at.is_(None)).order_by(User.email).limit(100).all()]
 
+def filter_attention(q, attention, now):
+    # SQL-side filtering before pagination, with the same clock and policy as sla().
+    if not attention:
+        return q
+    if attention == "inactive":
+        return q.filter(HROperationRequest.status.in_(TERMINAL))
+    q = q.filter(~HROperationRequest.status.in_(TERMINAL))
+    if attention == "active":
+        return q
+    if attention == "unassigned":
+        return q.filter(HROperationRequest.assigned_to.is_(None))
+    conditions = []
+    for priority, hours in SLA_HOURS.items():
+        cutoff = now - timedelta(hours=hours)
+        created = HROperationRequest.created_at
+        if attention == "breached":
+            match = created <= cutoff
+        elif attention == "due_soon":
+            match = and_(created > cutoff, created <= cutoff + timedelta(hours=12))
+        elif attention == "on_track":
+            match = created > cutoff + timedelta(hours=12)
+        elif attention == "escalation":
+            match = created <= cutoff
+            if priority == "High":
+                match = or_(match, HROperationRequest.status == "Submitted")
+        else:
+            raise ValueError("Unsupported attention filter")
+        conditions.append(and_(HROperationRequest.priority == priority, match))
+    return q.filter(or_(*conditions))
+
+
 @router.get("/requests")
-def requests(request: Request, db: Session = Depends(get_db), limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0), search: str = Query("", max_length=200), status: Literal["Submitted","Assigned","In Progress","Resolved","Closed","Cancelled"] | None = None, priority: Literal["Low","Medium","High"] | None = None, category: Literal["General","Documentation","Employee Records","Onboarding","Offboarding"] | None = None):
+def requests(request: Request, db: Session = Depends(get_db), limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0), search: str = Query("", max_length=200), status: Literal["Submitted","Assigned","In Progress","Resolved","Closed","Cancelled"] | None = None, priority: Literal["Low","Medium","High"] | None = None, category: Literal["General","Documentation","Employee Records","Onboarding","Offboarding"] | None = None, attention: Literal["active","breached","due_soon","on_track","escalation","unassigned","inactive"] | None = None, sort: Literal["newest","oldest"] = "newest"):
     p, own = principal(request, db)
     q=scope(db,p,own)
     if search.strip(): q=q.filter(HROperationRequest.title.icontains(search.strip(),autoescape=True))
     if status: q=q.filter(HROperationRequest.status==status)
     if priority: q=q.filter(HROperationRequest.priority==priority)
     if category: q=q.filter(HROperationRequest.category==category)
-    return [shape(row,db,p) for row in q.order_by(HROperationRequest.id.desc()).offset(offset).limit(limit).all()]
+    now = datetime.utcnow()
+    q = filter_attention(q, attention, now)
+    ordering = (HROperationRequest.created_at.asc(), HROperationRequest.id.asc()) if sort == "oldest" else (HROperationRequest.id.desc(),)
+    return [shape(row,db,p,now) for row in q.order_by(*ordering).offset(offset).limit(limit).all()]
 
 @router.post("/requests", status_code=201)
 def create(payload: CreateRequest, request: Request, db: Session = Depends(get_db)):
@@ -199,3 +233,4 @@ def add_comment(request_id: int,payload: CommentInput,request: Request,db: Sessi
     row.version+=1
     record(db,p,row,"INTERNAL_COMMENT" if payload.visibility=="internal" else "COMMENT",row.status)
     return {"id":c.id,"version":row.version if p.role=="hr" else visible_version(db,row)}
+

@@ -1810,3 +1810,50 @@ test('V22 reporting review identifies ambiguous and circular lines and keeps man
   await expect(page.getByRole('heading',{name:'My Team',exact:true})).toBeVisible();
   await expect(panel).toHaveCount(0);
 });
+
+test('V23 helpdesk SLA triage applies server filters and retains applied query on pagination', async({page})=>{
+  await page.setViewportSize({width:375,height:900});
+  await loginFixture(page,'hr');
+  const row=(id,state)=>({id,title:'Synthetic ticket '+id,category:'General',priority:'High',status:'Submitted',version:1,assigned_to:null,sla:{state,due_at:'2026-12-15T00:00:00Z',escalation_required:state==='breached'}});
+  const rows=[...Array.from({length:51},(_,i)=>row(100+i,'breached')),row(200,'due_soon')];
+  await page.route('**/api/hr-operations/**',route=>{
+    const url=new URL(route.request().url()),path=url.pathname;
+    if(path.endsWith('/summary'))return route.fulfill({json:{total:52,by_status:{Submitted:52},scope:'all'}});
+    if(path.endsWith('/intelligence'))return route.fulfill({json:{counts:{active:52,breached:51,due_soon:1,unassigned:52,escalations:51}}});
+    if(path.endsWith('/assignees'))return route.fulfill({json:[]});
+    if(path.endsWith('/requests')){
+      const a=url.searchParams.get('attention'),offset=Number(url.searchParams.get('offset')||0);
+      const list=(a?rows.filter(r=>r.sla.state===a):rows).slice().sort((a,b)=>url.searchParams.get('sort')==='oldest'?a.id-b.id:b.id-a.id);
+      return route.fulfill({json:list.slice(offset,offset+50)});
+    }
+    if(path.endsWith('/comments'))return route.fulfill({json:[]});
+    const id=Number(path.split('/').pop());
+    return route.fulfill({json:{...rows.find(r=>r.id===id),description:'Synthetic details',events:[]}});
+  });
+  await page.goto(base+'/app/hr-operations');
+  await expect(page.getByRole('button',{name:/Synthetic ticket 200/})).toBeVisible();
+  await page.getByLabel('SLA attention').selectOption('breached');
+  await page.getByLabel('Queue order').selectOption('oldest');
+  const filtered=page.waitForRequest(req=>req.url().includes('/requests?')&&req.url().includes('attention=breached')&&req.url().includes('sort=oldest'));
+  await page.getByRole('button',{name:'Apply filters',exact:true}).click();
+  await filtered;
+  await expect(page.getByRole('button',{name:/Synthetic ticket 100/})).toBeVisible();
+  await expect(page.getByRole('button',{name:/Synthetic ticket 200/})).toHaveCount(0);
+  // An unsubmitted draft must not replace the already applied filter when changing page.
+  await page.getByLabel('SLA attention').selectOption('due_soon');
+  const paged=page.waitForRequest(req=>req.url().includes('/requests?')&&req.url().includes('attention=breached')&&req.url().includes('offset=50'));
+  await page.getByRole('button',{name:'Next',exact:true}).click();
+  await paged;
+  await expect(page.getByRole('button',{name:/Synthetic ticket 150/})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Next',exact:true})).toBeDisabled();
+  await page.getByRole('button',{name:/Synthetic ticket 150/}).click();
+  await expect(page.getByRole('region',{name:'Request details'})).toBeVisible();
+  await page.getByRole('button',{name:'Apply filters',exact:true}).click();
+  await expect(page.getByRole('button',{name:/Synthetic ticket 200/})).toBeVisible();
+  await expect(page.getByText('Authorized requests · page 1')).toBeVisible();
+  await page.getByRole('button',{name:'Clear queue filters'}).click();
+  await expect(page.getByLabel('SLA attention')).toHaveValue('');
+  await expect(page.getByLabel('Queue order')).toHaveValue('');
+  await expect(page.getByRole('button',{name:/Synthetic ticket 200/})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+});
