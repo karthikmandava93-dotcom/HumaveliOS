@@ -1782,3 +1782,31 @@ test('V21 interview agenda uses server date filters and pagination without chang
   expect(windows).toEqual(['all','unscheduled','past','upcoming']);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
 });
+
+
+test('V22 reporting review identifies ambiguous and circular lines and keeps manager view unchanged', async ({page})=>{
+  await page.setViewportSize({width:375,height:900});
+  const fixture=employeeFixture.slice(0,6).map((row,index)=>({...row,full_name:['Synthetic Alpha','Synthetic Beta','Duplicate name','Duplicate name','Synthetic Uncertain','Synthetic Root'][index],manager:['SYN-002','SYN-001','','','Duplicate name',''][index]}));
+  await loginFixture(page,'hr');
+  await page.route('**/api/employees/search',route=>route.fulfill({json:fixture}));
+  await page.goto(base+'/app/employees');
+  const panel=page.getByRole('region',{name:'Reporting line review'});
+  await panel.getByRole('button',{name:'Review reporting lines'}).click();
+  const results=panel.getByRole('region',{name:'Reporting review results'});
+  await panel.getByLabel('Reporting review status').selectOption('cycle');
+  await expect(results.getByRole('row')).toHaveCount(3);
+  await panel.getByLabel('Reporting review status').selectOption('ambiguous');
+  await expect(results.getByRole('row')).toHaveCount(2);
+  await expect(results.getByText('2 possible matches')).toBeVisible();
+  await results.getByRole('button',{name:'Review profile for Synthetic Uncertain (SYN-005)'}).click();
+  await expect(page.getByRole('dialog',{name:'Synthetic Uncertain'})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await panel.getByLabel('Search reporting lines').fill('no match');
+  await expect(panel.getByText('No reporting lines match these filters.')).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  await loginFixture(page,'manager');
+  await page.route('**/api/employees/search',route=>route.fulfill({json:fixture.slice(0,1)}));
+  await page.reload();
+  await expect(page.getByRole('heading',{name:'My Team',exact:true})).toBeVisible();
+  await expect(panel).toHaveCount(0);
+});
