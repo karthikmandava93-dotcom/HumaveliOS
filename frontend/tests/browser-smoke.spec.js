@@ -1931,3 +1931,46 @@ test('V25 HR exit readiness explains revoked documents and completion gates',asy
   await expect(page.getByRole('button',{name:'Approve exit completion'})).toBeDisabled();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
 });
+
+
+test('V26 candidate follow-up uses update age and leaves interview agenda independent',async({page})=>{
+  await page.setViewportSize({width:375,height:900});
+  await loginFixture(page,'hr');
+  const candidate=(id,name,stage,updated_at)=>({id,candidate_id:'SYN-'+id,full_name:name,email:'synthetic'+id+'@example.com',role:'Analyst',department:'Operations',source:'Direct',stage,applied_date:'2026-11-01',interview_date:null,updated_at});
+  const old=candidate(1,'Older synthetic','Applied','2026-11-20T00:00:00');
+  const recent=candidate(2,'Recent synthetic','Interview','2026-12-26T00:00:00');
+  const closed=candidate(3,'Closed synthetic','Hired','2026-11-01T00:00:00');
+  await page.route('**/api/candidates**',route=>{
+    const url=new URL(route.request().url()),a=url.searchParams.get('last_update_days');
+    if(a){
+      expect(url.searchParams.get('skip')).toBe('0');
+      expect(url.searchParams.get('archived')).toBe('false');
+      expect(url.searchParams.has('interview_window')).toBe(false);
+      return route.fulfill({json:[old]});
+    }
+    if(url.searchParams.get('interview_window'))return route.fulfill({json:[recent]});
+    if(url.searchParams.get('archived')==='true')return route.fulfill({json:[]});
+    return route.fulfill({json:[closed,recent,old]});
+  });
+  await page.route('**/api/recruitment/summary',route=>route.fulfill({json:{total_candidates:3,open_pipeline:2,hired_candidates:1,hire_conversion_rate:33,stage_breakdown:{Applied:1,Interview:1,Hired:1}}}));
+  await page.goto(base+'/app/recruitment');
+  await expect(page.getByRole('button',{name:'Closed synthetic',exact:true})).toBeVisible();
+  const query=page.waitForRequest(r=>r.url().includes('/candidates?')&&r.url().includes('last_update_days=14'));
+  await page.getByLabel('Follow-up review',{exact:true}).selectOption('14');
+  await query;
+  await expect(page.getByRole('region',{name:'Candidate follow-up review'})).toBeVisible();
+  await expect(page.getByText('Last recorded update: 2026-11-20')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Closed synthetic',exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'Pipeline',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Older synthetic',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Interviews',exact:true}).click();
+  await expect(page.getByRole('region',{name:'Interview agenda'})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Candidate follow-up review'})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Recent synthetic',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Table',exact:true}).click();
+  await expect(page.getByLabel('Follow-up review',{exact:true})).toHaveValue('');
+  await expect(page.getByRole('button',{name:'Closed synthetic',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Archived candidates'}).click();
+  await expect(page.getByLabel('Follow-up review',{exact:true})).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+});

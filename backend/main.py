@@ -4831,9 +4831,16 @@ def get_candidates(
     source: Optional[str] = Query(default=None),
     recruiter: Optional[str] = Query(default=None),
     interview_window: Optional[Literal['all', 'today', 'upcoming', 'past', 'unscheduled']] = Query(default=None),
+    last_update_days: Optional[int] = Query(default=None, ge=1, le=180),
     db: Session = Depends(get_db),
 ):
     query = db.query(Candidate).filter(Candidate.deleted_at.is_not(None) if archived else Candidate.deleted_at.is_(None))
+
+    if last_update_days is not None:
+        if archived or interview_window is not None:
+            raise HTTPException(status_code=400, detail="Follow-up review applies only to active pipeline records outside the interview agenda")
+        cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=last_update_days)
+        query = query.filter(Candidate.stage.in_(("Applied", "Screening", "Interview", "Offer")), Candidate.updated_at <= cutoff)
 
     if interview_window is not None:
         if archived or stage not in (None, "All", "Interview"):
@@ -4870,6 +4877,8 @@ def get_candidates(
 
     if interview_window is not None:
         return query.order_by(Candidate.interview_date.asc().nulls_last(), Candidate.id.asc()).offset(skip).limit(limit).all()
+    if last_update_days is not None:
+        return query.order_by(Candidate.updated_at.asc(), Candidate.id.asc()).offset(skip).limit(limit).all()
     return query.order_by(Candidate.id.desc()).offset(skip).limit(limit).all()
 
 

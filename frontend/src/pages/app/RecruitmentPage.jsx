@@ -53,6 +53,8 @@ export function RecruitmentPage() {
   const [agendaHasMore, setAgendaHasMore] = useState(false);
   const requestSequence = useRef(0);
   const [archived, setArchived] = useState(false);
+  const [followUpDays,setFollowUpDays]=useState('');
+  const followUpActive=Boolean(followUpDays)&&!archived&&!isInterviews&&view!=='Analytics';
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState(null);
   const [editing, setEditing] = useState(null);
@@ -75,6 +77,7 @@ export function RecruitmentPage() {
         params.set('stage', 'Interview');
         params.set('interview_window', interviewWindow);
       } else if (stageFilter !== 'All') params.set('stage', stageFilter);
+      if (followUpActive) params.set('last_update_days',followUpDays);
       if (search.trim()) params.set('search', search.trim());
       Object.entries(filters).forEach(([key,value])=>{if(value.trim()) params.set(key,value.trim());});
       const q = params.toString() ? `?${params.toString()}` : '';
@@ -96,7 +99,7 @@ export function RecruitmentPage() {
     } finally {
       if (requestId === requestSequence.current) setLoading(false);
     }
-  }, [stageFilter, search, archived, page, filters, isInterviews, interviewWindow]);
+  }, [stageFilter, search, archived, page, filters, isInterviews, interviewWindow, followUpActive, followUpDays]);
 
   useEffect(() => {
     loadData();
@@ -287,14 +290,16 @@ export function RecruitmentPage() {
           ))}
         </select>
         {Object.keys(filters).map(key=><input key={key} aria-label={'Filter by '+key} placeholder={key[0].toUpperCase()+key.slice(1)} className="form-input ats-filter" value={filters[key]} onChange={e=>{setPage(0);setFilters(old=>({...old,[key]:e.target.value}));}}/>)}
+        {!archived&&!isInterviews&&view!=='Analytics'&&<label className="form-label">Follow-up review<select aria-label="Follow-up review" className="form-select" value={followUpDays} onChange={e=>{setPage(0);setStageFilter('All');setFollowUpDays(e.target.value);}}><option value="">All candidates</option><option value="7">No recorded update for 7+ days</option><option value="14">No recorded update for 14+ days</option><option value="30">No recorded update for 30+ days</option></select></label>}
         <button type="submit" className="btn btn-secondary btn-sm">Filter</button>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={()=>{setPage(0);setSearch('');setStageFilter('All');setInterviewWindow('all');setFilters({department:'',role:'',source:'',recruiter:''});}}>Clear filters</button>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={()=>{setPage(0);setSearch('');setStageFilter('All');setInterviewWindow('all');setFollowUpDays('');setFilters({department:'',role:'',source:'',recruiter:''});}}>Clear filters</button>
       </form>
 
       <div className="ats-tabs" aria-label="Recruitment views">
-        {['Table','Pipeline','Interviews','Analytics'].map(v => <button key={v} type="button" className={view === v ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'} aria-pressed={view===v} onClick={()=>{if(v!==view && (v==='Interviews'||isInterviews)){setPage(0);setLoading(true);if(v==='Interviews')setArchived(false);}setView(v);}} disabled={view===v && loading}>{v}</button>)}
-        <button type="button" className="btn btn-secondary btn-sm" aria-pressed={archived} onClick={()=>{setPage(0);setArchived(!archived);setView('Table');}}>{archived?'Show active':'Archived candidates'}</button>
+        {['Table','Pipeline','Interviews','Analytics'].map(v => <button key={v} type="button" className={view === v ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'} aria-pressed={view===v} onClick={()=>{if(v!==view && (v==='Interviews'||isInterviews)){setPage(0);setLoading(true);if(v==='Interviews')setArchived(false);}if(v==='Interviews'||v==='Analytics'){setPage(0);setFollowUpDays('');}setView(v);}} disabled={view===v && loading}>{v}</button>)}
+        <button type="button" className="btn btn-secondary btn-sm" aria-pressed={archived} onClick={()=>{setPage(0);setFollowUpDays('');setArchived(!archived);setView('Table');}}>{archived?'Show active':'Archived candidates'}</button>
       </div>
+      {followUpActive&&<section className="surface-card" aria-label="Candidate follow-up review" style={{padding:'1rem',marginBottom:'1rem',minWidth:0}}><h3>Candidate follow-up review</h3><p>Active candidates with no recorded update for at least {followUpDays} elapsed days, oldest update first. This is not proof of missed contact, interview attendance or time in stage.</p></section>}
       {isInterviews && <section aria-label="Interview agenda" className="surface-card" style={{padding:'1rem',marginBottom:'1rem',minWidth:0}}>
         <h3>Interview agenda</h3>
         <p>Active Interview-stage candidates only. Dates are recorded calendar dates (UTC); past dates do not imply that an interview occurred or was missed.</p>
@@ -317,13 +322,13 @@ export function RecruitmentPage() {
       ) : candidates.length === 0 ? (
         <div className="app-empty-state">
           <Briefcase size={28} color="var(--brand-primary)" />
-          <strong>{isInterviews?'No interviews match these filters':'No candidates recorded'}</strong>
-          <p style={{ fontSize: '0.9rem' }}>{isInterviews?'Change the date filter or candidate search.':'Add a candidate manually or import a CSV roster.'}</p>
+          <strong>{isInterviews?'No interviews match these filters':followUpActive?'No candidates match this follow-up review':'No candidates recorded'}</strong>
+          <p style={{ fontSize: '0.9rem' }}>{isInterviews?'Change the date filter or candidate search.':followUpActive?'Change the follow-up age or other filters.':'Add a candidate manually or import a CSV roster.'}</p>
         </div>
       ) : view === 'Pipeline' || view === 'Interviews' ? (
         <div className="ats-board">
           {(view==='Interviews'?['Interview']:STAGES).map(stage=><section key={stage} className="ats-column"><h3>{stage} <small>{candidates.filter(c=>c.stage===stage).length}</small></h3>
-            {candidates.filter(c=>c.stage===stage).map(c=><article className="ats-candidate" key={c.id}><button className="ats-name" onClick={()=>setSelected(c)}>{c.full_name}</button><span>{c.role}</span><small>{c.department} · {c.recruiter || 'Unassigned'}</small>{c.interview_date ? <small>Interview: {isInterviews ? String(c.interview_date).slice(0,10) : c.interview_date}</small> : isInterviews ? <small>Interview date not recorded</small> : null}<select aria-label={'Stage for '+c.full_name} className="form-select" value={c.stage} disabled={archived} onChange={e=>handleStageChange(c,e.target.value)}>{STAGES.map(s=><option key={s}>{s}</option>)}</select></article>)}
+            {candidates.filter(c=>c.stage===stage).map(c=><article className="ats-candidate" key={c.id}><button className="ats-name" onClick={()=>setSelected(c)}>{c.full_name}</button><span>{c.role}</span><small>{c.department} · {c.recruiter || 'Unassigned'}</small>{followUpActive&&<small>Last recorded update: {c.updated_at?String(c.updated_at).slice(0,10):'Not recorded'}</small>}{c.interview_date ? <small>Interview: {isInterviews ? String(c.interview_date).slice(0,10) : c.interview_date}</small> : isInterviews ? <small>Interview date not recorded</small> : null}<select aria-label={'Stage for '+c.full_name} className="form-select" value={c.stage} disabled={archived} onChange={e=>handleStageChange(c,e.target.value)}>{STAGES.map(s=><option key={s}>{s}</option>)}</select></article>)}
           </section>)}
         </div>
       ) : (
@@ -344,7 +349,7 @@ export function RecruitmentPage() {
                 <tr key={c.id}>
                   <td>
                     <button className="ats-name" onClick={()=>setSelected(c)}>{c.full_name}</button>
-                    <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{c.candidate_id} · {c.email}</div>
+                    <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{c.candidate_id} · {c.email}</div>{followUpActive&&<small>Last recorded update: {c.updated_at?String(c.updated_at).slice(0,10):'Not recorded'}</small>}
                   </td>
                   <td>
                     <div>{c.role}</div>
