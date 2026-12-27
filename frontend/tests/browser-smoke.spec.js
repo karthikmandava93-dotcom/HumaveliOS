@@ -2448,3 +2448,46 @@ test('V42 profile settings show read-only role and persist explicit theme choice
   expect(logoutCalls).toBe(1);
 });
 
+
+test('V43 helpdesk request detail and comments remain bound to latest selection',async({page})=>{
+  await page.setViewportSize({width:375,height:900});
+  await loginFixture(page,'hr');
+  const rows=[301,302,303].map(id=>({id,title:'Synthetic ticket '+id,description:'Synthetic body '+id,category:'General',priority:'High',status:'Submitted',version:1,assigned_to:null,events:[]}));
+  let releaseOld,releaseClosed,oldStarted=false,oldSettled=false,closedStarted=false,closedSettled=false,failSecond=true;
+  const oldGate=new Promise(resolve=>{releaseOld=resolve;});
+  const closedGate=new Promise(resolve=>{releaseClosed=resolve;});
+  await page.route('**/api/hr-operations/**',async route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/summary'))return route.fulfill({json:{total:3,by_status:{Submitted:3},scope:'all'}});
+    if(path.endsWith('/intelligence'))return route.fulfill({json:{counts:{active:3}}});
+    if(path.endsWith('/assignees'))return route.fulfill({json:[]});
+    if(path.endsWith('/requests'))return route.fulfill({json:rows});
+    const match=path.match(/requests\/(\d+)(\/comments)?$/);
+    if(!match)return route.fulfill({json:[]});
+    const id=Number(match[1]),comments=Boolean(match[2]);
+    if(id===301&&!comments){oldStarted=true;await oldGate;try{await route.fulfill({json:rows[0]});}catch{}oldSettled=true;return;}
+    if(id===303&&!comments){closedStarted=true;await closedGate;try{await route.fulfill({json:rows[2]});}catch{}closedSettled=true;return;}
+    if(id===302&&!comments&&failSecond)return route.fulfill({status:503,json:{detail:'Synthetic request unavailable'}});
+    return route.fulfill({json:comments?[{id,body:'Synthetic comment '+id,visibility:'internal',mine:true}]:rows.find(row=>row.id===id)});
+  });
+  await page.goto(base+'/app/hr-operations');
+  await page.getByRole('button',{name:/Synthetic ticket 301/}).click();
+  await expect.poll(()=>oldStarted).toBe(true);
+  await page.getByRole('button',{name:/Synthetic ticket 302/}).click();
+  await expect(page.getByText('Synthetic request unavailable',{exact:true})).toBeVisible();
+  failSecond=false;
+  await page.getByRole('button',{name:'Retry request details'}).click();
+  const details=page.getByRole('region',{name:'Request details'});
+  await expect(details.getByRole('heading',{name:'Synthetic ticket 302'})).toBeVisible();
+  await expect(details.getByText('Synthetic comment 302',{exact:true})).toBeVisible();
+  releaseOld();await expect.poll(()=>oldSettled).toBe(true);
+  await expect(details.getByRole('heading',{name:'Synthetic ticket 302'})).toBeVisible();
+  await expect(details.getByText('Synthetic comment 301',{exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:/Synthetic ticket 303/}).click();
+  await expect.poll(()=>closedStarted).toBe(true);
+  await page.getByRole('button',{name:'Close details'}).click();
+  releaseClosed();await expect.poll(()=>closedSettled).toBe(true);
+  await expect(details).toHaveCount(0);
+  await expect(page.getByRole('region',{name:'Request loading and recovery'})).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+});
