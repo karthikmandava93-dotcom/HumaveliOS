@@ -375,24 +375,45 @@ def allocations(request: Request, response: Response, db: Session = Depends(get_
     return [allocation_shape(db, row, totals) for row in rows]
 
 
+def validate_leave_selection(db, leave_type_id, start_date, end_date):
+    today = utc_now().date()
+    if end_date < start_date or start_date < today or start_date.year != end_date.year or not 2000 <= start_date.year <= 2100:
+        raise HTTPException(400, "Use a future or current date range within one calendar year")
+    if not db.query(LeaveType).filter_by(id=leave_type_id, active=True).first():
+        raise HTTPException(404, "Leave type unavailable")
+    return (end_date - start_date).days + 1
+
+
+def leave_overlap(db, own, start_date, end_date):
+    return db.query(LeaveRequest.id).filter(LeaveRequest.employee_id == own, LeaveRequest.status.in_(["Pending", "Approved"]),
+        LeaveRequest.start_date <= end_date, LeaveRequest.end_date >= start_date).first() is not None
+
+
+@router.get("/requests/preview")
+def leave_preview(request: Request, response: Response, start_date: date, end_date: date,
+                  leave_type_id: int = Query(..., gt=0), db: Session = Depends(get_db)):
+    private(response)
+    user = identity(request, db)
+    own = require_own(db, user)
+    days = validate_leave_selection(db, leave_type_id, start_date, end_date)
+    allocation = db.query(LeaveAllocation).filter_by(employee_id=own, leave_type_id=leave_type_id, year=start_date.year).first()
+    balance = allocation_shape(db, allocation) if allocation else None
+    overlap = leave_overlap(db, own, start_date, end_date)
+    return {"requested_days":days,"year":start_date.year,"balance":balance,"overlap":overlap,
+        "can_submit":bool(balance and balance["available_days"] >= days and not overlap)}
+
+
 @router.post("/requests", status_code=201)
 def request_leave(payload: RequestInput, request: Request, response: Response, db: Session = Depends(get_db)):
     private(response)
     serialize_write(db)
     user = identity(request, db)
     own = require_own(db, user)
-    today = utc_now().date()
-    if payload.end_date < payload.start_date or payload.start_date < today or payload.start_date.year != payload.end_date.year or not 2000 <= payload.start_date.year <= 2100:
-        raise HTTPException(400, "Use a future or current date range within one calendar year")
-    if not db.query(LeaveType).filter_by(id=payload.leave_type_id, active=True).first():
-        raise HTTPException(404, "Leave type unavailable")
-    days = (payload.end_date - payload.start_date).days + 1
+    days = validate_leave_selection(db, payload.leave_type_id, payload.start_date, payload.end_date)
     balance = db.query(LeaveAllocation).filter_by(employee_id=own, leave_type_id=payload.leave_type_id, year=payload.start_date.year).first()
     if not balance or balance.allocated_days - committed_days(db, own, payload.leave_type_id, payload.start_date.year, ["Pending", "Approved"]) < days:
         raise HTTPException(409, "Insufficient allocated leave")
-    overlap = db.query(LeaveRequest).filter(LeaveRequest.employee_id == own, LeaveRequest.status.in_(["Pending", "Approved"]),
-                                            LeaveRequest.start_date <= payload.end_date, LeaveRequest.end_date >= payload.start_date).first()
-    if overlap:
+    if leave_overlap(db, own, payload.start_date, payload.end_date):
         raise HTTPException(409, "Leave overlaps a pending or approved request")
     row = LeaveRequest(employee_id=own, created_by=user.id, **payload.model_dump(), days=days, status="Pending", version=1)
     db.add(row)

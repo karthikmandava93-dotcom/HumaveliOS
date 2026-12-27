@@ -2045,3 +2045,32 @@ test('V28 recorded skills inventory counts active records and is HR/admin only',
   await expect(page.getByRole('heading',{name:'My Team',exact:true})).toBeVisible();
   await expect(panel).toHaveCount(0);
 });
+
+
+test('V29 leave preview reports available days and overlap without reserving leave',async({page})=>{
+  await page.setViewportSize({width:375,height:900});
+  await attendanceFixture(page,'employee');
+  const day=new Date(),next=new Date(day.getTime()+86400000);
+  if(next.getUTCFullYear()!==day.getUTCFullYear()||next.getUTCMonth()===11&&next.getUTCDate()===31)next.setUTCDate(1),next.setUTCMonth(0),next.setUTCFullYear(day.getUTCFullYear()+1);
+  const end=new Date(next.getTime()+86400000),startText=next.toISOString().slice(0,10),endText=end.toISOString().slice(0,10);
+  await page.route('**/api/attendance-leave/requests/preview?**',route=>{
+    const url=new URL(route.request().url());
+    expect(route.request().method()).toBe('GET');
+    expect(url.searchParams.has('employee_id')).toBe(false);
+    const start=url.searchParams.get('start_date'),finish=url.searchParams.get('end_date');
+    const days=(Date.parse(finish)-Date.parse(start))/86400000+1;
+    return route.fulfill({json:{requested_days:days,year:Number(start.slice(0,4)),balance:{allocated_days:3,pending_days:1,approved_days:1,available_days:1},overlap:days===1,can_submit:false}});
+  });
+  await page.goto(base+'/app/attendance-leave');
+  await page.getByRole('button',{name:'Leave requests',exact:true}).click();
+  await page.getByLabel('Leave type',{exact:true}).selectOption('1');
+  const panel=page.getByRole('region',{name:'Leave request preview'});
+  await expect(panel.getByText('Overlaps an existing pending or approved leave request.')).toBeVisible();
+  await page.getByLabel('Start date',{exact:true}).fill(startText);
+  await page.getByLabel('End date',{exact:true}).fill(endText);
+  await expect(panel.getByText('Insufficient recorded available days.')).toBeVisible();
+  await expect(panel.getByText('2 calendar day(s) requested',{exact:false})).toBeVisible();
+  await expect(page.getByText('No leave requests in your scope.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Submit leave request'})).toBeEnabled();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+});

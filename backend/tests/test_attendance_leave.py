@@ -95,11 +95,32 @@ def test_attendance_leave_workflow(tmp_path):
         start = date(start.year + 1, 1, 1)
     end = start + timedelta(days=1)
     request_data = {"leave_type_id": leave_type, "start_date": start.isoformat(), "end_date": end.isoformat()}
+    preview_url=base+"/requests/preview"
+    no_allocation=emp.get(preview_url,params=request_data)
+    assert no_allocation.status_code==200 and no_allocation.headers["cache-control"]=="no-store"
+    assert no_allocation.json()=={"requested_days":2,"year":start.year,"balance":None,"overlap":False,"can_submit":False}
+    assert TestClient(app).get(preview_url,params=request_data).status_code==401
+    assert unlinked.get(preview_url,params=request_data).status_code==403
+    assert emp.get(preview_url,params={**request_data,"end_date":(start-timedelta(days=1)).isoformat()}).status_code==400
+    assert emp.get(preview_url,params={**request_data,"leave_type_id":999999}).status_code==404
     assert emp.post(base + "/requests", json=request_data).status_code == 409
     allocation = {"employee_id": employee_id, "leave_type_id": leave_type, "year": start.year, "allocated_days": 3}
     assert manager.put(base + "/allocations", json=allocation).status_code == 403
     assert hr.put(base + "/allocations", json=allocation).status_code == 200
     assert manager.get(base + f"/allocations?year={start.year}").json() == []
+    with SessionLocal() as db:
+        count=db.query(LeaveRequest).count()
+        audit_count=db.query(AuditLog).count()
+    preview=emp.get(preview_url,params=request_data).json()
+    assert preview["can_submit"] and preview["balance"]["available_days"]==3
+    assert preview["balance"]["employee_id"]==employee_id
+    assert not preview["overlap"]
+    for c in (other,manager,admin,hr):
+        own_preview=c.get(preview_url,params={**request_data,"employee_id":employee_id}).json()
+        assert own_preview["balance"] is None and not own_preview["can_submit"]
+    with SessionLocal() as db:
+        assert db.query(LeaveRequest).count()==count
+        assert db.query(AuditLog).count()==audit_count
     assert emp.post(base + "/requests", json={**request_data, "employee_id": ids["other"][1]}).status_code == 422
     assert emp.post(base + "/requests", json={**request_data, "end_date": (start-timedelta(days=1)).isoformat()}).status_code == 400
     created = emp.post(base + "/requests", json=request_data)
@@ -108,6 +129,9 @@ def test_attendance_leave_workflow(tmp_path):
     req = base + f"/requests/{rid}"
     balance_url = base + f"/allocations?year={start.year}"
     assert emp.get(balance_url).json()[0]["available_days"] == 1
+    preview=emp.get(preview_url,params=request_data).json()
+    assert preview["overlap"] and not preview["can_submit"]
+    assert preview["balance"]["pending_days"]==2 and preview["balance"]["available_days"]==1
     assert other.get(balance_url).json() == []
     assert emp.post(base + "/requests", json=request_data).status_code == 409
     assert hr.put(base + "/allocations", json={**allocation, "allocated_days": 1}).status_code == 409
@@ -120,6 +144,8 @@ def test_attendance_leave_workflow(tmp_path):
     assert manager.patch(req, json=approval).status_code == 409
     approved = emp.get(balance_url).json()[0]
     assert approved["approved_days"] == 2 and approved["pending_days"] == 0 and approved["available_days"] == 1
+    approved_preview=emp.get(preview_url,params=request_data).json()
+    assert approved_preview["overlap"] and approved_preview["balance"]["approved_days"]==2
     extra = start + timedelta(days=2)
     pending = emp.post(base + "/requests", json={**request_data, "start_date": extra.isoformat(), "end_date": extra.isoformat()})
     assert pending.status_code == 201, pending.text

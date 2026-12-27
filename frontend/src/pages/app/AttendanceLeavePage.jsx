@@ -37,6 +37,7 @@ function Workspace({role}) {
   const [notice,setNotice]=useState('');
   const [mutationError,setMutationError]=useState('');
   const [leave,setLeave]=useState({leave_type_id:'',start_date:today(),end_date:today()});
+  const [preview,setPreview]=useState(null);
   const [type,setType]=useState({code:'',label:''});
   const [allocation,setAllocation]=useState({employee_id:'',leave_type_id:'',year:String(new Date().getUTCFullYear()),allocated_days:''});
   const [reporting,setReporting]=useState({employee_id:'',manager_user_id:''});
@@ -93,6 +94,16 @@ function Workspace({role}) {
   const activeTypes=data?.types.filter(t=>t.active)??[];
   const validLeaveType=activeTypes.some(t=>String(t.id)===leave.leave_type_id);
   const validLeaveDates=Boolean(leave.start_date&&leave.end_date&&leave.start_date>=today()&&leave.end_date>=leave.start_date&&leave.start_date.slice(0,4)===leave.end_date.slice(0,4)&&Number(leave.start_date.slice(0,4))<=2100);
+  const previewKey=tab==='Leave requests'&&own!=null&&validLeaveType&&validLeaveDates?JSON.stringify([own,revision,leave.leave_type_id,leave.start_date,leave.end_date]):'';
+  useEffect(()=>{
+    if(!previewKey)return;
+    const controller=new AbortController();
+    apiRequest(query('/requests/preview',{leave_type_id:leave.leave_type_id,start_date:leave.start_date,end_date:leave.end_date}),{signal:controller.signal})
+      .then(value=>{if(!controller.signal.aborted)setPreview({key:previewKey,value});})
+      .catch(()=>{if(!controller.signal.aborted)setPreview({key:previewKey,error:true});});
+    return ()=>controller.abort();
+  },[previewKey,leave.leave_type_id,leave.start_date,leave.end_date]);
+  const currentPreview=preview?.key===previewKey?preview:null;
   const selectType=(value,onChange,accessibleName)=><select required disabled={!activeTypes.length} aria-label={accessibleName} className="form-select" value={value} onChange={e=>onChange(e.target.value)}><option value="">{activeTypes.length?'Select leave type':'No leave types configured'}</option>{activeTypes.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</select>;
   const decision=(row,status)=>{
     if(!window.confirm(status==='Cancelled'?'Cancel this pending leave request?':status==='Approved'?'Approve this leave request?':'Reject this leave request?'))return;
@@ -133,6 +144,7 @@ function Workspace({role}) {
             <label>Start date<input required className="form-input" type="date" min={today()} value={leave.start_date} onChange={e=>setLeave(p=>({...p,start_date:e.target.value,end_date:!p.end_date||p.end_date<e.target.value||p.end_date.slice(0,4)!==e.target.value.slice(0,4)?e.target.value:p.end_date}))}/></label>
             <label>End date<input required className="form-input" type="date" min={leave.start_date} max={leave.start_date?leave.start_date.slice(0,4)+'-12-31':undefined} value={leave.end_date} onChange={e=>setLeave(p=>({...p,end_date:e.target.value}))}/></label>
             {!validLeaveDates&&<p role="alert">Choose current or future dates in the same calendar year. End date must not precede start date.</p>}
+            {previewKey&&<section className="hr-ops-controls" aria-label="Leave request preview"><h3>Leave request preview</h3>{!currentPreview?<p role="status">Checking your recorded leave balance…</p>:currentPreview.error||!Number.isInteger(currentPreview.value?.requested_days)?<p>Balance preview unavailable. The server will validate your request when submitted.</p>:<><p>{currentPreview.value.requested_days} calendar day(s) requested · {currentPreview.value.year}</p>{currentPreview.value.balance?<p>Allocated: {currentPreview.value.balance.allocated_days} · Approved: {currentPreview.value.balance.approved_days} · Reserved: {currentPreview.value.balance.pending_days} · Available: {currentPreview.value.balance.available_days}</p>:<p>No allocation recorded for this leave type and year.</p>}{currentPreview.value.overlap&&<p>Overlaps an existing pending or approved leave request.</p>}{currentPreview.value.balance&&currentPreview.value.balance.available_days<currentPreview.value.requested_days&&<p>Insufficient recorded available days.</p>}{currentPreview.value.can_submit&&<p>Current recorded balance and dates appear eligible for submission.</p>}<small>This is a read-only estimate, not a reservation or approval. Submission rechecks availability and overlap.</small></>}</section>}
             <button className="btn btn-primary" disabled={disabled||!validLeaveType||!validLeaveDates}>Submit leave request</button>
           </form>
         </Panel>}
