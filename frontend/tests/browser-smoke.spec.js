@@ -2270,3 +2270,26 @@ test('V36 payslip archive filters authorized statements without changing publica
   await panel.getByRole('button',{name:'Clear statement filters'}).click();
   await expect(panel.getByRole('button',{name:'Download PDF'})).toHaveCount(2);
 });
+
+test('V37 directory completeness identifies only active records and opens an existing profile',async({page})=>{
+  const baseRecord={...employeeFixture[0],is_active:true,email:'synthetic@example.com',department:'Ops',designation:'Analyst',employment_type:'Full-Time',date_of_joining:'2026-01-01',location:'Office'};
+  const rows=[{...baseRecord,id:1,employee_id:'SYN-001',full_name:'Synthetic complete'},{...baseRecord,id:2,employee_id:'SYN-002',full_name:'Synthetic missing',location:'',email:null},{...baseRecord,id:3,employee_id:'SYN-003',full_name:'Synthetic inactive',is_active:false,location:''}];
+  await loginFixture(page,'hr');
+  await page.route('**/api/employees/search',route=>route.fulfill({json:rows}));
+  await page.goto(base+'/app/employees');
+  const panel=page.getByRole('region',{name:'Employee record completeness'});
+  await panel.getByRole('button',{name:'Review missing fields'}).click();
+  await expect(panel.getByRole('button',{name:'Synthetic missing · SYN-002',exact:true})).toBeVisible();
+  await expect(panel.getByRole('button',{name:'Synthetic inactive · SYN-003',exact:true})).toHaveCount(0);
+  await panel.getByLabel('Missing field').selectOption('department');
+  await expect(panel.getByText('No active employee records match this missing-field filter.')).toBeVisible();
+  await panel.getByLabel('Missing field').selectOption('email');
+  await panel.getByRole('button',{name:'Synthetic missing · SYN-002',exact:true}).click();
+  await expect(page.getByRole('dialog',{name:'Synthetic missing'})).toBeVisible();
+  await page.getByRole('button',{name:'Close profile'}).click();
+  await loginFixture(page,'manager');
+  await page.route('**/api/employees/search',route=>route.fulfill({json:[rows[0]]}));
+  await page.reload();
+  await expect(page.getByRole('heading',{name:'My Team',exact:true})).toBeVisible();
+  await expect(panel).toHaveCount(0);
+});

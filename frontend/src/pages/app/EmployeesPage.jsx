@@ -6,6 +6,7 @@ import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { ReportingLineReview } from './ReportingLineReview';
 import { SkillsInventory } from './SkillsInventory';
+import { EmployeeRecordReview } from './EmployeeRecordReview';
 
 const EMPTY_EMP = {
   employee_id: '',
@@ -288,6 +289,7 @@ export function EmployeesPage() {
       </div>}
       {canEdit&&!loading&&!error&&<ReportingLineReview key={"reporting:"+(user?.sub ?? user?.id ?? user?.email)+":"+user?.role} employees={employees} onProfile={setProfileId}/>}
       {canEdit&&!loading&&!error&&<SkillsInventory key={"skills:"+(user?.sub ?? user?.id ?? user?.email)+":"+user?.role} employees={employees} onProfile={setProfileId}/>}
+      {canEdit&&!loading&&!error&&<EmployeeRecordReview key={"completeness:"+(user?.sub ?? user?.id ?? user?.email)+":"+user?.role} employees={employees} onProfile={setProfileId}/>}
       <section className="surface-card emp-directory">
         <header className="emp-directory-head"><div><h2>Employee directory</h2><p>{user?.role === 'manager' ? 'Your assigned team only' : 'Manage workforce records and reporting lines'}</p></div><button type="button" className="btn btn-secondary btn-sm" onClick={() => loadEmployees()} disabled={loading}><RefreshCw size={14}/> Refresh</button></header>
         <div className="emp-filters">
