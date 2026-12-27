@@ -19,6 +19,12 @@ export function AdminPage() {
   const [notice, setNotice] = useState('');
 
   const [logSearch, setLogSearch] = useState('');
+  const [logAction,setLogAction]=useState('');
+  const [logModule,setLogModule]=useState('');
+  const [appliedLogFilters,setAppliedLogFilters]=useState({search:'',action:'',module:''});
+  const [logPage,setLogPage]=useState(0),[logHasMore,setLogHasMore]=useState(false);
+  const [logLoading,setLogLoading]=useState(false),[logError,setLogError]=useState('');
+  const logRequest=useRef(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState({ email: '', password: '', role: 'employee', employee_id: '' });
   const [saving, setSaving] = useState(false);
@@ -61,19 +67,27 @@ export function AdminPage() {
   const visibleUsers = users.filter(u => (!roleFilter || u.role === roleFilter) &&
     (u.email + ' ' + (u.employee_name || '')).toLowerCase().includes(userSearch.toLowerCase()));
 
+  const loadLogs=async (filters=appliedLogFilters,page=logPage)=>{
+    logRequest.current?.abort();
+    const controller=new AbortController();logRequest.current=controller;
+    setLogLoading(true);setLogError('');
+    try{
+      const q=new URLSearchParams({skip:String(page*100),limit:'101'});
+      Object.entries(filters).forEach(([key,value])=>{if(value.trim())q.set(key,value.trim())});
+      const rows=await apiRequest('/audit-logs?'+q,{signal:controller.signal});
+      if(controller.signal.aborted)return;
+      if(!Array.isArray(rows))throw Error('Audit log response unavailable');
+      setLogs(rows.slice(0,100));setLogHasMore(rows.length>100);setAppliedLogFilters(filters);setLogPage(page);
+    }catch(err){if(!controller.signal.aborted)setLogError('Audit logs: '+(err.message||'Unavailable'))}
+    finally{if(!controller.signal.aborted)setLogLoading(false)}
+  };
   const loadData = async () => {
     setLoading(true);
     setError('');
     try {
-      const q = logSearch.trim() ? `?search=${encodeURIComponent(logSearch.trim())}&limit=100` : '?limit=100';
-      const results = await Promise.allSettled([
-        apiRequest('/users'),
-        apiRequest(`/audit-logs${q}`),
-      ]);
-      if (results[0].status === 'fulfilled') setUsers(results[0].value);
-      if (results[1].status === 'fulfilled') setLogs(results[1].value);
-      const failures = results.flatMap((r, i) => r.status === 'rejected' ? [`${i === 0 ? 'User accounts' : 'Audit logs'}: ${r.reason.message || 'Unavailable'}`] : []);
-      setError(failures.join('; '));
+      const results=await Promise.allSettled([apiRequest('/users'),loadLogs()]);
+      if(results[0].status==='fulfilled')setUsers(results[0].value);
+      else setError('User accounts: '+(results[0].reason.message||'Unavailable'));
     } catch (err) {
       setError(err.message || 'Administrator access required.');
     } finally {
@@ -83,6 +97,7 @@ export function AdminPage() {
 
   useEffect(() => {
     loadData();
+    return ()=>logRequest.current?.abort();
   }, []);
 
   useEffect(() => {
@@ -248,26 +263,33 @@ export function AdminPage() {
             </div>
           </section>
 
-          <section style={{ display: 'grid', gap: '0.85rem' }}>
+          <section aria-label="Audit logs" style={{ display: 'grid', gap: '0.85rem' }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
-              <h2 style={{ fontSize: '1.2rem' }}>Audit Logs ({logs.length})</h2>
+              <h2 style={{ fontSize: '1.2rem' }}>Audit Logs</h2>
               <form
-                style={{ display: 'flex', gap: '0.5rem' }}
+                style={{ display: 'flex', gap: '0.5rem',flexWrap:'wrap' }}
                 onSubmit={(e) => {
                   e.preventDefault();
-                  loadData();
+                  loadLogs({search:logSearch,action:logAction,module:logModule},0);
                 }}
               >
                 <input
                   className="form-input"
-                  style={{ width: 240, padding: '0.45rem 0.7rem' }}
+                  style={{ width: 240,maxWidth:'100%', padding: '0.45rem 0.7rem' }}
+                  aria-label="Search audit logs"
                   placeholder="Search actor, details..."
                   value={logSearch}
                   onChange={(e) => setLogSearch(e.target.value)}
                 />
-                <button type="submit" className="btn btn-secondary btn-sm">Filter</button>
+                <input className="form-input" aria-label="Exact audit action" placeholder="Exact action (optional)" maxLength={100} value={logAction} onChange={e=>setLogAction(e.target.value)} />
+                <input className="form-input" aria-label="Exact audit module" placeholder="Exact module (optional)" maxLength={100} value={logModule} onChange={e=>setLogModule(e.target.value)} />
+                <button type="submit" className="btn btn-secondary btn-sm" disabled={logLoading}>Filter</button>
+                <button type="button" className="btn btn-secondary btn-sm" disabled={logLoading} onClick={()=>{setLogSearch('');setLogAction('');setLogModule('');loadLogs({search:'',action:'',module:''},0)}}>Clear audit filters</button>
               </form>
             </div>
+            {logError&&<div role="alert" className="app-alert app-alert--error">{logError}</div>}
+            {logLoading?<p role="status">Loading audit logs…</p>:<p role="status">{logs.length?(`Events ${logPage*100+1}–${logPage*100+logs.length}`):'No matching audit events'} · page {logPage+1}{logError?' · Last successful results':''}</p>}
+            {Object.entries(appliedLogFilters).some(([,v])=>v.trim())&&<small>Applied filters: {Object.entries(appliedLogFilters).filter(([,v])=>v.trim()).map(([k,v])=>k+': '+v.trim()).join(' · ')}</small>}
             <div className="data-table-wrap">
               <table className="data-table">
                 <thead>
@@ -276,6 +298,7 @@ export function AdminPage() {
                     <th>Actor</th>
                     <th>Action</th>
                     <th>Module</th>
+                    <th>Result</th>
                     <th>Details</th>
                   </tr>
                 </thead>
@@ -288,11 +311,17 @@ export function AdminPage() {
                       <td>{l.actor_email}</td>
                       <td><span className="status-pill status-pill--info">{l.action}</span></td>
                       <td>{l.module}</td>
+                      <td>{l.result||'Not recorded'}</td>
                       <td style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>{l.details || '—'}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+            </div>
+            <div style={{display:'flex',gap:'0.5rem',flexWrap:'wrap'}}>
+              <button className="btn btn-secondary btn-sm" disabled={logLoading||logPage===0} onClick={()=>loadLogs(appliedLogFilters,logPage-1)}>Previous audit page</button>
+              <button className="btn btn-secondary btn-sm" disabled={logLoading||!logHasMore} onClick={()=>loadLogs(appliedLogFilters,logPage+1)}>Next audit page</button>
+              <button className="btn btn-secondary btn-sm" disabled={logLoading} onClick={()=>loadLogs()}>Refresh audit logs</button>
             </div>
           </section>
         </>

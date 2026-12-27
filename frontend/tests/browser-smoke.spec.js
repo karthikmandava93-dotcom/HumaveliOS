@@ -2491,3 +2491,35 @@ test('V43 helpdesk request detail and comments remain bound to latest selection'
   await expect(page.getByRole('region',{name:'Request loading and recovery'})).toHaveCount(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
 });
+
+test('V44 audit log pagination and applied filters are server scoped with retry',async({page})=>{
+  await page.setViewportSize({width:375,height:900});await loginFixture(page,'admin');
+  await page.route('**/api/users',r=>r.fulfill({json:[{id:1,email:'admin@example.com',role:'admin',is_active:true}]}));
+  const rows=Array.from({length:205},(_,i)=>({id:i+1,actor_email:'synthetic@example.com',action:i<102?'LOGIN_FAILED':'USER_UPDATED',module:i<102?'Authentication':'Users & Roles',details:'Synthetic audit '+(i+1),result:'denied',created_at:'2026-12-27T00:00:00Z'}));let fail=false;
+  await page.route('**/api/audit-logs?*',r=>{
+    if(fail)return r.fulfill({status:503,json:{detail:'Synthetic audit outage'}});
+    const q=new URL(r.request().url()).searchParams,action=q.get('action'),module=q.get('module'),search=q.get('search'),skip=Number(q.get('skip')),limit=Number(q.get('limit'));
+    return r.fulfill({json:rows.filter(x=>(!action||x.action===action)&&(!module||x.module===module)&&(!search||x.details.includes(search))).slice(skip,skip+limit)});
+  });
+  await page.goto(base+'/app/admin');
+  const panel=page.getByRole('region',{name:'Audit logs'});
+  await expect(panel.getByText('Events 1–100 · page 1',{exact:true})).toBeVisible();
+  await panel.getByLabel('Exact audit action').fill('LOGIN_FAILED');
+  await panel.getByLabel('Exact audit module').fill('Authentication');
+  await panel.getByRole('button',{name:'Filter',exact:true}).click();
+  await expect(panel.getByText('Applied filters: action: LOGIN_FAILED · module: Authentication')).toBeVisible();
+  await panel.getByLabel('Exact audit action').fill('USER_UPDATED');
+  await panel.getByRole('button',{name:'Next audit page'}).click();
+  await expect(panel.getByText('Events 101–102 · page 2',{exact:true})).toBeVisible();
+  await expect(panel.getByText('Synthetic audit 102',{exact:true})).toBeVisible();
+  await expect(panel.getByText('Synthetic audit 103',{exact:true})).toHaveCount(0);
+  await expect(panel.getByRole('button',{name:'Next audit page'})).toBeDisabled();
+  fail=true;await panel.getByRole('button',{name:'Refresh audit logs'}).click();
+  await expect(panel.getByText('Audit logs: Synthetic audit outage',{exact:true})).toBeVisible();
+  await expect(panel.getByText('Synthetic audit 102',{exact:true})).toBeVisible();
+  fail=false;await panel.getByRole('button',{name:'Refresh audit logs'}).click();
+  await expect(panel.getByText('Audit logs: Synthetic audit outage',{exact:true})).toHaveCount(0);
+  await panel.getByRole('button',{name:'Clear audit filters'}).click();
+  await expect(panel.getByText('Events 1–100 · page 1',{exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+});
