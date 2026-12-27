@@ -2342,3 +2342,23 @@ test('HR Action Centre combines queue, search and department filters', async ({p
   await expect(page.getByRole('heading',{name:'Review payroll'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Review roster'})).toBeVisible();
 });
+
+test('Business Impact comparison preserves missing values and permits refresh', async ({page}) => {
+  await loginFixture(page,'hr');
+  let calls=0;
+  await page.route('**/api/people-friction/impact?*', route=>{
+    calls++;
+    return route.fulfill({json:{generated_at:'2026-12-12',measured:{active:1,marked_resolved:1,recorded_events:3,resolution_share:50},
+      previous:{transitions:1,resolutions:2,reopenings:0,mean_action_hours:null,duration_samples:0},
+      recent:{transitions:3,resolutions:1,reopenings:0,mean_action_hours:24,duration_samples:1},
+      departments:[],limitations:['Synthetic limitation']}});
+  });
+  await page.goto(base+'/app/impact');
+  await expect(page.getByRole('row',{name:/Status transitions/}).getByRole('cell').last()).toHaveText('+2');
+  await expect(page.getByRole('row',{name:/Resolution events/}).getByRole('cell').last()).toHaveText('-1');
+  await expect(page.getByRole('row',{name:/Mean action hours/}).getByRole('cell').last()).toHaveText('Not available');
+  await expect(page.getByRole('row',{name:/Reopenings/}).getByRole('cell').last()).toHaveText('0');
+  await page.getByRole('button',{name:'Refresh impact metrics'}).click();
+  await expect.poll(()=>calls).toBe(2);
+  await expect(page.getByRole('columnheader',{name:'Change (recent − previous)'})).toBeVisible();
+});
