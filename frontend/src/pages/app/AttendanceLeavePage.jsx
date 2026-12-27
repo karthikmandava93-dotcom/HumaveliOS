@@ -10,11 +10,11 @@ const utc = value => value ? new Date(value).toISOString().slice(0, 16).replace(
 const minutes = value => value == null ? '—' : Math.floor(value / 60) + 'h ' + value % 60 + 'm';
 const query = (path, params) => BASE + path + '?' + new URLSearchParams(params).toString();
 
-function Pagination({label, offset, length, disabled, onChange, size=PAGE}) {
+function Pagination({label, offset, length, disabled, onChange, size=PAGE, hasMore}) {
   return <div className="hr-ops-actions" aria-label={label + ' pagination'}>
     <button type="button" className="btn btn-secondary" disabled={disabled || offset===0} onClick={()=>onChange(Math.max(0,offset-size))}>Previous {label}</button>
     <span>Page {Math.floor(offset/size)+1}</span>
-    <button type="button" className="btn btn-secondary" disabled={disabled || length<size} onClick={()=>onChange(offset+size)}>Next {label}</button>
+    <button type="button" className="btn btn-secondary" disabled={disabled || !(hasMore??length>=size)} onClick={()=>onChange(offset+size)}>Next {label}</button>
   </div>;
 }
 
@@ -26,6 +26,7 @@ function Workspace({role}) {
   const [tab,setTab]=useState('Attendance');
   const [revision,setRevision]=useState(0);
   const [attendanceOffset,setAttendanceOffset]=useState(0);
+  const [attendanceStatus,setAttendanceStatus]=useState('');
   const [requestOffset,setRequestOffset]=useState(0);
   const [balanceOffset,setBalanceOffset]=useState(0);
   const [directoryOffset,setDirectoryOffset]=useState(0);
@@ -41,7 +42,7 @@ function Workspace({role}) {
   const [type,setType]=useState({code:'',label:''});
   const [allocation,setAllocation]=useState({employee_id:'',leave_type_id:'',year:String(new Date().getUTCFullYear()),allocated_days:''});
   const [reporting,setReporting]=useState({employee_id:'',manager_user_id:''});
-  const key=JSON.stringify([revision,attendanceOffset,requestOffset,balanceOffset,directoryOffset,year,leaveStatus,role,range.start,range.end]);
+  const key=JSON.stringify([revision,attendanceOffset,attendanceStatus,requestOffset,balanceOffset,directoryOffset,year,leaveStatus,role,range.start,range.end]);
   const ready=result?.key===key;
   const data=ready?result.data:null;
   useEffect(()=>{
@@ -56,7 +57,7 @@ function Workspace({role}) {
         const hr=access.configure===true&&role==='hr';
         const [summary,attendance,requests,types,balances,personal,directory,managers]=await Promise.all([
           get(query('/summary',range)),
-          get(query('/attendance',{limit:PAGE,offset:attendanceOffset,...range})),
+          get(query('/attendance',{limit:PAGE+1,offset:attendanceOffset,...range,...(attendanceStatus?{status:attendanceStatus}:{})})),
           get(query('/requests',{limit:PAGE,offset:requestOffset,...(leaveStatus?{status:leaveStatus}:{})})),
           get(BASE+'/leave-types'),
           get(query('/allocations',{limit:PAGE,offset:balanceOffset,year})),
@@ -69,7 +70,7 @@ function Workspace({role}) {
       }catch(e){if(!signal.aborted)setResult({key,error:e.message||'Unable to load attendance and leave.'});}
     }
     load();return()=>controller.abort();
-  },[key,revision,attendanceOffset,requestOffset,balanceOffset,directoryOffset,year,leaveStatus,role,range]);
+  },[key,revision,attendanceOffset,attendanceStatus,requestOffset,balanceOffset,directoryOffset,year,leaveStatus,role,range]);
   const refresh=()=>setRevision(v=>v+1);
   async function mutate(path,method,body,message,onDone){
     if(saving)return;
@@ -130,8 +131,9 @@ function Workspace({role}) {
           {!data.summary.daily_attendance?.length?<p>No recorded activity in the selected range.</p>:data.summary.daily_attendance.map(day=><article className="hr-ops-row" key={day.date}><span><strong>{day.date}</strong><small>{day.recorded} recorded · {day.completed} completed</small></span><span>{day.open} open</span></article>)}
         </Panel>
         <Panel title="Attendance history">
-          {!data.attendance.length?<p>No attendance records in your scope.</p>:data.attendance.map(row=><article key={row.id} className="hr-ops-row"><span><strong>{employeeName(row.employee_id)} · {row.work_date}</strong><small>In: {utc(row.check_in_at)}</small><small>Out: {utc(row.check_out_at)}</small></span><span className="hr-ops-row-status"><span className="status-pill">{row.status}</span><small>{minutes(row.worked_minutes)}</small></span></article>)}
-          <Pagination label="attendance" offset={attendanceOffset} length={data.attendance.length} disabled={disabled} onChange={setAttendanceOffset}/>
+          <label className="form-group">History status<select aria-label="Attendance history status" className="form-select" value={attendanceStatus} disabled={saving} onChange={e=>{setAttendanceStatus(e.target.value);setAttendanceOffset(0);}}><option value="">All records</option><option value="Checked In">Checked in (open)</option><option value="Completed">Completed</option></select></label>
+          {!data.attendance.length?<p>{attendanceStatus?'No matching attendance records in the selected range.':'No attendance records in your scope.'}</p>:data.attendance.slice(0,PAGE).map(row=><article key={row.id} className="hr-ops-row"><span><strong>{employeeName(row.employee_id)} · {row.work_date}</strong><small>In: {utc(row.check_in_at)}</small><small>Out: {utc(row.check_out_at)}</small></span><span className="hr-ops-row-status"><span className="status-pill">{row.status}</span><small>{minutes(row.worked_minutes)}</small></span></article>)}
+          <Pagination label="attendance" offset={attendanceOffset} length={Math.min(PAGE,data.attendance.length)} hasMore={data.attendance.length>PAGE} disabled={disabled} onChange={setAttendanceOffset}/>
         </Panel>
       </>}
       {tab==='Leave requests'&&<>

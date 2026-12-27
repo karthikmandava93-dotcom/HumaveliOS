@@ -285,7 +285,8 @@ def clock_out(request: Request, response: Response, db: Session = Depends(get_db
 
 @router.get("/attendance")
 def attendance(request: Request, response: Response, db: Session = Depends(get_db), employee_id: int | None = Query(None, gt=0),
-               start: date | None = None, end: date | None = None, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
+               start: date | None = None, end: date | None = None, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+               status: Literal["Checked In", "Completed"] | None = None):
     private(response)
     user = identity(request, db)
     if start and end and end < start:
@@ -297,6 +298,10 @@ def attendance(request: Request, response: Response, db: Session = Depends(get_d
         q = q.filter(AttendanceRecord.work_date >= start)
     if end:
         q = q.filter(AttendanceRecord.work_date <= end)
+    if status == "Checked In":
+        q = q.filter(AttendanceRecord.check_out_at.is_(None))
+    elif status == "Completed":
+        q = q.filter(AttendanceRecord.check_out_at.is_not(None))
     return [attendance_shape(row) for row in q.order_by(AttendanceRecord.work_date.desc(), AttendanceRecord.id.desc()).offset(offset).limit(limit).all()]
 
 

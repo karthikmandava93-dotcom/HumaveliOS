@@ -66,6 +66,12 @@ def test_attendance_leave_workflow(tmp_path):
     check_in = emp.post(base + "/clock/in")
     assert check_in.status_code == 201, check_in.text
     assert check_in.json()["status"] == "Checked In"
+    assert emp.get(base+"/attendance", params={"status":"Checked In"}).json()==[check_in.json()]
+    assert emp.get(base+"/attendance", params={"status":"Completed"}).json()==[]
+    assert emp.get(base+"/attendance", params={"status":"Invalid"}).status_code==422
+    assert other.get(base+"/attendance", params={"status":"Checked In","employee_id":employee_id}).json()==[]
+    assert admin.get(base+"/attendance", params={"status":"Checked In","employee_id":employee_id}).json()==[]
+    assert manager.get(base+"/attendance", params={"status":"Checked In","employee_id":employee_id}).json()==[]
     assert emp.post(base + "/clock/in").status_code == 409
     assert other.get(base + "/attendance").json() == []
     assert manager.get(base + "/attendance").json() == []  # Name match is not authorization.
@@ -78,6 +84,10 @@ def test_attendance_leave_workflow(tmp_path):
     out = emp.post(base + "/clock/out")
     assert out.status_code == 200 and out.json()["worked_minutes"] >= 0
     day = out.json()["work_date"]
+    for authorized in (hr, emp, manager):
+        assert authorized.get(base+"/attendance",params={"status":"Completed","start":day,"end":day,"limit":1}).json()==[out.json()]
+        assert authorized.get(base+"/attendance",params={"status":"Completed","start":day,"end":day,"limit":1,"offset":1}).json()==[]
+        assert authorized.get(base+"/attendance",params={"status":"Checked In","start":day,"end":day}).json()==[]
     report = emp.get(base + f"/summary?start={day}&end={day}").json()
     assert report["daily_attendance"] == [{"date": day, "recorded": 1, "completed": 1, "open": 0}]
     assert other.get(base + f"/summary?start={day}&end={day}").json()["daily_attendance"] == []

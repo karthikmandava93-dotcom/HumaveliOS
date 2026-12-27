@@ -1327,7 +1327,7 @@ async function attendanceFixture(page,role,{configured=true}={}) {
     if(path==='/summary')return route.fulfill({json:{start:day,end:day,attendance_records:clock.length,completed_records:clock.filter(r=>r.status==='Completed').length,open_records:clock.filter(r=>r.status==='Checked In').length,leave_requests_by_status:{Pending:requests.filter(r=>r.status==='Pending').length},daily_attendance:clock.length?[{date:day,recorded:clock.length,completed:clock.filter(r=>r.status==='Completed').length,open:clock.filter(r=>r.status==='Checked In').length}]:[],scope:role==='hr'?'all':role==='manager'?'assigned_and_own':'own'}});
     if(path==='/clock/in'){clock=[{id:1,employee_id:20,work_date:day,check_in_at:day+'T09:00:00Z',check_out_at:null,status:'Checked In',worked_minutes:null}];return route.fulfill({status:201,json:clock[0]});}
     if(path==='/clock/out'){clock[0]={...clock[0],check_out_at:day+'T10:00:00Z',status:'Completed',worked_minutes:60};return route.fulfill({json:clock[0]});}
-    if(path==='/attendance')return route.fulfill({json:clock});
+    if(path==='/attendance'){const status=url.searchParams.get('status'),offset=Number(url.searchParams.get('offset')||0),limit=Number(url.searchParams.get('limit')||50);return route.fulfill({json:clock.filter(row=>!status||row.status===status).slice(offset,offset+limit)});}
     if(path==='/leave-types')return route.fulfill({json:configured?[{id:1,code:'ANNUAL',label:'Annual leave',active:true}]:[]});
     if(path==='/allocations')return route.fulfill({json:[{employee_id:20,leave_type_id:1,year:Number(day.slice(0,4)),allocated_days:10,approved_days:0,pending_days:0,available_days:10}]});
     if(path==='/directory')return route.fulfill({json:[{id:21,employee_id:'SYN-21',full_name:'Synthetic team member',manager_user_id:2}]});
@@ -2632,4 +2632,40 @@ test('V48 failed goal filter never presents previous-filter records as current',
   await page.getByRole('button',{name:'Retry goals',exact:true}).click();
   await expect(page.getByRole('button',{name:'Synthetic recovered goal',exact:true})).toBeVisible();
   await expect(page.getByText('Unable to load matching goals',{exact:true})).toHaveCount(0);
+});
+
+test('V49 attendance history status is scoped to history, not the active personal clock',async({page})=>{
+  await attendanceFixture(page,'employee');
+  await page.goto(base+'/app/attendance-leave');
+  await page.getByRole('button',{name:'Check in',exact:true}).click();
+  await expect(page.getByText('Checked in successfully.')).toBeVisible();
+  await page.getByLabel('Attendance history status').selectOption('Completed');
+  await expect(page.getByText('No matching attendance records in the selected range.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Check out',exact:true})).toBeEnabled();
+  await page.getByRole('button',{name:'Check out',exact:true}).click();
+  await expect(page.getByRole('region',{name:'Attendance history'}).locator('.status-pill')).toHaveText('Completed');
+  await page.getByLabel('Attendance history status').selectOption('Checked In');
+  await expect(page.getByText('No matching attendance records in the selected range.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Check in',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Next attendance'})).toBeDisabled();
+});
+test('V49 attendance history exact continuation and filter reset',async({page})=>{
+  await attendanceFixture(page,'hr');
+  const day=new Date().toISOString().slice(0,10);
+  const rows=Array.from({length:51},(_,i)=>({id:i+1,employee_id:21,work_date:day,check_in_at:day+'T09:00:00Z',check_out_at:day+'T10:00:00Z',status:'Completed',worked_minutes:60}));
+  await page.route('**/api/attendance-leave/attendance?**',route=>{
+    const p=new URL(route.request().url()).searchParams;
+    if(p.has('employee_id'))return route.fulfill({json:[]});
+    const offset=Number(p.get('offset')||0),limit=Number(p.get('limit')||50),status=p.get('status');
+    return route.fulfill({json:rows.filter(row=>!status||row.status===status).slice(offset,offset+limit)});
+  });
+  await page.goto(base+'/app/attendance-leave');
+  const history=page.getByRole('region',{name:'Attendance history'});
+  await expect(history.locator('.status-pill')).toHaveCount(50);
+  await history.getByRole('button',{name:'Next attendance'}).click();
+  await expect(history.locator('.status-pill')).toHaveCount(1);
+  await expect(history.getByRole('button',{name:'Next attendance'})).toBeDisabled();
+  await history.getByLabel('Attendance history status').selectOption('Completed');
+  await expect(history.locator('.status-pill')).toHaveCount(50);
+  await expect(history.getByRole('button',{name:'Previous attendance'})).toBeDisabled();
 });
