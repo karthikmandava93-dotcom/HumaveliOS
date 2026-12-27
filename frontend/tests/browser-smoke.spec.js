@@ -2160,3 +2160,27 @@ test('V32 slower goal search cannot overwrite a newer scoped result',async({page
   await expect(page.getByRole('button',{name:'Newer synthetic result',exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Older synthetic result',exact:true})).toHaveCount(0);
 });
+
+test('V33 analytics retry recovers and refresh retains the selected report configuration',async({page})=>{
+  await loginFixture(page,'hr');
+  let mode='error';
+  await page.route('**/api/analytics/summary',route=>mode==='error'?route.fulfill({status:503,json:{detail:'Synthetic analytics unavailable'}}):route.fulfill({json:{...v16Analytics,total_employees:mode==='updated'?4:3}}));
+  await page.goto(base+'/app/analytics');
+  await expect(page.getByRole('button',{name:'Retry analytics'})).toBeVisible();
+  mode='ready';
+  await page.getByRole('button',{name:'Retry analytics'}).click();
+  const report=page.getByRole('region',{name:'Workforce report builder'});
+  await expect(report).toBeVisible();
+  await report.getByRole('button',{name:'Clear selection'}).click();
+  await report.getByRole('checkbox',{name:'Department breakdown'}).check();
+  mode='error';
+  await page.getByRole('button',{name:'Refresh analytics',exact:true}).click();
+  await expect(page.getByText('Showing the last successfully loaded analytics.',{exact:false})).toBeVisible();
+  await expect(report.getByRole('checkbox',{name:'Department breakdown'})).toBeChecked();
+  mode='updated';
+  await page.getByRole('button',{name:'Refresh analytics',exact:true}).click();
+  const total=page.locator('.app-kpi-card').filter({has:page.getByText('Total Employees',{exact:true})});
+  await expect(total.locator('.kpi-tile-value')).toHaveText('4');
+  await expect(report.getByRole('checkbox',{name:'Department breakdown'})).toBeChecked();
+  await expect(page.getByText('Showing the last successfully loaded analytics.',{exact:false})).toHaveCount(0);
+});

@@ -31,39 +31,48 @@ function BreakdownBars({ title, data }) {
   );
 }
 
-export function AnalyticsPage() {
-  const { user } = useAuth();
+function AnalyticsWorkspace({user}) {
   const [analytics, setAnalytics] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [revision,setRevision]=useState(0);
+  const refresh=()=>{setLoading(true);setError('');setRevision(value=>value+1);};
 
   useEffect(() => {
-    apiRequest('/analytics/summary')
-      .then(setAnalytics)
-      .catch((err) => setError(err.message || 'Could not load analytics.'))
-      .finally(() => setLoading(false));
-  }, []);
+    const controller=new AbortController();
+    const {signal}=controller;
+    apiRequest('/analytics/summary',{signal})
+      .then(data=>{if(!signal.aborted)setAnalytics(data);})
+      .catch(err=>{if(!signal.aborted)setError(err.message || 'Could not load analytics.');})
+      .finally(()=>{if(!signal.aborted)setLoading(false);});
+    return()=>controller.abort();
+  }, [revision]);
 
-  if (loading) {
+  if (loading&&!analytics) {
     return <div className="surface-card module-loading" style={{ padding: '1.25rem' }} role="status"><span className="module-loading-label">Computing workforce analytics...</span><div className="workspace-skeleton" aria-hidden="true" /><div className="workspace-skeleton" aria-hidden="true" /></div>;
   }
 
-  if (error) {
+  if (error&&!analytics) {
     return (
       <div className="app-alert app-alert--error" role="alert">
         <AlertCircle size={16} />
         <span>{error}</span>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={refresh}>Retry analytics</button>
       </div>
     );
   }
 
+  const refreshControl=<button type="button" className="btn btn-secondary btn-sm" disabled={loading} onClick={refresh}>{loading?'Refreshing analytics…':'Refresh analytics'}</button>;
+  const refreshError=error&&analytics?<div className="app-alert app-alert--error" role="alert"><AlertCircle size={16}/><span>Refresh unsuccessful. Showing the last successfully loaded analytics. {error}</span></div>:null;
   if (!analytics || analytics.total_employees === 0) {
     return (
       <>
+      {refreshError}
       <div className="app-empty-state">
         <BarChart3 size={28} color="var(--brand-primary)" />
         <strong>No workforce analytics yet</strong>
         <p style={{ fontSize: '0.9rem' }}>Add employee records in Employees 360 to generate analytics.</p>
+        {refreshControl}
       </div>
       {analytics && <WorkforcePlanningPanel key={'planning-' + user?.role} analytics={analytics} role={user?.role} />}
       </>
@@ -80,7 +89,9 @@ export function AnalyticsPage() {
             Real counts, tenure distribution, hiring funnel and data completeness checks.
           </p>
         </div>
+        {refreshControl}
       </div>
+      {refreshError}
 
       <div className="app-kpi-grid">
         <div className="app-kpi-card">
@@ -135,3 +146,8 @@ export function AnalyticsPage() {
 }
 
 
+
+export function AnalyticsPage(){
+  const {user}=useAuth();
+  return <AnalyticsWorkspace key={String(user?.sub??user?.email??'')+':'+String(user?.role??'')} user={user}/>;
+}
