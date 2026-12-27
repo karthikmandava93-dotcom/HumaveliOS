@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Calendar,
@@ -67,8 +67,7 @@ function parseHistoryDetails(details) {
   return null;
 }
 
-export function GoalsPage() {
-  const { user } = useAuth();
+function GoalsWorkspace({user}) {
   const role = user?.role || 'employee';
   const isEmployee = role === 'employee';
   const isHrOrAdmin = role === 'hr' || role === 'admin';
@@ -117,6 +116,11 @@ export function GoalsPage() {
   const [modalError, setModalError] = useState('');
   const [goalHistory, setGoalHistory] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const listRequest = useRef(null);
+  const insightRequest = useRef(null);
+  const historyRequest = useRef(null);
+  const filterKey = JSON.stringify([canCreate,selectedEmployeeId,statusFilter,archived,search,cycle,priority]);
+  const latestFilter = useRef(filterKey);
 
   const employeeMap = useMemo(() => {
     const map = new Map();
@@ -127,6 +131,11 @@ export function GoalsPage() {
   }, [employees]);
 
   const loadData = useCallback(async () => {
+    if(latestFilter.current!==filterKey)return;
+    listRequest.current?.abort();
+    const controller=new AbortController();
+    listRequest.current=controller;
+    const {signal}=controller;
     setLoading(true);
     setError('');
     try {
@@ -150,12 +159,13 @@ export function GoalsPage() {
       const summaryQuery = summaryParams.toString() ? `?${summaryParams.toString()}` : '';
 
       const reqs = [
-        apiRequest(`/goals${goalQuery}`),
-        apiRequest(`/goals/summary${summaryQuery}`),
+        apiRequest(`/goals${goalQuery}`,{signal}),
+        apiRequest(`/goals/summary${summaryQuery}`,{signal}),
       ];
-      if (canCreate) reqs.push(apiRequest('/employees/search'));
+      if (canCreate) reqs.push(apiRequest('/employees/search',{signal}));
 
       const [gList, gSum, empList] = await Promise.all(reqs);
+      if(signal.aborted||latestFilter.current!==filterKey)return;
       setGoals(Array.isArray(gList) ? gList : []);
       setDrafts({});
       setSummary(gSum);
@@ -169,17 +179,24 @@ export function GoalsPage() {
 
       setSelectedGoal((prev) => (prev ? gList.find((item) => item.id === prev.id) || null : null));
     } catch (err) {
-      setError(err.message || 'Could not load performance goals.');
+      if(!signal.aborted&&latestFilter.current===filterKey)setError(err.message || 'Could not load performance goals.');
     } finally {
-      setLoading(false);
+      if(!signal.aborted&&latestFilter.current===filterKey)setLoading(false);
     }
-  }, [canCreate, selectedEmployeeId, statusFilter, archived, search, cycle, priority]);
+  }, [canCreate, selectedEmployeeId, statusFilter, archived, search, cycle, priority,filterKey]);
 
   useEffect(() => {
+    latestFilter.current=filterKey;
     loadData();
-  }, [loadData]);
+    return()=>listRequest.current?.abort();
+  }, [loadData,filterKey]);
 
   const loadIntelligence = useCallback(async()=>{
+    if(latestFilter.current!==filterKey)return;
+    insightRequest.current?.abort();
+    const controller=new AbortController();
+    insightRequest.current=controller;
+    const {signal}=controller;
     const params=new URLSearchParams();
     if(cycle.trim())params.set('cycle',cycle.trim());
     if(search.trim())params.set('search',search.trim());
@@ -190,11 +207,11 @@ export function GoalsPage() {
     const alignmentQuery=cycle.trim()?'?cycle='+encodeURIComponent(cycle.trim()):'';
     setOkrError('');
     try {
-      const [insights,aligned]=await Promise.all([apiRequest('/goals/intelligence'+query),apiRequest('/goals/alignment'+alignmentQuery)]);
-      setIntelligence(insights);setAlignment(aligned);setOkrDraft({});
-    } catch(err){setIntelligence(null);setAlignment(null);setOkrError(err.message || 'Unable to load alignment');}
-  },[cycle,search,priority,statusFilter,canCreate,selectedEmployeeId]);
-  useEffect(()=>{if(['Overview','Analytics','Alignment'].includes(view)&&!archived)loadIntelligence();},[view,archived,loadIntelligence]);
+      const [insights,aligned]=await Promise.all([apiRequest('/goals/intelligence'+query,{signal}),apiRequest('/goals/alignment'+alignmentQuery,{signal})]);
+      if(!signal.aborted&&latestFilter.current===filterKey){setIntelligence(insights);setAlignment(aligned);setOkrDraft({});}
+    } catch(err){if(!signal.aborted&&latestFilter.current===filterKey){setIntelligence(null);setAlignment(null);setOkrError(err.message || 'Unable to load alignment');}}
+  },[cycle,search,priority,statusFilter,canCreate,selectedEmployeeId,filterKey]);
+  useEffect(()=>{if(['Overview','Analytics','Alignment'].includes(view)&&!archived)loadIntelligence();return()=>insightRequest.current?.abort();},[view,archived,loadIntelligence]);
   const saveOkr=async(path,body,method='POST')=>{
     setOkrBusy(true);setOkrError('');
     try{await apiRequest('/goals/alignment/'+path,{method,body});await loadIntelligence();}
@@ -207,19 +224,25 @@ export function GoalsPage() {
         setGoalHistory([]);
         return;
       }
+      historyRequest.current?.abort();
+      const controller=new AbortController();
+      historyRequest.current=controller;
+      const {signal}=controller;
+      setGoalHistory([]);
       setHistoryLoading(true);
       try {
-        const items = await apiRequest(`/goals/${goalId}/history`);
-        setGoalHistory(items || []);
+        const items = await apiRequest(`/goals/${goalId}/history`,{signal});
+        if(!signal.aborted)setGoalHistory(items || []);
       } catch {
-        setGoalHistory([]);
+        if(!signal.aborted)setGoalHistory([]);
       } finally {
-        setHistoryLoading(false);
+        if(!signal.aborted)setHistoryLoading(false);
       }
     },
     [isHrOrAdmin]
   );
 
+  useEffect(()=>()=>historyRequest.current?.abort(),[]);
   const openGoalDetails = async (goal) => {
     setSelectedGoal(goal);
     setDraftStatus(goal.status);
@@ -228,6 +251,8 @@ export function GoalsPage() {
   };
 
   const closeGoalDetails = () => {
+    historyRequest.current?.abort();
+    setHistoryLoading(false);
     setSelectedGoal(null);
     setModalError('');
     setGoalHistory([]);
@@ -930,4 +955,9 @@ export function GoalsPage() {
       )}
     </div>
   );
+}
+
+export function GoalsPage(){
+  const {user}=useAuth();
+  return <GoalsWorkspace key={String(user?.sub??user?.email??'')+':'+String(user?.role??'')} user={user}/>;
 }

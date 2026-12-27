@@ -2130,3 +2130,33 @@ test('V31 pulse survey filters are personal and reset pagination',async({page})=
   expect(requests.some(q=>q.status==='Closed'&&q.my_response==='submitted'&&q.offset==='0')).toBeTruthy();
   await expect(page.getByRole('region',{name:'Aggregate results'})).toHaveCount(0);
 });
+
+test('V32 slower goal search cannot overwrite a newer scoped result',async({page})=>{
+  await goalsFixture(page,'hr');
+  let releaseOld,oldStarted=false,oldSettled=false;
+  const oldGate=new Promise(resolve=>{releaseOld=resolve;});
+  await page.route('**/api/goals?*',async route=>{
+    const url=new URL(route.request().url());
+    const term=url.searchParams.get('search');
+    if(term==='older'){
+      oldStarted=true;
+      await oldGate;
+      try{await route.fulfill({json:[{...v71Goal,id:702,title:'Older synthetic result'}]});}catch{/* Request intentionally cancelled. */}
+      oldSettled=true;
+      return;
+    }
+    if(term==='newer')return route.fulfill({json:[{...v71Goal,id:703,title:'Newer synthetic result'}]});
+    return route.fallback();
+  });
+  await page.goto(base+'/app/goals');
+  await expect(page.getByRole('button',{name:'Synthetic performance goal',exact:true})).toBeVisible();
+  const search=page.getByLabel('Search goals');
+  await search.fill('older');
+  await expect.poll(()=>oldStarted).toBe(true);
+  await search.fill('newer');
+  await expect(page.getByRole('button',{name:'Newer synthetic result',exact:true})).toBeVisible();
+  releaseOld();
+  await expect.poll(()=>oldSettled).toBe(true);
+  await expect(page.getByRole('button',{name:'Newer synthetic result',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Older synthetic result',exact:true})).toHaveCount(0);
+});
