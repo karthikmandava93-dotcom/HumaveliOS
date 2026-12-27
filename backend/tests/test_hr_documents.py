@@ -128,3 +128,37 @@ def test_document_lifecycle(tmp_path):
             assert ("DRAFT / NOT ISSUED" in text)==(title=="DRAFT / NOT ISSUED")
             assert abs(float(page.mediabox.width)-595.28)<1
             assert abs(float(page.mediabox.height)-841.89)<1
+
+
+    # V27 document discovery applies filters to authorization before pagination.
+    offer=a.post(root+"/templates",json={"name":"Offer Letter","body":"$employee_name at $organization"})
+    assert offer.status_code==201,offer.text
+    own_draft=a.post(root,json=payload)
+    assert own_draft.status_code==201,own_draft.text
+    own_issued=a.post(root,json={**payload,"template_id":offer.json()["id"]})
+    assert own_issued.status_code==201,own_issued.text
+    own_id=own_issued.json()["id"]
+    assert b.post(root+"/"+str(own_id)+"/issue",json={"expected_version":1,"reason":"Reviewed"}).status_code==200
+    other_issued=a.post(root,json={**payload,"employee_id":ids["other"],"template_id":offer.json()["id"]})
+    assert other_issued.status_code==201,other_issued.text
+    other_id=other_issued.json()["id"]
+    assert b.post(root+"/"+str(other_id)+"/issue",json={"expected_version":1,"reason":"Reviewed"}).status_code==200
+    assert [r["id"] for r in o.get(root,params={"kind":"Offer Letter","status":"Issued"}).json()]==[own_id]
+    assert o.get(root,params={"kind":"Experience Certificate","status":"Draft"}).json()==[]
+    assert o.get(root,params={"status":"Revoked"}).json()==[]
+    assert o.get(root,params={"document_id":other_id}).json()==[]
+    assert [r["id"] for r in x.get(root,params={"document_id":other_id}).json()]==[other_id]
+    assert o.get(root,params={"employee_id":ids["other"]}).status_code==403
+    assert [r["id"] for r in a.get(root,params={"employee_id":ids["owner"],"status":"Draft"}).json()]==[own_draft.json()["id"]]
+    assert [r["id"] for r in a.get(root,params={"status":"Revoked"}).json()]==[d.json()["id"]]
+    assert o.get(root,params={"document_id":0}).status_code==422
+    assert o.get(root,params={"status":"unknown"}).status_code==422
+    assert TestClient(app).get(root,params={"document_id":own_id}).status_code==401
+    with SessionLocal() as db:
+        original=db.get(HRDocument,own_id)
+        for n in range(55):
+            db.add(HRDocument(employee_id=ids["other"],template_id=t.json()["id"],title="Experience Certificate",status="Draft",version=1,created_by=original.created_by))
+        db.commit()
+    assert own_id not in [r["id"] for r in a.get(root).json()]
+    assert [r["id"] for r in a.get(root,params={"document_id":own_id}).json()]==[own_id]
+    assert [r["id"] for r in a.get(root,params={"kind":"Offer Letter","status":"Issued","offset":1,"limit":1}).json()]==[own_id]

@@ -1974,3 +1974,37 @@ test('V26 candidate follow-up uses update age and leaves interview agenda indepe
   await expect(page.getByLabel('Follow-up review',{exact:true})).toHaveCount(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
 });
+
+
+test('V27 Document Centre filters authorized issued letters without exposing HR controls',async({page})=>{
+  await page.setViewportSize({width:375,height:900});
+  await loginFixture(page,'employee');
+  await page.route('**/api/hr-operations/**',route=>route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/summary')?{total:0,by_status:{},scope:'own'}:[]}));
+  const docs=[{id:41,title:'Offer Letter',version:1,status:'Issued',employee_id:1},{id:42,title:'Experience Certificate',version:2,status:'Issued',employee_id:1}];
+  await page.route('**/api/hr-documents**',route=>{
+    const url=new URL(route.request().url());
+    if(url.pathname.endsWith('/hr-documents')){
+      const kind=url.searchParams.get('kind'),id=url.searchParams.get('document_id');
+      expect(url.searchParams.has('employee_id')).toBe(false);
+      expect(url.searchParams.has('status')).toBe(false);
+      return route.fulfill({json:docs.filter(d=>(!kind||d.title===kind)&&(!id||String(d.id)===id))});
+    }
+    return route.fulfill({json:{...docs[0],versions:[],events:[]}});
+  });
+  await page.goto(base+'/app/hr-operations');
+  await page.getByRole('button',{name:'Document Centre',exact:true}).click();
+  const panel=page.getByRole('region',{name:'Document Centre'});
+  await expect(panel.getByRole('button',{name:/Experience Certificate/})).toBeVisible();
+  await expect(panel.getByLabel('Employee record filter')).toHaveCount(0);
+  await expect(panel.getByLabel('Document status filter')).toHaveCount(0);
+  await panel.getByLabel('Document type filter').selectOption('Offer Letter');
+  await panel.getByLabel('Document ID filter').fill('41');
+  await panel.getByRole('button',{name:'Apply document filters'}).click();
+  await expect(panel.getByRole('button',{name:/Experience Certificate/})).toHaveCount(0);
+  await panel.getByRole('button',{name:/Offer Letter/}).click();
+  await expect(page.getByRole('region',{name:'Document details'})).toBeVisible();
+  await expect(panel.getByRole('button',{name:'Revoke document'})).toHaveCount(0);
+  await panel.getByRole('button',{name:'Reset document filters'}).click();
+  await expect(panel.getByRole('button',{name:/Experience Certificate/})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+});

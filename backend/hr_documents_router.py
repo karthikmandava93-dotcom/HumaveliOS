@@ -150,9 +150,18 @@ def create_template(payload:TemplateInput,request:Request,db:Session=Depends(get
     return template_dict(t)
 
 @router.get("")
-def documents(request:Request,db:Session=Depends(get_db),limit:int=Query(50,ge=1,le=100),offset:int=Query(0,ge=0)):
+def documents(request:Request,db:Session=Depends(get_db),limit:int=Query(50,ge=1,le=100),offset:int=Query(0,ge=0),
+              kind:Literal["Offer Letter","Appointment Letter","Experience Certificate","Relieving Letter","Internship Certificate","Employment Verification"]|None=None,
+              status:Literal["Draft","Issued","Revoked"]|None=None,document_id:int|None=Query(None,gt=0),employee_id:int|None=Query(None,gt=0)):
     p,own=principal(request,db)
-    return [shape(d) for d in scoped(db,p,own).order_by(HRDocument.id.desc()).offset(offset).limit(limit).all()]
+    q=scoped(db,p,own)
+    if employee_id is not None:
+        if p.role!="hr":raise HTTPException(403,"HR authorization required for employee filter")
+        q=q.filter(HRDocument.employee_id==employee_id)
+    if kind:q=q.filter(HRDocument.title==kind)
+    if status:q=q.filter(HRDocument.status==status)
+    if document_id is not None:q=q.filter(HRDocument.id==document_id)
+    return [shape(d) for d in q.order_by(HRDocument.id.desc()).offset(offset).limit(limit).all()]
 
 @router.post("",status_code=201)
 def create(payload:DraftInput,request:Request,db:Session=Depends(get_db)):
