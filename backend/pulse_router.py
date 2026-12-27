@@ -125,13 +125,23 @@ def access(request: Request, response: Response, db: Session = Depends(get_db)):
 
 @router.get("/surveys")
 def surveys(request: Request, response: Response, db: Session = Depends(get_db),
-            limit: int = Query(20, ge=1, le=50), offset: int = Query(0, ge=0)):
+            limit: int = Query(20, ge=1, le=50), offset: int = Query(0, ge=0),
+            status: Literal["Draft", "Open", "Closed"] | None = None,
+            my_response: Literal["actionable", "submitted"] | None = None):
     user = identity(request, response, db)
     own = own_employee(db, user)
     eligible = db.query(PulseEligibility).filter_by(employee_id=own, user_id=user.id) if own is not None else db.query(PulseEligibility).filter(False)
     q = db.query(PulseSurvey)
     if user.role != "hr":
         q = q.filter(PulseSurvey.id.in_(eligible.with_entities(PulseEligibility.survey_id)), PulseSurvey.status != "Draft")
+    if status is not None:
+        q = q.filter(PulseSurvey.status == status)
+    if my_response is not None:
+        # This filter always targets the signed-in account, even for HR.
+        own_responses = eligible.filter(PulseEligibility.submitted.is_(my_response == "submitted"))
+        q = q.filter(PulseSurvey.id.in_(own_responses.with_entities(PulseEligibility.survey_id)))
+        if my_response == "actionable":
+            q = q.filter(PulseSurvey.status == "Open", PulseSurvey.deadline >= now().date())
     rows = q.order_by(PulseSurvey.id.desc()).offset(offset).limit(limit).all()
     participants = {p.survey_id: p for p in eligible.filter(PulseEligibility.survey_id.in_([r.id for r in rows])).all()}
     return [shape(r, participants.get(r.id)) for r in rows]

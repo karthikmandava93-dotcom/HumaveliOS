@@ -12,6 +12,8 @@ function Panel({title,children}){return <section className="surface-card hr-ops-
 function Workspace({role}){
   const [tab,setTab]=useState('Survey library');
   const [offset,setOffset]=useState(0);
+  const [statusFilter,setStatusFilter]=useState('');
+  const [myResponse,setMyResponse]=useState('');
   const [revision,setRevision]=useState(0);
   const [result,setResult]=useState(null);
   const [selected,setSelected]=useState(null);
@@ -21,7 +23,7 @@ function Workspace({role}){
   const [saving,setSaving]=useState(false);
   const [notice,setNotice]=useState('');
   const [error,setError]=useState('');
-  const key=JSON.stringify([offset,role,revision]);
+  const key=JSON.stringify([offset,role,revision,statusFilter,myResponse]);
   const data=result?.key===key?result.data:null;
   const survey=data?.surveys.find(s=>s.id===selected);
   const hr=role==='hr'&&data?.access.can_manage===true;
@@ -32,13 +34,16 @@ function Workspace({role}){
     const controller=new AbortController(), signal=controller.signal;
     async function load(){
       try{
-        const [access,surveys]=await Promise.all([apiRequest(BASE+'/access',{signal}),apiRequest(BASE+'/surveys?limit='+SIZE+'&offset='+offset,{signal})]);
+        const query=new URLSearchParams({limit:String(SIZE),offset:String(offset)});
+        if(statusFilter)query.set('status',statusFilter);
+        if(myResponse)query.set('my_response',myResponse);
+        const [access,surveys]=await Promise.all([apiRequest(BASE+'/access',{signal}),apiRequest(BASE+'/surveys?'+query.toString(),{signal})]);
         if(access?.role!==role||!Array.isArray(surveys)||!Array.isArray(access.questions))throw Error('Unable to verify survey access.');
         if(!signal.aborted)setResult({key,data:{access,surveys}});
       }catch(e){if(!signal.aborted)setResult({key,error:e.message||'Unable to load surveys.'});}
     }
     load();return()=>controller.abort();
-  },[key,offset,role]);
+  },[key,offset,role,statusFilter,myResponse]);
   useEffect(()=>{
     if(!reportAllowed)return;
     const controller=new AbortController();
@@ -72,7 +77,11 @@ function Workspace({role}){
       {tab==='Survey library'&&<>
         <Panel title="Surveys">
           <p>{hr?'Create an organization-wide pulse, open it for participation, and close it to release aggregate results.':'Find surveys you are eligible to participate in. Participation is voluntary.'}</p>
-          {!data.surveys.length?<p>{hr?'No surveys yet. Create a survey draft to get started.':'No surveys assigned to your account.'}</p>:data.surveys.map(s=><article className="hr-ops-row" key={s.id}><span><strong>{s.title}</strong><small>{s.status} · Deadline {s.deadline} UTC{s.submitted?' · Submitted':s.status==='Open'&&s.deadline<today()?' · Deadline passed':''}</small></span><button type="button" className="btn btn-secondary" aria-label={'Open '+s.title} disabled={saving} onClick={()=>open(s.id)}>Open</button></article>)}
+          <div className="hr-ops-form">
+            <label>Survey status<select className="form-select" value={statusFilter} onChange={e=>{setStatusFilter(e.target.value);setOffset(0);open(null);}}><option value="">All statuses</option>{hr&&<option value="Draft">Draft</option>}<option value="Open">Open</option><option value="Closed">Closed</option></select></label>
+            <label>My response<select className="form-select" value={myResponse} onChange={e=>{setMyResponse(e.target.value);setOffset(0);open(null);}}><option value="">All my response states</option><option value="actionable">Available to answer</option><option value="submitted">Already submitted</option></select></label>
+          </div>
+          {!data.surveys.length?<p>{statusFilter||myResponse?'No surveys match these filters.':hr?'No surveys yet. Create a survey draft to get started.':'No surveys assigned to your account.'}</p>:data.surveys.map(s=><article className="hr-ops-row" key={s.id}><span><strong>{s.title}</strong><small>{s.status} · Deadline {s.deadline} UTC{s.submitted?' · Submitted':s.status==='Open'&&s.deadline<today()?' · Deadline passed':''}</small></span><button type="button" className="btn btn-secondary" aria-label={'Open '+s.title} disabled={saving} onClick={()=>open(s.id)}>Open</button></article>)}
           <div className="hr-ops-actions" aria-label="Survey pagination"><button type="button" className="btn btn-secondary" disabled={disabled||offset===0} onClick={()=>{setOffset(Math.max(0,offset-SIZE));open(null);}}>Previous surveys</button><span>Page {Math.floor(offset/SIZE)+1}</span><button type="button" className="btn btn-secondary" disabled={disabled||data.surveys.length<SIZE} onClick={()=>{setOffset(offset+SIZE);open(null);}}>Next surveys</button></div>
         </Panel>
         {survey&&<Panel title="Survey details">
@@ -96,7 +105,7 @@ function Workspace({role}){
       </>}
       {tab==='Create survey'&&hr&&<Panel title="Create pulse survey">
         <p>Use the five standard engagement statements below. All launch-eligible accounts receive the same survey. At least {data.access.minimum_responses} eligible accounts are required to launch; individual feedback is never displayed.</p>
-        <form className="hr-ops-form" onSubmit={e=>{e.preventDefault();if(draft.deadline>=today())mutate('/surveys','POST',draft,'Survey draft created.',()=>{setDraft(blank());setOffset(0);open(null);setTab('Survey library');});}}>
+        <form className="hr-ops-form" onSubmit={e=>{e.preventDefault();if(draft.deadline>=today())mutate('/surveys','POST',draft,'Survey draft created.',()=>{setDraft(blank());setOffset(0);setStatusFilter('');setMyResponse('');open(null);setTab('Survey library');});}}>
           <label>Survey title<input className="form-input" required maxLength={160} value={draft.title} onChange={e=>setDraft(p=>({...p,title:e.target.value}))}/></label>
           <label>Description<textarea className="form-input" rows={4} maxLength={1000} value={draft.description} onChange={e=>setDraft(p=>({...p,description:e.target.value}))}/></label>
           <label>Survey deadline<input className="form-input" required type="date" min={today()} value={draft.deadline} onChange={e=>setDraft(p=>({...p,deadline:e.target.value}))}/></label>

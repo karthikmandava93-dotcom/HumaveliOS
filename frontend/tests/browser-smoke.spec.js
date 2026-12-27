@@ -2102,3 +2102,31 @@ test('V30 HR policy acknowledgement tracking filters the scoped audience before 
   await tracking.getByRole('button',{name:'Clear tracking filters'}).click();
   await expect(tracking.getByText('Synthetic acknowledged person')).toBeVisible();
 });
+
+test('V31 pulse survey filters are personal and reset pagination',async({page})=>{
+  await pulseFixture(page,'employee');
+  const day=new Date().toISOString().slice(0,10);
+  const requests=[];
+  await page.route('**/api/pulse/surveys?*',async route=>{
+    const url=new URL(route.request().url());requests.push(Object.fromEntries(url.searchParams));
+    let rows=[
+      {id:1,title:'Available pulse',deadline:day,status:'Open',eligible:true,submitted:false,can_submit:true,question_set:1},
+      {id:2,title:'Finished pulse',deadline:day,status:'Closed',eligible:true,submitted:true,can_submit:false,question_set:1}
+    ];
+    if(url.searchParams.has('status'))rows=rows.filter(s=>s.status===url.searchParams.get('status'));
+    if(url.searchParams.get('my_response')==='actionable')rows=rows.filter(s=>s.can_submit);
+    if(url.searchParams.get('my_response')==='submitted')rows=rows.filter(s=>s.submitted);
+    await route.fulfill({json:rows});
+  });
+  await page.goto(base+'/app/pulse');
+  await expect(page.getByRole('button',{name:'Open Available pulse'})).toBeVisible();
+  await page.getByLabel('My response').selectOption('actionable');
+  await expect(page.getByRole('button',{name:'Open Finished pulse'})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Open Available pulse'})).toBeVisible();
+  await page.getByLabel('Survey status').selectOption('Closed');
+  await expect(page.getByText('No surveys match these filters.')).toBeVisible();
+  await page.getByLabel('My response').selectOption('submitted');
+  await expect(page.getByRole('button',{name:'Open Finished pulse'})).toBeVisible();
+  expect(requests.some(q=>q.status==='Closed'&&q.my_response==='submitted'&&q.offset==='0')).toBeTruthy();
+  await expect(page.getByRole('region',{name:'Aggregate results'})).toHaveCount(0);
+});

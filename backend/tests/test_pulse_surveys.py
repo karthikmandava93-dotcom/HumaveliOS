@@ -59,11 +59,18 @@ def test_pulse_survey_lifecycle(tmp_path):
     sid = created.json()["id"]
     url = base+f"/{sid}"
     assert emp.get(base).json() == []
+    assert emp.get(base+"?status=Draft").json() == []
+    assert hr.get(base+"?status=Draft").json()[0]["id"] == sid
+    assert hr.get(base+"?my_response=actionable").json() == []
     assert emp.patch(url,json={"action":"open"}).status_code == 403
     assert emp.post(url+"/respond",json=answers).status_code == 404
     assert hr.patch(url,json={"action":"open"}).status_code == 200
     assert hr.patch(url,json={"action":"open"}).status_code == 409
     assert emp.get(base).json()[0]["can_submit"] is True
+    assert emp.get(base+"?my_response=actionable").json()[0]["id"] == sid
+    assert emp.get(base+"?my_response=submitted").json() == []
+    assert emp.get(base+"?status=Closed&my_response=actionable").json() == []
+    assert emp.get(base+"?my_response=invalid").status_code == 422
     assert unlinked.get(base).json() == []
     assert unlinked.post(url+"/respond",json=answers).status_code == 403
     with SessionLocal() as db:
@@ -94,9 +101,16 @@ def test_pulse_survey_lifecycle(tmp_path):
     assert emp.post(url+"/respond",json=answers).status_code == 409
     assert emp.get(base).json()[0]["submitted"] is True
     assert other.get(base).json()[0]["submitted"] is False
+    assert emp.get(base+"?my_response=actionable").json() == []
+    assert emp.get(base+"?my_response=submitted").json()[0]["id"] == sid
+    assert other.get(base+"?my_response=submitted&employee_id="+str(ids["employee"][1])).json() == []
+    assert hr.get(base+"?my_response=submitted").json() == []
+    assert unlinked.get(base+"?my_response=actionable").json() == []
     assert "response_count" not in hr.get(base).json()[0]
     assert hr.patch(url,json={"action":"close"}).status_code == 200
     assert hr.get(url+"/results").json() == {"status":"suppressed","minimum_responses":5}
+    assert other.get(base+"?my_response=actionable").json() == []
+    assert emp.get(base+"?status=Closed&my_response=submitted").json()[0]["id"] == sid
     assert hr.patch(url,json={"action":"open"}).status_code == 409
     assert other.post(url+"/respond",json=answers).status_code == 409
     second = hr.post(base,json={**payload,"title":"Second pulse"}).json()["id"]
