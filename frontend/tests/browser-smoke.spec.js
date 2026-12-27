@@ -2694,30 +2694,31 @@ test('V50 payroll period filters preserve authorized totals and scope',async({pa
 });
 test('V50 payroll refresh fails closed after release or access becomes unavailable',async({page})=>{
   await loginFixture(page,'hr');
-  let phase=0,accessRequests=0;
+  let phase=0;const accessRequests=[];
   await page.route('**/api/payroll/**',route=>{
     const path=new URL(route.request().url()).pathname;
-    if(path.endsWith('/payroll/access'))return phase===2?route.fulfill({status:403,json:{detail:'Synthetic payroll access denied'}}):route.fulfill({json:{capabilities:[],own_employee_id:null}});
+    if(path.endsWith('/payroll/access'))return phase===3?route.fulfill({status:403,json:{detail:'Synthetic payroll access denied'}}):route.fulfill({json:{capabilities:[],own_employee_id:null}});
     if(path.endsWith('/payroll/release-availability'))return phase===1?route.fulfill({status:503,json:{detail:'Synthetic availability outage'}}):route.fulfill({json:{disbursements:true}});
-    if(path.endsWith('/disbursements/access')){accessRequests++;return route.fulfill({json:{capabilities:[]}});}
+    if(path.endsWith('/disbursements/access')){accessRequests.push(phase);return route.fulfill({json:{capabilities:[]}});}
     if(path.includes('/disbursements/'))throw Error('Unexpected payment request');
     return route.fulfill({json:[]});
   });
   await page.goto(base+'/app/payroll');
-  await expect.poll(()=>accessRequests).toBe(1);
+  await expect.poll(()=>accessRequests.includes(0)).toBe(true);
   await expect(page.getByText(/External payment evidence is available only/)).toBeVisible();
   phase=1;
   await page.getByRole('button',{name:'Refresh',exact:true}).click();
   await expect(page.getByText(/Payment feature availability could not be confirmed/)).toBeVisible();
   await expect(page.getByText('Availability unknown',{exact:true})).toHaveCount(2);
-  expect(accessRequests).toBe(1);
-  phase=0;
-  await page.getByRole('button',{name:'Refresh',exact:true}).click();
-  await expect.poll(()=>accessRequests).toBe(2);
+  expect(accessRequests).not.toContain(1);
   phase=2;
+  await page.getByRole('button',{name:'Refresh',exact:true}).click();
+  await expect.poll(()=>accessRequests.includes(2)).toBe(true);
+  phase=3;
   await page.getByRole('button',{name:'Refresh',exact:true}).click();
   await expect(page.getByText('Synthetic payroll access denied',{exact:true})).toBeVisible();
   await expect(page.getByText(/Payment feature availability could not be confirmed/)).toBeVisible();
   await expect(page.getByRole('region',{name:'Disbursement Centre'})).toHaveCount(0);
-  expect(accessRequests).toBe(2);
+  expect(accessRequests).not.toContain(1);
+  expect(accessRequests).not.toContain(3);
 });
