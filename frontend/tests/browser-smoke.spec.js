@@ -1419,6 +1419,7 @@ async function policyFixture(page,role) {
     const req=route.request(),url=new URL(req.url()),path=url.pathname.split('/compliance')[1],method=req.method();
     if(path==='/access')return route.fulfill({json:{role,can_manage:role==='hr',can_acknowledge:true}});
     if(path==='/policies'&&method==='POST'){policies.unshift({id:2,revision:1,...req.postDataJSON(),status:'Draft',published_at:null,acknowledged_at:null});return route.fulfill({status:201,json:policies[0]});}
+    if(path==='/summary')return route.fulfill({json:{total:policies.length,draft:policies.filter(p=>p.status==='Draft').length,published:policies.filter(p=>p.status==='Published').length,archived:policies.filter(p=>p.status==='Archived').length}});
     if(path==='/policies')return route.fulfill({json:policies});
     if(path.endsWith('/acknowledge')){policies[0].acknowledged_at=day+'T02:00:00Z';return route.fulfill({status:201,json:{policy_id:1,acknowledged_at:policies[0].acknowledged_at}});}
     if(path.endsWith('/coverage'))return route.fulfill({json:{scope:'current_active_linked',eligible:2,acknowledged:1,pending:1,overdue:0,records:[{employee_id:'SYN-1',name:'Synthetic employee',acknowledged_at:day+'T02:00:00Z'}]}});
@@ -2365,4 +2366,44 @@ test('Business Impact comparison preserves missing values and permits refresh', 
   await expect.poll(()=>calls).toBeGreaterThan(beforeRefresh);
   await expect(page.getByRole('row',{name:/Status transitions/}).getByRole('cell').last()).toHaveText('+4');
   await expect(page.getByRole('columnheader',{name:'Change (recent − previous)'})).toBeVisible();
+});
+
+test('V41 HR policy empty state preserves management without a linked employee',async({page})=>{
+  await policyFixture(page,'hr');
+  await page.route('**/api/compliance/access',r=>r.fulfill({json:{role:'hr',can_manage:true,can_acknowledge:false}}));
+  await page.route('**/api/compliance/summary',r=>r.fulfill({json:{total:0,draft:0,published:0,archived:0}}));
+  await page.route('**/api/compliance/policies?*',r=>r.fulfill({json:[]}));
+  await page.goto(base+'/app/compliance');
+  await expect(page.getByText('Your HR policy management access is available.',{exact:false})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Policy revision totals'}).locator('.kpi-tile-value')).toHaveText(['0','0','0','0']);
+  await expect(page.getByRole('button',{name:'Next policies'})).toHaveCount(0);
+  await page.getByRole('button',{name:'Create first policy'}).click();
+  await expect(page.getByRole('region',{name:'Create policy draft'})).toBeVisible();
+});
+test('V41 policy library filters only server-authorized revisions before pagination',async({page})=>{
+  await policyFixture(page,'employee');
+  const day=new Date().toISOString().slice(0,10);
+  const requested=[];
+  const rows=[
+    {id:1,code:'HANDBOOK',revision:2,title:'Current handbook',category:'HR',body:'Synthetic',status:'Published',due_date:day},
+    {id:2,code:'HANDBOOK',revision:1,title:'Prior handbook',category:'HR',body:'Synthetic',status:'Archived',due_date:day,acknowledged_at:'2026-01-01T00:00:00Z'},
+    {id:3,code:'SAFETY',revision:1,title:'Current safety',category:'HR',body:'Synthetic',status:'Published',due_date:day}
+  ];
+  await page.route('**/api/compliance/summary',r=>r.fulfill({json:{total:3,draft:0,published:2,archived:1}}));
+  await page.route('**/api/compliance/policies?*',route=>{
+    const q=Object.fromEntries(new URL(route.request().url()).searchParams);requested.push(q);
+    return route.fulfill({json:rows.filter(p=>(!q.status||p.status===q.status)&&(!q.code||p.code===q.code)).slice(Number(q.offset),Number(q.offset)+Number(q.limit))});
+  });
+  await page.goto(base+'/app/compliance');
+  await expect(page.getByRole('button',{name:'Open Current handbook revision 2'})).toBeVisible();
+  await expect(page.getByLabel('Policy status').locator('option[value="Draft"]')).toHaveCount(0);
+  await page.getByLabel('Policy status').selectOption('Archived');
+  await expect(page.getByRole('button',{name:'Open Prior handbook revision 1'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Open Current handbook revision 2'})).toHaveCount(0);
+  await page.getByLabel('Find policy code').fill('safety');
+  await page.getByRole('button',{name:'Find policies'}).click();
+  await expect(page.getByText('No visible policies match these filters.')).toBeVisible();
+  expect(requested.some(q=>q.status==='Archived'&&q.code==='SAFETY'&&q.offset==='0')).toBeTruthy();
+  await page.getByRole('button',{name:'Clear policy filters'}).click();
+  await expect(page.getByRole('button',{name:'Open Current safety revision 1'})).toBeVisible();
 });

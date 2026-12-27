@@ -4,7 +4,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, text
+from sqlalchemy import false, func, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -111,18 +111,38 @@ def access(request: Request, response: Response, db: Session = Depends(get_db)):
     return {"role": user.role, "can_manage": user.role == "hr", "can_acknowledge": own is not None}
 
 
-@router.get("/policies")
-def policies(request: Request, response: Response, db: Session = Depends(get_db),
-             limit: int = Query(20, ge=1, le=50), offset: int = Query(0, ge=0)):
-    user = identity(request, response, db)
-    own = own_employee(db, user)
+def visible_policies(db, user, own):
     q = db.query(CompliancePolicy)
     if user.role != "hr":
         if own is None:
-            return []
+            return q.filter(false())
         prior = db.query(PolicyAcknowledgement.policy_id).filter(PolicyAcknowledgement.employee_id == own)
         q = q.filter((CompliancePolicy.status == "Published") |
                      ((CompliancePolicy.status == "Archived") & CompliancePolicy.id.in_(prior)))
+    return q
+
+
+@router.get("/summary")
+def summary(request: Request, response: Response, db: Session = Depends(get_db)):
+    user = identity(request, response, db)
+    q = visible_policies(db, user, own_employee(db, user))
+    counts = dict(q.with_entities(CompliancePolicy.status, func.count(CompliancePolicy.id)).group_by(CompliancePolicy.status).all())
+    return {"total": sum(counts.values()), "draft": counts.get("Draft", 0),
+            "published": counts.get("Published", 0), "archived": counts.get("Archived", 0)}
+
+
+@router.get("/policies")
+def policies(request: Request, response: Response, db: Session = Depends(get_db),
+             limit: int = Query(20, ge=1, le=50), offset: int = Query(0, ge=0),
+             status: Literal["Draft", "Published", "Archived"] | None = None,
+             code: str | None = Query(None, min_length=1, max_length=40, pattern=r"^[A-Z0-9_]+$")):
+    user = identity(request, response, db)
+    own = own_employee(db, user)
+    q = visible_policies(db, user, own)
+    if status is not None:
+        q = q.filter(CompliancePolicy.status == status)
+    if code is not None:
+        q = q.filter(CompliancePolicy.code == code)
     rows = q.order_by(CompliancePolicy.id.desc()).offset(offset).limit(limit).all()
     receipts = dict(db.query(PolicyAcknowledgement.policy_id, PolicyAcknowledgement.acknowledged_at).filter(
         PolicyAcknowledgement.employee_id == own, PolicyAcknowledgement.policy_id.in_([r.id for r in rows])).all()) if own else {}

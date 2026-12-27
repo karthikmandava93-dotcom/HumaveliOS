@@ -61,6 +61,15 @@ def test_policy_lifecycle(tmp_path):
     assert emp.get(url).json() == []
     assert admin.get(url).json() == []
     assert manager.get(url).json() == []
+    assert hr.get(base+"/summary").json()=={"total":1,"draft":1,"published":0,"archived":0}
+    assert hr.get(base+"/summary").headers["cache-control"]=="no-store"
+    assert TestClient(app).get(base+"/summary").status_code==401
+    assert [p["id"] for p in hr.get(url+"?status=Draft&code=WORKPLACE").json()] == [first]
+    for client in (emp, admin, manager, unlinked):
+        assert client.get(url+"?status=Draft&code=WORKPLACE").json() == []
+        assert client.get(base+"/summary").json()=={"total":0,"draft":0,"published":0,"archived":0}
+    assert hr.get(url+"?status=invalid").status_code == 422
+    assert hr.get(url+"?code=bad%20code").status_code == 422
     assert emp.post(first_url+"/acknowledge", json={"acknowledged":True}).status_code == 404
     assert emp.patch(first_url, json={"action":"publish"}).status_code == 403
     assert hr.get(first_url+"/coverage").status_code == 404
@@ -110,6 +119,13 @@ def test_policy_lifecycle(tmp_path):
     assert [p["status"] for p in visible] == ["Published","Archived"]
     assert visible[0]["acknowledged_at"] is None and visible[1]["acknowledged_at"] == receipt.json()["acknowledged_at"]
     assert len(other.get(url).json()) == 1
+    assert emp.get(base+"/summary").json()=={"total":2,"draft":0,"published":1,"archived":1}
+    assert other.get(base+"/summary").json()=={"total":1,"draft":0,"published":1,"archived":0}
+    assert [p["id"] for p in emp.get(url+"?status=Archived&code=WORKPLACE").json()] == [first]
+    assert other.get(url+"?status=Archived&code=WORKPLACE").json() == []
+    assert [p["id"] for p in hr.get(url+"?status=Published&code=WORKPLACE&limit=1").json()] == [second["id"]]
+    assert hr.get(url+"?status=Published&code=WORKPLACE&limit=1&offset=1").json() == []
+    assert hr.get(url+"?code=UNKNOWN_CODE").json() == []
     assert emp.post(first_url+"/acknowledge",json={"acknowledged":True}).status_code == 404
     historic = hr.get(first_url+"/coverage").json()
     assert historic["scope"] == "historical_receipts" and historic["eligible"] is None and historic["acknowledged"] == 1

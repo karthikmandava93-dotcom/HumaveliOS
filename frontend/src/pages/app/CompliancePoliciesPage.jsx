@@ -14,6 +14,9 @@ function Pager({label,offset,count,size,onChange,disabled}){return <div classNam
 function Workspace({role}){
   const [tab,setTab]=useState('Policies');
   const [offset,setOffset]=useState(0);
+  const [policyStatus,setPolicyStatus]=useState('');
+  const [policyCodeInput,setPolicyCodeInput]=useState('');
+  const [policyCode,setPolicyCode]=useState('');
   const [revision,setRevision]=useState(0);
   const [result,setResult]=useState(null);
   const [selected,setSelected]=useState(null);
@@ -27,7 +30,7 @@ function Workspace({role}){
   const [saving,setSaving]=useState(false);
   const [notice,setNotice]=useState('');
   const [error,setError]=useState('');
-  const key=JSON.stringify([role,offset,revision]);
+  const key=JSON.stringify([role,offset,revision,policyStatus,policyCode]);
   const data=result?.key===key?result.data:null;
   const policy=data?.policies.find(p=>p.id===selected);
   const hr=role==='hr'&&data?.access.can_manage===true;
@@ -38,13 +41,16 @@ function Workspace({role}){
     const signal=controller.signal;
     async function load(){
       try{
-        const [access,policies]=await Promise.all([apiRequest(BASE+'/access',{signal}),apiRequest(BASE+'/policies?limit='+SIZE+'&offset='+offset,{signal})]);
+        const params=new URLSearchParams({limit:String(SIZE),offset:String(offset)});
+        if(policyStatus)params.set('status',policyStatus);
+        if(policyCode)params.set('code',policyCode);
+        const [access,policies,summary]=await Promise.all([apiRequest(BASE+'/access',{signal}),apiRequest(BASE+'/policies?'+params.toString(),{signal}),apiRequest(BASE+'/summary',{signal}).catch(()=>null)]);
         if(access?.role!==role||!Array.isArray(policies))throw Error('Unable to verify policy access.');
-        if(!signal.aborted)setResult({key,data:{access,policies}});
+        if(!signal.aborted)setResult({key,data:{access,policies,summary}});
       }catch(e){if(!signal.aborted)setResult({key,error:e.message||'Unable to load policies.'});}
     }
     load();return()=>controller.abort();
-  },[key,offset,role]);
+  },[key,offset,role,policyStatus,policyCode]);
   const coverageAllowed=hr&&Boolean(policy?.published_at)&&tab==='Policies';
   useEffect(()=>{
     if(!coverageAllowed)return;
@@ -77,12 +83,19 @@ function Workspace({role}){
     {notice&&<p role="status">{notice}</p>}{error&&<div role="alert" className="app-alert app-alert--error">{error}</div>}
     {result?.key!==key?<p role="status">Loading policies…</p>:result.error?<div role="alert" className="app-alert app-alert--error">{result.error}<button type="button" className="btn btn-secondary" onClick={refresh}>Retry</button></div>:data&&<>
       <nav className="hr-ops-actions" aria-label="Compliance sections">{['Policies',...(hr?['Create policy']:[])].map(item=><button key={item} type="button" className={'btn '+(tab===item?'btn-primary':'btn-secondary')} aria-pressed={tab===item} disabled={saving} onClick={()=>setTab(item)}>{item}</button>)}</nav>
-      {!data.access.can_acknowledge&&<p className="hr-ops-scope">No active linked employee profile. Contact HR for personal policy access.</p>}
+      {!data.access.can_acknowledge&&<p className="hr-ops-scope">{hr?'Your HR policy management access is available. To acknowledge policies personally, ask an administrator to link your account to an active employee record.':'No active linked employee profile. Contact HR for personal policy access.'}</p>}
       {tab==='Policies'&&<>
         <Panel title="Policy library">
           <p>{hr?'Draft, publish and archive immutable revisions. Select a published policy to track acknowledgement deadlines.':'Read current policies and your previous acknowledged revisions.'}</p>
-          {!data.policies.length?<p>{hr?'No policies yet. Create an HR-approved policy to get started.':'No policies are available to your employee account yet.'}</p>:data.policies.map(p=><article className="hr-ops-row" key={p.id}><span><strong>{p.title}</strong><small>{p.category} · {p.code} · Revision {p.revision}</small><small>Due {p.due_date} · {p.status}{p.acknowledged_at?' · Acknowledged':p.status==='Published'&&p.due_date<today()?' · Past deadline':''}</small></span><button type="button" className="btn btn-secondary" disabled={saving} aria-label={'Open '+p.title+' revision '+p.revision} onClick={()=>open(p.id)}>Open</button></article>)}
-          <Pager label="policies" offset={offset} count={data.policies.length} size={SIZE} disabled={disabled} onChange={v=>{setOffset(v);open(null);}}/>
+          {data.summary&&<div className="hr-ops-kpis" role="region" aria-label="Policy revision totals">{[['Visible revisions',data.summary.total],...(hr?[['Draft',data.summary.draft]]:[]),['Published',data.summary.published],['Archived',data.summary.archived]].map(([label,value])=><div className="app-kpi-card" key={label}><span className="kpi-tile-label">{label}</span><strong className="kpi-tile-value">{value??'—'}</strong></div>)}</div>}
+          {!data.summary&&<p role="status">Revision totals are temporarily unavailable. The policy list is still available.</p>}
+          {(data.summary?.total!==0||policyStatus||policyCode)&&<form className="hr-ops-form" onSubmit={e=>{e.preventDefault();setOffset(0);open(null);setPolicyCode(policyCodeInput.trim());}}>
+            <label>Policy status<select className="form-input" value={policyStatus} onChange={e=>{setPolicyStatus(e.target.value);setOffset(0);open(null);}}><option value="">All visible revisions</option>{hr&&<option value="Draft">Draft</option>}<option value="Published">Published</option><option value="Archived">Archived</option></select></label>
+            <label>Find policy code<input className="form-input" maxLength={40} pattern="[A-Z0-9_]+" value={policyCodeInput} onChange={e=>setPolicyCodeInput(e.target.value.toUpperCase())} placeholder="Exact policy code"/></label>
+            <div className="hr-ops-actions"><button type="submit" className="btn btn-secondary" disabled={saving}>Find policies</button><button type="button" className="btn btn-secondary" disabled={saving} onClick={()=>{setPolicyStatus('');setPolicyCode('');setPolicyCodeInput('');setOffset(0);open(null);}}>Clear policy filters</button></div>
+          </form>}
+          {!data.policies.length?<div className="app-empty-state"><strong>{policyStatus||policyCode?'No visible policies match these filters.':hr?'No policies yet.':'No policies available.'}</strong><p>{policyStatus||policyCode?'Clear the filters to view your authorized revisions.':hr?'Create an HR-approved draft, publish it when reviewed, and track employee acknowledgements.':'Published policies and your previously acknowledged revisions will appear here.'}</p>{hr&&!policyStatus&&!policyCode&&<button type="button" className="btn btn-primary" onClick={()=>setTab('Create policy')}>Create first policy</button>}</div>:data.policies.map(p=><article className="hr-ops-row" key={p.id}><span><strong>{p.title}</strong><small>{p.category} · {p.code} · Revision {p.revision}</small><small>Due {p.due_date} · {p.status}{p.acknowledged_at?' · Acknowledged':p.status==='Published'&&p.due_date<today()?' · Past deadline':''}</small></span><button type="button" className="btn btn-secondary" disabled={saving} aria-label={'Open '+p.title+' revision '+p.revision} onClick={()=>open(p.id)}>Open</button></article>)}
+          {(data.policies.length>=SIZE||offset>0)&&<Pager label="policies" offset={offset} count={data.policies.length} size={SIZE} disabled={disabled} onChange={v=>{setOffset(v);open(null);}}/>}
         </Panel>
         {policy&&<Panel title="Policy details">
           <h3>{policy.title}</h3><p>{policy.code} · Revision {policy.revision} · {policy.status} · Due {policy.due_date}</p>
@@ -106,7 +119,7 @@ function Workspace({role}){
       </>}
       {tab==='Create policy'&&hr&&<Panel title="Create policy draft">
         <p>Use your approved HR policy text. Reusing a code creates the next revision; publishing replaces the previous published revision while preserving its receipts. Drafts are immutable; archive an incorrect draft and create a corrected revision.</p>
-        <form className="hr-ops-form" onSubmit={e=>{e.preventDefault();if(draft.due_date<today())return;mutate('/policies','POST',draft,'Policy draft created.',()=>{setDraft(blank());setOffset(0);open(null);setTab('Policies');});}}>
+        <form className="hr-ops-form" onSubmit={e=>{e.preventDefault();if(draft.due_date<today())return;mutate('/policies','POST',draft,'Policy draft created.',()=>{setDraft(blank());setOffset(0);setPolicyStatus('');setPolicyCode('');setPolicyCodeInput('');open(null);setTab('Policies');});}}>
           <label>Policy code<input required className="form-input" maxLength={40} pattern="[A-Z0-9_]+" placeholder="WORKPLACE_POLICY" value={draft.code} onChange={e=>setDraft(p=>({...p,code:e.target.value.toUpperCase()}))}/></label>
           <label>Policy title<input required className="form-input" maxLength={160} value={draft.title} onChange={e=>setDraft(p=>({...p,title:e.target.value}))}/></label>
           <label>Category<input required className="form-input" maxLength={80} placeholder="Workplace conduct" value={draft.category} onChange={e=>setDraft(p=>({...p,category:e.target.value}))}/></label>
