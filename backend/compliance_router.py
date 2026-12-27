@@ -200,7 +200,9 @@ def acknowledge(policy_id: int, payload: Receipt, request: Request, response: Re
 
 @router.get("/policies/{policy_id}/coverage")
 def coverage(policy_id: int, request: Request, response: Response, db: Session = Depends(get_db),
-             limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
+             limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+             receipt_status: Literal["all", "acknowledged", "pending", "overdue"] = "all",
+             employee_code: str | None = Query(None, min_length=1, max_length=100)):
     user = identity(request, response, db)
     require_hr(user)
     row = db.get(CompliancePolicy, policy_id)
@@ -211,6 +213,10 @@ def coverage(policy_id: int, request: Request, response: Response, db: Session =
         q = db.query(PolicyAcknowledgement, Employee).join(Employee, Employee.id == PolicyAcknowledgement.employee_id).filter(
             PolicyAcknowledgement.policy_id == policy_id)
         total = q.count()
+        if employee_code is not None:
+            q = q.filter(Employee.employee_id == employee_code)
+        if receipt_status in {"pending", "overdue"}:
+            q = q.filter(False)
         records = [{"employee_id": e.employee_id, "name": e.full_name, "acknowledged_at": stamp(a.acknowledged_at)}
                    for a, e in q.order_by(Employee.id).offset(offset).limit(limit).all()]
         return {"scope": "historical_receipts", "eligible": None, "acknowledged": total, "pending": None, "overdue": None, "records": records}
@@ -220,7 +226,17 @@ def coverage(policy_id: int, request: Request, response: Response, db: Session =
     acks = db.query(PolicyAcknowledgement).filter(PolicyAcknowledgement.policy_id == policy_id,
                                                   PolicyAcknowledgement.employee_id.in_(current_ids))
     acknowledged = acks.count()
-    people = audience.order_by(Employee.id).offset(offset).limit(limit).all()
+    people_query = audience
+    acknowledged_ids = acks.with_entities(PolicyAcknowledgement.employee_id)
+    if receipt_status == "acknowledged":
+        people_query = people_query.filter(Employee.id.in_(acknowledged_ids))
+    elif receipt_status in {"pending", "overdue"}:
+        people_query = people_query.filter(~Employee.id.in_(acknowledged_ids))
+        if receipt_status == "overdue" and row.due_date >= now().date():
+            people_query = people_query.filter(False)
+    if employee_code is not None:
+        people_query = people_query.filter(Employee.employee_id == employee_code)
+    people = people_query.order_by(Employee.id).offset(offset).limit(limit).all()
     dates = dict(db.query(PolicyAcknowledgement.employee_id, PolicyAcknowledgement.acknowledged_at).filter(
         PolicyAcknowledgement.policy_id == policy_id, PolicyAcknowledgement.employee_id.in_([e.id for e in people])).all())
     records = [{"employee_id": e.employee_id, "name": e.full_name, "acknowledged_at": stamp(dates.get(e.id))} for e in people]

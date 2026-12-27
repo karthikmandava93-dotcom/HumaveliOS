@@ -91,6 +91,17 @@ def test_policy_lifecycle(tmp_path):
     report = hr.get(first_url+"/coverage").json()
     assert report["eligible"] == 5 and report["acknowledged"] == 1 and report["pending"] == 4
     assert len(hr.get(first_url+"/coverage?limit=2&offset=2").json()["records"]) == 2
+    filtered = hr.get(first_url+"/coverage?receipt_status=acknowledged").json()
+    assert filtered["eligible"] == 5 and filtered["pending"] == 4
+    assert [r["employee_id"] for r in filtered["records"]] == ["POL-employee"]
+    pending = hr.get(first_url+"/coverage?receipt_status=pending&limit=1&offset=1").json()
+    assert len(pending["records"]) == 1 and pending["records"][0]["acknowledged_at"] is None
+    assert hr.get(first_url+"/coverage?receipt_status=overdue").json()["records"] == []
+    assert hr.get(first_url+"/coverage?employee_code=POL-other&receipt_status=pending").json()["records"][0]["employee_id"] == "POL-other"
+    assert hr.get(first_url+"/coverage?employee_code=POL-other&receipt_status=acknowledged").json()["records"] == []
+    assert hr.get(first_url+"/coverage?receipt_status=invalid").status_code == 422
+    for client in (admin, manager, emp):
+        assert client.get(first_url+"/coverage?receipt_status=pending&employee_code=POL-other").status_code == 403
     second = hr.post(url,json={**payload,"title":"Synthetic revised policy","body":"New text."}).json()
     assert second["revision"] == 2
     second_url = url + f"/{second['id']}"
@@ -102,6 +113,8 @@ def test_policy_lifecycle(tmp_path):
     assert emp.post(first_url+"/acknowledge",json={"acknowledged":True}).status_code == 404
     historic = hr.get(first_url+"/coverage").json()
     assert historic["scope"] == "historical_receipts" and historic["eligible"] is None and historic["acknowledged"] == 1
+    assert hr.get(first_url+"/coverage?receipt_status=pending").json()["records"] == []
+    assert hr.get(first_url+"/coverage?receipt_status=acknowledged&employee_code=POL-employee").json()["records"][0]["employee_id"] == "POL-employee"
     assert emp.post(second_url+"/acknowledge",json={"acknowledged":True}).status_code == 201
     assert hr.patch(second_url,json={"action":"archive"}).status_code == 200
     assert other.get(url).json() == []

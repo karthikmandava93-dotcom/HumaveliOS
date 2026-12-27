@@ -2074,3 +2074,31 @@ test('V29 leave preview reports available days and overlap without reserving lea
   await expect(page.getByRole('button',{name:'Submit leave request'})).toBeEnabled();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
 });
+
+test('V30 HR policy acknowledgement tracking filters the scoped audience before pagination',async({page})=>{
+  await policyFixture(page,'hr');
+  const requested=[];
+  await page.route('**/api/compliance/policies/*/coverage?*',async route=>{
+    const url=new URL(route.request().url());requested.push(Object.fromEntries(url.searchParams));
+    const pending={employee_id:'SYN-2',name:'Synthetic pending person',acknowledged_at:null};
+    const done={employee_id:'SYN-1',name:'Synthetic acknowledged person',acknowledged_at:'2026-01-04T01:00:00Z'};
+    let records=[pending,done];
+    if(url.searchParams.get('receipt_status')==='pending')records=[pending];
+    if(url.searchParams.get('receipt_status')==='acknowledged')records=[done];
+    if(url.searchParams.has('employee_code'))records=records.filter(r=>r.employee_id===url.searchParams.get('employee_code'));
+    await route.fulfill({json:{scope:'current_active_linked',eligible:2,acknowledged:1,pending:1,overdue:0,records}});
+  });
+  await page.goto(base+'/app/compliance');
+  await page.getByRole('button',{name:'Open Workplace conduct revision 1'}).click();
+  const tracking=page.getByRole('region',{name:'Acknowledgement tracking'});
+  await expect(tracking.getByText('Synthetic acknowledged person')).toBeVisible();
+  await tracking.getByLabel('Receipt status').selectOption('pending');
+  await expect(tracking.getByText('Synthetic acknowledged person')).toHaveCount(0);
+  await expect(tracking.getByText('Synthetic pending person')).toBeVisible();
+  await tracking.getByLabel('Employee code').fill('SYN-1');
+  await tracking.getByRole('button',{name:'Find employee'}).click();
+  await expect(tracking.getByText('No records match these tracking filters on this page.')).toBeVisible();
+  expect(requested.some(q=>q.receipt_status==='pending'&&q.employee_code==='SYN-1'&&q.offset==='0')).toBeTruthy();
+  await tracking.getByRole('button',{name:'Clear tracking filters'}).click();
+  await expect(tracking.getByText('Synthetic acknowledged person')).toBeVisible();
+});
