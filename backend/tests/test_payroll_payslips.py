@@ -114,9 +114,18 @@ def test_payslips(tmp_path):
     assert published["status"]=="Published" and published["sha256"]==slip["sha256"]
     post(f,path+"/publish",status=409)
     other=post(m,root+"/generate",{**payload,"employee_id":emps["other"]})
+    assert [r["id"] for r in f.get(root+"?status=Published&limit=1").json()]==[sid]
+    assert [r["id"] for r in f.get(root+"?status=Generated&year=2026&month=12&limit=1").json()]==[other["id"]]
+    assert o.get(root+"?status=Generated").json()==[] and x.get(root+"?status=Generated").json()==[]
     post(f,root+"/"+str(other["id"])+"/publish",status=200)
     assert [v["id"] for v in o.get(root).json()]==[sid]
     assert [v["id"] for v in x.get(root).json()]==[other["id"]]
+    assert [r["id"] for r in o.get(root+"?year=2026&month=12&status=Published").json()]==[sid]
+    assert x.get(root+"?year=2027").json()==[] and o.get(root+"?month=1").json()==[]
+    assert u.get(root+"?status=Published").json()==[]
+    assert clients["manager"].get(root+"?status=Published").status_code==403
+    for query in ("year=1999","month=13","status=Unknown"):
+        assert o.get(root+"?"+query).status_code==422
     assert u.get(root).json()==[] and u.get(path+"/pdf").status_code==404
     assert x.get(path+"/pdf").status_code==404
     assert o.get(root+"/"+str(other["id"])+"/pdf").status_code==404

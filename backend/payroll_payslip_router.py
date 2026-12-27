@@ -3,6 +3,7 @@ from hashlib import sha256
 from io import BytesIO
 from xml.sax.saxutils import escape
 from decimal import Decimal
+from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, Query
 from pydantic import Field
 from sqlalchemy.orm import Session, defer
@@ -116,9 +117,19 @@ def verify_bytes(row):
     if sha256(row.pdf_bytes).hexdigest()!=row.sha256:raise HTTPException(409,"Salary statement integrity changed")
 
 @router.get("")
-def listing(request:Request,response:Response,db:Session=Depends(get_db),offset:int=Query(0,ge=0),limit:int=Query(50,ge=1,le=100)):
+def listing(request:Request,response:Response,db:Session=Depends(get_db),offset:int=Query(0,ge=0),limit:int=Query(50,ge=1,le=100),
+            year:int | None=Query(None,ge=2000,le=2100),month:int | None=Query(None,ge=1,le=12),
+            status:Literal["Generated","Published"] | None=None):
     private(response);user=identity(request,db)
-    return [shape(db,r,user) for r in scoped(db,user).order_by(PayrollPayslip.id.desc()).offset(offset).limit(limit).all()]
+    q=scoped(db,user)
+    if year is not None or month is not None:
+        q=q.join(PayrollFinalization,PayrollFinalization.id==PayrollPayslip.finalization_id).join(PayrollPeriod,PayrollPeriod.id==PayrollFinalization.period_id)
+        if year is not None:q=q.filter(PayrollPeriod.year==year)
+        if month is not None:q=q.filter(PayrollPeriod.month==month)
+    if status is not None:
+        published=db.query(PayrollPayslipPublication.payslip_id)
+        q=q.filter(PayrollPayslip.id.in_(published) if status=="Published" else ~PayrollPayslip.id.in_(published))
+    return [shape(db,r,user) for r in q.order_by(PayrollPayslip.id.desc()).offset(offset).limit(limit).all()]
 
 @router.get("/finalizations")
 def finalizations(request:Request,response:Response,db:Session=Depends(get_db)):

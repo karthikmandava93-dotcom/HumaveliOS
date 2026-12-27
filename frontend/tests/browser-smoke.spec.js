@@ -2242,3 +2242,31 @@ test('V35 personal verified payments use applied payroll period filters before p
   await expect(panel.getByRole('button',{name:'Next personal payments'})).toBeEnabled();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
 });
+
+test('V36 payslip archive filters authorized statements without changing publication controls',async({page})=>{
+  await loginFixture(page,'hr');
+  const requests=[];
+  const slips=[{...slipFixture,id:31,year:2026,month:12,status:'Published',can_publish:false},{...slipFixture,id:32,year:2027,month:1,status:'Generated',can_publish:true}];
+  await page.route('**/api/payroll/**',route=>{
+    const url=new URL(route.request().url()),path=url.pathname;
+    if(path.endsWith('/payroll/release-availability'))return route.fulfill({json:{disbursements:false}});
+    if(path.endsWith('/payroll/access'))return route.fulfill({json:{capabilities:['period.read','compensation.read','payslip.read'],own_employee_id:null}});
+    if(path.endsWith('/payslips')){
+      const q=Object.fromEntries(url.searchParams);requests.push(q);
+      return route.fulfill({json:slips.filter(r=>(!q.year||r.year===Number(q.year))&&(!q.month||r.month===Number(q.month))&&(!q.status||r.status===q.status)).slice(Number(q.offset),Number(q.offset)+Number(q.limit))});
+    }
+    return route.fulfill({json:[]});
+  });
+  await page.goto(base+'/app/payroll');
+  const panel=page.getByRole('region',{name:'Payslip Centre',exact:true});
+  await expect(panel.getByRole('button',{name:'Download PDF'})).toHaveCount(2);
+  await panel.getByLabel('Statement year').fill('2027');
+  await panel.getByLabel('Statement month').selectOption('1');
+  await panel.getByLabel('Statement status').selectOption('Generated');
+  await panel.getByRole('button',{name:'Filter statements'}).click();
+  await expect(panel.getByText('2027 / 01 · INR',{exact:true})).toBeVisible();
+  await expect(panel.getByText('2026 / 12 · INR',{exact:true})).toHaveCount(0);
+  expect(requests.some(q=>q.year==='2027'&&q.month==='1'&&q.status==='Generated'&&q.offset==='0')).toBeTruthy();
+  await panel.getByRole('button',{name:'Clear statement filters'}).click();
+  await expect(panel.getByRole('button',{name:'Download PDF'})).toHaveCount(2);
+});

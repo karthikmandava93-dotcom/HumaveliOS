@@ -8,7 +8,8 @@ export function PayslipPanel({employee=false,canGenerate=false,canAudit=false,so
   const [selected,setSelected]=useState(null),[confirmation,setConfirmation]=useState(null);
   const [saving,setSaving]=useState(false),[denied,setDenied]=useState(false);
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[revision,setRevision]=useState(0);
-  const archiveKey=JSON.stringify([revision,sourceRevision,offset,canGenerate,employee]);
+  const [year,setYear]=useState(''),[periodMonth,setPeriodMonth]=useState(''),[status,setStatus]=useState(''),[applied,setApplied]=useState({year:'',month:'',status:''});
+  const archiveKey=JSON.stringify([revision,sourceRevision,offset,canGenerate,employee,applied]);
   const peopleKey=JSON.stringify([seal,personOffset,revision,sourceRevision,canGenerate]);
   const auditKey=JSON.stringify([selected,revision,sourceRevision,canAudit]);
   const busy=archive?.key!==archiveKey;
@@ -22,14 +23,18 @@ export function PayslipPanel({employee=false,canGenerate=false,canAudit=false,so
   function fail(e){setError(e.message||'Salary statement request failed.');if(e.status===401||e.status===403){setDenied(true);setArchive(null);setEmployeeList(null);setAudit(null);}}
   useEffect(()=>{
     const c=new AbortController();
-    const paths=['?offset='+offset+'&limit=50',...(canGenerate?['/finalizations']:[])];
+    const query=new URLSearchParams({offset:String(offset),limit:'50'});
+    if(applied.year)query.set('year',applied.year);
+    if(applied.month)query.set('month',applied.month);
+    if(applied.status)query.set('status',applied.status);
+    const paths=['?'+query.toString(),...(canGenerate?['/finalizations']:[])];
     Promise.all(paths.map(p=>apiRequest(root+p,{signal:c.signal}))).then(([list,available])=>{
       if(c.signal.aborted)return;
       if(!Array.isArray(list)||(canGenerate&&!Array.isArray(available)))throw Error('Salary statement archive unavailable.');
       setArchive({key:archiveKey,rows:list,seals:available||[]});
     }).catch(e=>{if(!c.signal.aborted){setArchive({key:archiveKey,rows:[],seals:[]});fail(e);}});
     return()=>c.abort();
-  },[archiveKey,offset,canGenerate]);
+  },[archiveKey,offset,canGenerate,applied]);
   useEffect(()=>{
     const c=new AbortController();
     if(seal&&canGenerate)apiRequest(root+'/finalizations/'+seal+'/employees?offset='+personOffset+'&limit=100',{signal:c.signal}).then(data=>{if(!c.signal.aborted){if(!Array.isArray(data))throw Error('Finalized employee list unavailable.');setEmployeeList({key:peopleKey,people:data});}}).catch(e=>{if(!c.signal.aborted){setEmployeeList({key:peopleKey,people:[]});fail(e);}});
@@ -67,8 +72,14 @@ export function PayslipPanel({employee=false,canGenerate=false,canAudit=false,so
       {seal&&<div className="payroll-heading"><button type="button" className="btn btn-secondary" disabled={locked||peopleBusy||personOffset===0} onClick={()=>{setPersonChoice(null);setEmployeeList(null);setPersonOffset(v=>v-100);}}>Previous employees</button><button type="button" className="btn btn-secondary" disabled={locked||peopleBusy||people.length<100} onClick={()=>{setPersonChoice(null);setEmployeeList(null);setPersonOffset(v=>v+100);}}>Next employees</button></div>}
       <button type="button" className="btn btn-primary" disabled={locked||peopleBusy||!seal||!people.some(p=>String(p.employee_id)===person&&!p.generated)} onClick={()=>setConfirmation({path:'/generate',body:{finalization_id:Number(seal),employee_id:Number(person)},prompt:'Generate an immutable salary statement from this finalized payroll entry?',message:'Salary statement generated.'})}>Generate payslip</button>
     </div>}
+    <form className="payroll-form" onSubmit={e=>{e.preventDefault();if(locked||year&&(!/^\d{4}$/.test(year)||Number(year)<2000||Number(year)>2100))return;setSelected(null);setOffset(0);setError('');setApplied({year,month:periodMonth,status});}}>
+      <label>Statement year<input className="form-input" type="number" min="2000" max="2100" step="1" placeholder="All years" disabled={locked} value={year} onChange={e=>setYear(e.target.value)}/></label>
+      <label>Statement month<select className="form-select" disabled={locked} value={periodMonth} onChange={e=>setPeriodMonth(e.target.value)}><option value="">All months</option>{Array.from({length:12},(_,i)=><option key={i} value={String(i+1)}>{new Intl.DateTimeFormat('en-IN',{month:'long',timeZone:'UTC'}).format(new Date(Date.UTC(2026,i,1)))}</option>)}</select></label>
+      {!employee&&<label>Statement status<select className="form-select" disabled={locked} value={status} onChange={e=>setStatus(e.target.value)}><option value="">All statuses</option><option>Generated</option><option>Published</option></select></label>}
+      <button type="submit" className="btn btn-secondary" disabled={locked}>Filter statements</button><button type="button" className="btn btn-secondary" disabled={locked} onClick={()=>{setYear('');setPeriodMonth('');setStatus('');setSelected(null);setOffset(0);setError('');setApplied({year:'',month:'',status:''});}}>Clear statement filters</button>
+    </form>
     {!busy&&<><div className="payroll-kpis">{[['Listed statements',rows.length],['Published (listed)',rows.filter(r=>r.status==='Published').length],...(!employee?[['Awaiting publication (listed)',rows.filter(r=>r.status==='Generated').length]]:[])].map(([k,v])=><div key={k}><small>{k}</small><strong>{v}</strong></div>)}</div>
-      <h3>Salary statement archive</h3>{rows.length===0?<p>{employee?'No published salary statements available.':'No salary statements generated.'}</p>:<ul className="payroll-list">{rows.map(r=><li key={r.id}><div><strong>{month(r)} · {r.currency}</strong>{!employee&&<small>{r.employee_code} · {r.employee_name}</small>}<span className="governance-status">{r.status}</span><details><summary>Document integrity</summary><small>SHA-256</small><code className="payslip-digest">{r.sha256}</code></details></div><div className="payslip-buttons">
+      <h3>Salary statement archive</h3>{rows.length===0?<p>{applied.year||applied.month||applied.status?'No salary statements match these filters.':employee?'No published salary statements available.':'No salary statements generated.'}</p>:<ul className="payroll-list">{rows.map(r=><li key={r.id}><div><strong>{month(r)} · {r.currency}</strong>{!employee&&<small>{r.employee_code} · {r.employee_name}</small>}<span className="governance-status">{r.status}</span><details><summary>Document integrity</summary><small>SHA-256</small><code className="payslip-digest">{r.sha256}</code></details></div><div className="payslip-buttons">
       <button type="button" className="btn btn-secondary" disabled={locked} onClick={()=>download(r.id)}>Download PDF</button>
       {!employee&&r.can_publish&&<button type="button" className="btn btn-primary" disabled={locked} onClick={()=>setConfirmation({path:'/'+r.id+'/publish',prompt:'Publish this immutable statement to the verified employee? This action cannot be undone.',message:'Salary statement published.'})}>Publish payslip</button>}
       {canAudit&&<button type="button" className="btn btn-secondary" disabled={locked} onClick={()=>{setAudit(null);setSelected(v=>v===r.id?null:r.id);}}>{selected===r.id?'Hide audit history':'View audit history'}</button>}
