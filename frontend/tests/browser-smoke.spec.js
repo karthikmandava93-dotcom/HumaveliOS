@@ -2495,7 +2495,7 @@ test('V43 helpdesk request detail and comments remain bound to latest selection'
 test('V44 audit log pagination and applied filters are server scoped with retry',async({page})=>{
   await page.setViewportSize({width:375,height:900});await loginFixture(page,'admin');
   await page.route('**/api/users',r=>r.fulfill({json:[{id:1,email:'admin@example.com',role:'admin',is_active:true}]}));
-  const rows=Array.from({length:205},(_,i)=>({id:i+1,actor_email:'synthetic@example.com',action:i<102?'LOGIN_FAILED':'USER_UPDATED',module:i<102?'Authentication':'Users & Roles',details:'Synthetic audit '+(i+1),result:'denied',created_at:'2026-12-27T00:00:00Z'}));let fail=false;
+  const rows=Array.from({length:205},(_,i)=>({id:i+1,actor_email:'synthetic@example.com',action:i<102?'LOGIN_FAILED':'USER_UPDATED',module:i<102?'Authentication':'Users & Roles',details:'Synthetic audit '+(i+1),result:i===0?'allowed':'denied',created_at:'2026-12-27T00:00:00Z'}));let fail=false;
   await page.route('**/api/audit-logs?*',r=>{
     if(fail)return r.fulfill({status:503,json:{detail:'Synthetic audit outage'}});
     const q=new URL(r.request().url()).searchParams,action=q.get('action'),module=q.get('module'),search=q.get('search'),skip=Number(q.get('skip')),limit=Number(q.get('limit'));
@@ -2504,6 +2504,7 @@ test('V44 audit log pagination and applied filters are server scoped with retry'
   await page.goto(base+'/app/admin');
   const panel=page.getByRole('region',{name:'Audit logs'});
   await expect(panel.getByText('Events 1–100 · page 1',{exact:true})).toBeVisible();
+  await expect(panel.getByText('Legacy result mismatch: sign-in failed',{exact:true})).toBeVisible();
   await panel.getByLabel('Exact audit action').fill('LOGIN_FAILED');
   await panel.getByLabel('Exact audit module').fill('Authentication');
   await panel.getByRole('button',{name:'Filter',exact:true}).click();

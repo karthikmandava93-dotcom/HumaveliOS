@@ -311,7 +311,7 @@ export function AdminPage() {
                       <td>{l.actor_email}</td>
                       <td><span className="status-pill status-pill--info">{l.action}</span></td>
                       <td>{l.module}</td>
-                      <td>{l.result||'Not recorded'}</td>
+                      <td>{l.result||'Not recorded'}{l.action==='LOGIN_FAILED'&&l.result==='allowed'&&<div style={{fontSize:'0.75rem',color:'var(--text-secondary)'}}>Legacy result mismatch: sign-in failed</div>}</td>
                       <td style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>{l.details || '—'}</td>
                     </tr>
                   ))}

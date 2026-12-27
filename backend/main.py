@@ -807,6 +807,7 @@ def login(login_data: LoginRequest, request: Request, response: Response, db: Se
             details="Invalid credentials or inactive account",
             actor_user_id=None,
             actor_email=email,
+            result="denied",
         )
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
@@ -1161,27 +1162,34 @@ def log_audit(
         db.commit()
     except Exception:
         db.rollback()
-def get_linked_employee_id(request: Request, db: Session) -> Optional[int]:
-    """Resolve the employee profile linked to the current user."""
+def resolve_employee_profile(request: Request, db: Session) -> Optional[Employee]:
+    """Explicit links are authoritative; legacy email matches must be unclaimed."""
     user_id = int(request.state.user["sub"])
-
-    link = (
-        db.query(UserEmployeeLink)
-        .filter(UserEmployeeLink.user_id == user_id)
-        .first()
-    )
-
+    link = db.query(UserEmployeeLink).filter(UserEmployeeLink.user_id == user_id).first()
     if link:
-        return link.employee_id
+        # Do not fall back to a different employee when an explicit link is stale.
+        return db.query(Employee).filter(
+            Employee.id == link.employee_id, Employee.deleted_at.is_(None)
+        ).first()
 
     email = str(request.state.user.get("email", "")).strip().lower()
+    if not email:
+        return None
 
-    employee = (
+    # Preserve legacy email-based access only if no other account owns this
+    # employee record. Keep historical inactive (not deleted) records accessible
+    # as before. Newer modules continue to enforce their own active-link rules.
+    return (
         db.query(Employee)
-        .filter(Employee.email == email)
+        .outerjoin(UserEmployeeLink, UserEmployeeLink.employee_id == Employee.id)
+        .filter(Employee.email == email, Employee.deleted_at.is_(None),
+                UserEmployeeLink.id.is_(None))
         .first()
     )
 
+
+def get_linked_employee_id(request: Request, db: Session) -> Optional[int]:
+    employee = resolve_employee_profile(request, db)
     return employee.id if employee else None
 
 
@@ -1499,15 +1507,7 @@ def link_employee_to_user(
 
 @app.get("/employees/me", response_model=EmployeeResponse)
 def get_my_employee_profile(request: Request, db: Session = Depends(get_db)):
-    user_id = int(request.state.user["sub"])
-    link = db.query(UserEmployeeLink).filter(UserEmployeeLink.user_id == user_id).first()
-    if link:
-        employee = db.query(Employee).filter(Employee.id == link.employee_id).first()
-        if employee:
-            return employee
-
-    email = str(request.state.user.get("email", "")).strip().lower()
-    employee = db.query(Employee).filter(Employee.email == email).first()
+    employee = resolve_employee_profile(request, db)
     if not employee:
         raise HTTPException(status_code=404, detail="No employee profile is linked to this account")
     return employee
