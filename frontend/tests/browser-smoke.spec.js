@@ -2184,3 +2184,28 @@ test('V33 analytics retry recovers and refresh retains the selected report confi
   await expect(report.getByRole('checkbox',{name:'Department breakdown'})).toBeChecked();
   await expect(page.getByText('Showing the last successfully loaded analytics.',{exact:false})).toHaveCount(0);
 });
+
+test('V34 milestone attention list drills into authorized onboarding plans',async({page})=>{
+  await loginFixture(page,'manager');
+  const fixture=[
+    {...onboardingFixture[0],id:1,employee_id:1,employee_name:'Synthetic completed',created_at:'2026-01-01',target_date_30:'2000-01-01',tasks:[{id:10,phase:'day_30',title:'Finished phase task',category:'General',due_day:30,is_completed:true}]},
+    {...onboardingFixture[0],id:2,employee_id:2,employee_name:'Synthetic overdue',created_at:'2026-02-01',target_date_30:'2000-01-01',tasks:[{id:11,phase:'day_30',title:'Pending phase task',category:'General',due_day:30,is_completed:false}]}
+  ];
+  await page.route('**/api/onboarding',route=>route.fulfill({json:fixture}));
+  await page.route('**/api/employees/search',route=>route.fulfill({json:[]}));
+  await page.goto(base+'/app/onboarding');
+  const panel=page.getByRole('region',{name:'Onboarding cohort review'});
+  await panel.getByRole('button',{name:'View cohort review'}).click();
+  await panel.getByRole('button',{name:'Review milestone attention list'}).click();
+  const attention=panel.getByRole('region',{name:'Milestone attention list'});
+  await expect(attention.getByRole('button',{name:'Review onboarding for Synthetic overdue'})).toBeVisible();
+  await expect(attention.getByRole('button',{name:'Review onboarding for Synthetic completed'})).toHaveCount(0);
+  await attention.getByRole('button',{name:'Review onboarding for Synthetic overdue'}).click();
+  await expect(page.getByRole('button',{name:'View onboarding for Synthetic overdue'})).toHaveAttribute('aria-pressed','true');
+  await expect(page.getByText('Pending phase task',{exact:true})).toBeVisible();
+  await panel.getByLabel('Plan creation cohort').selectOption('2026-01');
+  await expect(attention.getByText('No plans match this milestone reason.')).toBeVisible();
+  await attention.getByLabel('Milestone phase').selectOption('day_60');
+  await attention.getByLabel('Attention reason').selectOption('noTasks');
+  await expect(attention.getByRole('button',{name:'Review onboarding for Synthetic completed'})).toBeVisible();
+});
