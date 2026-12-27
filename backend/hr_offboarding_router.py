@@ -63,19 +63,40 @@ def clearances(db,row):
     return db.query(HROffboardingClearance).filter_by(case_id=row.id).order_by(HROffboardingClearance.id).all()
 def documents(db,row):
     return db.query(HROffboardingDocument,HRDocument).join(HRDocument,HRDocument.id==HROffboardingDocument.document_id).filter(HROffboardingDocument.case_id==row.id).populate_existing().all()
-def ready(db,row):
+def readiness(db,row,include_letters=True):
     cs=clearances(db,row)
-    if {c.category for c in cs}!=set(CHECKLIST) or any(c.status=="Pending" for c in cs):return False
-    valid={d.title for link,d in documents(db,row) if d.employee_id==row.employee_id and d.status=="Issued" and d.version==link.document_version}
-    return REQUIRED_DOCS<=valid
-def shape(db,p,own,row):
+    categories={c.category for c in cs}
+    pending=sorted({c.category for c in cs if c.status=="Pending"})
+    missing=sorted(set(CHECKLIST)-categories)
+    unexpected=sorted(categories-set(CHECKLIST))
+    if not include_letters and (pending or missing or unexpected):
+        return {"ready":False}
+    linked=documents(db,row)
+    valid={d.title for link,d in linked if d.employee_id==row.employee_id and d.status=="Issued" and d.version==link.document_version}
+    titles={d.title for _,d in linked}
+    letters=[{"title":title,"state":"valid" if title in valid else "invalid" if title in titles else "missing"} for title in sorted(REQUIRED_DOCS)]
+    return {"ready":not (pending or missing or unexpected) and REQUIRED_DOCS<=valid,
+            "pending_clearances":pending,"missing_clearances":missing,"unexpected_clearances":unexpected,"letters":letters}
+
+def ready(db,row):
+    return readiness(db,row,include_letters=False)["ready"]
+
+def shape(db,p,own,row,include_readiness=False):
     # An explicitly assigned clearance owner sees only their own checklist, not the separation type.
     full=p.role=="hr" or own==row.employee_id
     result={k:getattr(row,k) for k in ("id","employee_id","status")}
     result["version"]=visible_version(db,p,row)
     if full:
         result.update(notice_date=row.notice_date.date(),last_day=row.last_day.date(),notice_days=(row.last_day-row.notice_date).days,days_remaining=(row.last_day.date()-date.today()).days)
-    if p.role=="hr":result.update(separation_type=row.separation_type,ready=ready(db,row),created_by=row.created_by,submitted_by=row.submitted_by)
+    if p.role=="hr":
+        report=readiness(db,row,include_letters=include_readiness)
+        result.update(separation_type=row.separation_type,ready=report["ready"],created_by=row.created_by,submitted_by=row.submitted_by)
+        if include_readiness:
+            result["readiness"]={**report,
+                "last_day_reached":row.last_day.date()<=date.today(),
+                "independent_reviewer":p.user_id not in (row.created_by,row.submitted_by),
+                "can_complete":row.status=="Review" and report["ready"] and row.last_day.date()<=date.today() and p.user_id not in (row.created_by,row.submitted_by)}
+
     return result
 
 @router.get("/owners")
@@ -106,7 +127,7 @@ def detail(id:int,request:Request,db:Session=Depends(get_db)):
     p,own=principal(request,db);row=get_case(db,p,own,id)
     cs=clearances(db,row)
     if p.role!="hr" and own!=row.employee_id:cs=[c for c in cs if c.owner_id==p.user_id]
-    data={**shape(db,p,own,row),"clearances":[{"id":c.id,"category":c.category,"department":c.department,"status":c.status,"owner_id":c.owner_id,"can_confirm":row.status=="Open" and c.status=="Pending" and (p.role=="hr" or (p.user_id==c.owner_id and p.role in ("manager","admin"))),**({"evidence":c.evidence} if p.role=="hr" or c.owner_id==p.user_id else {})} for c in cs]}
+    data={**shape(db,p,own,row,include_readiness=True),"clearances":[{"id":c.id,"category":c.category,"department":c.department,"status":c.status,"owner_id":c.owner_id,"can_confirm":row.status=="Open" and c.status=="Pending" and (p.role=="hr" or (p.user_id==c.owner_id and p.role in ("manager","admin"))),**({"evidence":c.evidence} if p.role=="hr" or c.owner_id==p.user_id else {})} for c in cs]}
     if p.role=="hr":
         data["feedback"]=[{"id":f.id,"body":f.body,"created_at":f.created_at} for f in db.query(HROffboardingFeedback).filter_by(case_id=id).order_by(HROffboardingFeedback.id).all()]
         data["documents"]=[{"id":d.id,"title":d.title,"status":d.status,"version":link.document_version} for link,d in documents(db,row)]

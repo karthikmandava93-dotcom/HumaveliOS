@@ -1907,3 +1907,27 @@ test('V24 work attention filters preserve applied scope and pagination',async({p
   await expect(panel.getByLabel('Search work titles')).toHaveValue('');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
 });
+
+
+test('V25 HR exit readiness explains revoked documents and completion gates',async({page})=>{
+  await page.setViewportSize({width:375,height:900});
+  await loginFixture(page,'hr');
+  await page.route('**/api/hr-operations/**',route=>route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/summary')?{total:0,by_status:{},scope:'all'}:[]}));
+  const row={id:901,employee_id:1,status:'Review',version:3,ready:false,last_day:'2026-12-27',notice_date:'2026-11-27',notice_days:30,days_remaining:0,clearances:[],feedback:[],documents:[],events:[],readiness:{ready:false,pending_clearances:['Asset return'],missing_clearances:[],unexpected_clearances:[],letters:[{title:'Experience Certificate',state:'valid'},{title:'Relieving Letter',state:'invalid'}],last_day_reached:true,independent_reviewer:false,can_complete:false}};
+  await page.route('**/api/hr-offboarding/**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/owners'))return route.fulfill({json:[]});
+    if(path.endsWith('/cases'))return route.fulfill({json:[row]});
+    return route.fulfill({json:row});
+  });
+  await page.goto(base+'/app/hr-operations');
+  await page.getByRole('button',{name:'Offboarding',exact:true}).click();
+  await page.getByRole('button',{name:/Exit case #901/}).click();
+  const evidence=page.getByRole('region',{name:'Exit readiness evidence'});
+  await expect(evidence.getByText('Pending: Asset return')).toBeVisible();
+  await expect(evidence.getByText('Relieving Letter · Linked version no longer valid')).toBeVisible();
+  await expect(evidence.getByText('Experience Certificate · Valid issued version')).toBeVisible();
+  await expect(evidence.getByText('Independent reviewer: Another HR reviewer required')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Approve exit completion'})).toBeDisabled();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+});

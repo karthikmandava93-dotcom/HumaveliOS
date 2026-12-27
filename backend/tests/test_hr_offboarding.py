@@ -31,6 +31,13 @@ def test_offboarding(tmp_path):
     assert a.post(root,json={**payload,"last_day":"2000-01-01"}).status_code==422
     result=a.post(root,json=payload);assert result.status_code==201,result.text
     path=root+"/"+str(result.json()["id"])
+    report=a.get(path).json()["readiness"]
+    assert report["ready"] is False and report["can_complete"] is False
+    assert len(report["pending_clearances"])==5 and report["missing_clearances"]==[]
+    assert {letter["state"] for letter in report["letters"]}=={"missing"}
+    assert report["independent_reviewer"] is False
+    assert "readiness" not in o.get(path).json()
+    assert "readiness" not in a.get(root).json()[0]
     assert a.post(root,json=payload).status_code==409
     assert x.get(path).status_code==404 and m.get(path).status_code==404
     def send(c,suffix,body):
@@ -48,7 +55,7 @@ def test_offboarding(tmp_path):
     clear=a.get(path).json()["clearances"]
     cid=clear[0]["id"];cp="/clearances/"+str(cid)
     assert send(a,cp+"/assign",{"owner_id":ids["manager"]}).status_code==200
-    scoped=m.get(path).json();assert len(scoped["clearances"])==1 and "feedback" not in scoped and "last_day" not in scoped
+    scoped=m.get(path).json();assert len(scoped["clearances"])==1 and "feedback" not in scoped and "last_day" not in scoped and "readiness" not in scoped
     assert send(a,"/feedback",{"body":"Additional HR note"}).status_code==200
     assert m.get(path).json()==scoped
     assert send(m,"/feedback",{"body":"Not authorized"}).status_code==403
@@ -68,10 +75,16 @@ def test_offboarding(tmp_path):
         assert b.post(f"/hr-documents/{doc}/issue",json={"expected_version":1,"reason":"Reviewed"}).status_code==200
         assert send(a,"/documents",{"document_id":doc}).status_code==200
     assert send(a,"/decision",{"action":"Submit"}).status_code==200
+    report=a.get(path).json()["readiness"]
+    assert report["ready"] and report["pending_clearances"]==[] and not report["can_complete"]
+    assert {letter["state"] for letter in report["letters"]}=={"valid"}
+    assert b.get(path).json()["readiness"]["can_complete"] is True
     assert send(a,"/decision",{"action":"Complete"}).status_code==403
     revoked,template_id=docs["Relieving Letter"]
     assert b.post(f"/hr-documents/{revoked}/revoke",json={"expected_version":1,"reason":"Synthetic correction"}).status_code==200
     assert a.get(path).json()["ready"] is False
+    report=b.get(path).json()["readiness"]
+    assert not report["can_complete"] and {letter["title"]:letter["state"] for letter in report["letters"]}=={"Relieving Letter":"invalid","Experience Certificate":"valid"}
     assert send(b,"/decision",{"action":"Complete"}).status_code==409
     assert send(b,"/decision",{"action":"Return"}).status_code==200
     assert send(a,"/documents",{"document_id":revoked}).status_code==422
@@ -89,9 +102,12 @@ def test_offboarding(tmp_path):
     from models import HROffboardingCase
     with SessionLocal() as db:
         case=db.get(HROffboardingCase,result.json()["id"]);case.last_day=datetime.combine(date.today()+timedelta(days=1),datetime.min.time());db.commit()
+    assert b.get(path).json()["readiness"]["last_day_reached"] is False
+    assert b.get(path).json()["readiness"]["can_complete"] is False
     assert send(b,"/decision",{"action":"Complete"}).status_code==409
     with SessionLocal() as db:
         case=db.get(HROffboardingCase,result.json()["id"]);case.last_day=datetime.combine(date.today(),datetime.min.time());db.commit()
+    assert b.get(path).json()["readiness"]["can_complete"] is True
     assert a.get(path).json()["days_remaining"]==0
     assert "Synthetic confidential feedback" in str(a.get(path).json()["feedback"])
     assert "Synthetic confidential feedback" not in o.get(path).text
