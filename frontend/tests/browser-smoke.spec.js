@@ -2407,3 +2407,44 @@ test('V41 policy library filters only server-authorized revisions before paginat
   await page.getByRole('button',{name:'Clear policy filters'}).click();
   await expect(page.getByRole('button',{name:'Open Current safety revision 1'})).toBeVisible();
 });
+
+
+test('V42 profile settings show read-only role and persist explicit theme choice',async({page})=>{
+  await page.setViewportSize({width:375,height:900});
+  await loginFixture(page,'hr');
+  let logoutCalls=0;
+  await page.route('**/api/auth/logout',r=>{logoutCalls++;return r.fulfill({json:{message:'Logged out successfully'}});});
+  await page.addInitScript(()=>{Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.syntheticCopiedEmail=value;}}});});
+  await page.route('**/api/attendance-leave/access',r=>r.fulfill({json:{role:'hr',own_employee_id:null}}));
+  await page.goto(base+'/app/action-centre');
+  await page.getByRole('button',{name:'Open workspace navigation'}).click();
+  await page.getByRole('button',{name:'Profile & Settings',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Profile & Settings'});
+  await expect(dialog.getByText('hr@example.com',{exact:true})).toBeVisible();
+  await expect(dialog.getByText('HR workspace',{exact:true})).toBeVisible();
+  await expect(dialog.getByText('Not linked to an active employee record',{exact:true})).toBeVisible();
+  await dialog.getByRole('button',{name:'Copy account email'}).click();
+  await expect(dialog.getByText('Email copied.',{exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>window.syntheticCopiedEmail)).toBe('hr@example.com');
+  await expect(dialog.getByRole('button',{name:'Sign out of this session'})).toBeVisible();
+  await dialog.getByRole('button',{name:'Dark',exact:true}).click();
+  await expect(dialog.getByRole('button',{name:'Dark',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('html')).toHaveAttribute('data-theme','dark');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  await dialog.getByRole('button',{name:'Close settings'}).click();
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme','dark');
+  await page.getByRole('button',{name:'Open workspace navigation'}).click();
+  await page.getByRole('button',{name:'Profile & Settings',exact:true}).click();
+  await dialog.getByRole('button',{name:'Light',exact:true}).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme','light');
+  await expect(dialog.getByRole('button',{name:'Light',exact:true})).toHaveAttribute('aria-pressed','true');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button',{name:'Open workspace navigation'}).click();
+  await page.getByRole('button',{name:'Profile & Settings',exact:true}).click();
+  await dialog.getByRole('button',{name:'Sign out of this session'}).click();
+  await expect(page).toHaveURL(/\/login(?:\?.*)?$/);
+  expect(logoutCalls).toBe(1);
+});
+

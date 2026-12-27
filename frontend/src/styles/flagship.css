@@ -32,7 +32,7 @@
 .flagship-workspace .flagship-bar{min-height:0}
 .flagship-workspace .flagship-bar-column:first-child .flagship-tooltip{left:0;transform:none}
 .flagship-workspace .flagship-bar-column:last-child .flagship-tooltip{left:auto;right:0;transform:none}
-.flagship-workspace .flagship-settings{position:fixed;inset:0;margin:auto;width:min(440px,calc(100vw - 32px));max-height:85dvh;overflow:auto;padding:24px;background:var(--bg-surface);color:var(--text-primary);border:1px solid var(--border-subtle);border-radius:18px;box-shadow:var(--shadow-sm)}
+.flagship-workspace .flagship-settings{position:fixed;inset:0;margin:auto;width:min(500px,calc(100vw - 32px));max-height:85dvh;overflow:auto;padding:24px;background:var(--bg-surface);color:var(--text-primary);border:1px solid var(--border-subtle);border-radius:18px;box-shadow:var(--shadow-sm)}
 .flagship-settings::backdrop{background:#0f172a80}
 .flagship-settings .flagship-panel-head{align-items:center;margin-bottom:18px}
 .flagship-settings h2{font-size:20px;margin:0}
@@ -124,3 +124,12 @@
 .app-shell.flagship-workspace .form-input::placeholder,
 .app-shell.flagship-workspace .form-textarea::placeholder { color:var(--text-muted); opacity:1; }
 .app-shell.flagship-workspace .btn:disabled { cursor:not-allowed; }
+
+.flagship-settings .flagship-settings-account{display:flex;align-items:center;gap:12px;padding:12px 0 18px;min-width:0}
+.flagship-settings .flagship-settings-account>div{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}
+.flagship-settings .flagship-settings-account small,.flagship-settings .flagship-settings-note{color:var(--text-muted);font-size:12px}
+.flagship-settings .flagship-settings-controls{margin-top:16px}
+.flagship-settings .flagship-settings-controls h3{font-size:15px;margin:0}
+.flagship-settings .flagship-settings-theme{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.flagship-settings .flagship-settings-theme button{justify-content:center;min-width:0}
+

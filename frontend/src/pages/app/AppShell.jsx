@@ -43,23 +43,53 @@ function QuickJumpDialog({query, onQuery, onClose, children}) {
   </dialog>;
 }
 
-function FlagshipAccountSettings({user, role, theme, toggleTheme, onClose}) {
+function FlagshipAccountSettings({user, role, theme, setTheme, onClose, onLogout}) {
   const dialogRef = useRef(null);
+  const [copyStatus,setCopyStatus] = useState('');
+  const [linkStatus,setLinkStatus] = useState('Checking…');
+  useEffect(()=>{
+    const controller=new AbortController();
+    apiRequest('/attendance-leave/access',{signal:controller.signal}).then(access=>{
+      if(!controller.signal.aborted)setLinkStatus(access?.role===role&&Object.prototype.hasOwnProperty.call(access,'own_employee_id')?(access.own_employee_id==null?'Not linked to an active employee record':'Linked to an active employee record'):'Unable to verify');
+    }).catch(()=>{if(!controller.signal.aborted)setLinkStatus('Unable to verify');});
+    return ()=>controller.abort();
+  },[role,user.email]);
+  const [signingOut,setSigningOut] = useState(false);
+  const roleLabel = {hr:'HR',admin:'Administrator',manager:'Manager',employee:'Employee'}[role] || role;
+  const name = user.full_name || user.name || '';
+  const initials = (name || user.email || roleLabel).split(/[\s._@-]+/).filter(Boolean).slice(0,2).map(x=>x[0].toUpperCase()).join('') || 'HR';
   useEffect(() => {
     const dialog = dialogRef.current;
+    const previous = document.activeElement;
     dialog.showModal();
-    return () => { if (dialog.open) dialog.close(); };
+    return () => { if (dialog.open) dialog.close(); if(previous instanceof HTMLElement&&previous.isConnected)previous.focus(); };
   }, []);
+  async function copyEmail(){
+    try { await navigator.clipboard.writeText(user.email); setCopyStatus('Email copied.'); }
+    catch { setCopyStatus('Clipboard unavailable. Select the email to copy it manually.'); }
+  }
+  async function signOut(){
+    if(signingOut)return;
+    setSigningOut(true);
+    try { await onLogout(); } finally { setSigningOut(false); }
+  }
   return <dialog ref={dialogRef} className="flagship-settings" aria-labelledby="flagship-settings-title" onCancel={e=>{e.preventDefault();onClose();}}>
     <div className="flagship-panel-head"><h2 id="flagship-settings-title">Profile &amp; Settings</h2><button type="button" className="flagship-icon" aria-label="Close settings" onClick={onClose} autoFocus><X size={18}/></button></div>
-    <dl><div><dt>Email</dt><dd>{user.email || 'Unavailable'}</dd></div><div><dt>Workspace role</dt><dd>{role}</dd></div></dl>
-    <div className="flagship-settings-controls"><strong>Appearance</strong><button type="button" className="btn btn-secondary" onClick={toggleTheme}>{theme==='dark'?<Sun size={17}/>:<Moon size={17}/>} Switch to {theme==='dark'?'light':'dark'} theme</button><p>Account identity and role are read-only here. Contact your administrator for account changes.</p></div>
+    <div className="flagship-settings-account"><span aria-hidden="true" className="flagship-avatar">{initials}</span><div><strong>{name||'Your account'}</strong><small>{roleLabel} workspace</small></div></div>
+    <dl><div><dt>Email</dt><dd>{user.email || 'Unavailable'}</dd></div><div><dt>Workspace role</dt><dd>{roleLabel}</dd></div><div><dt>Employee profile</dt><dd>{linkStatus}</dd></div></dl>
+    {user.email&&<button type="button" className="btn btn-secondary" onClick={copyEmail}>Copy account email</button>}
+    {copyStatus&&<p role="status" className="flagship-settings-note">{copyStatus}</p>}
+    <section className="flagship-settings-controls" aria-label="Appearance"><h3>Appearance</h3><div className="flagship-settings-theme">
+      <button type="button" className={'btn '+(theme==='light'?'btn-primary':'btn-secondary')} aria-pressed={theme==='light'} onClick={()=>setTheme('light')}><Sun size={17} aria-hidden="true"/> Light</button>
+      <button type="button" className={'btn '+(theme==='dark'?'btn-primary':'btn-secondary')} aria-pressed={theme==='dark'} onClick={()=>setTheme('dark')}><Moon size={17} aria-hidden="true"/> Dark</button>
+    </div><p>Applies to this browser. Your preference is saved here.</p></section>
+    <section className="flagship-settings-controls" aria-label="Account and session"><h3>Account and session</h3><p>Account identity and role are read-only. Contact your administrator for changes to your account or employee link.</p><button type="button" className="btn btn-secondary" disabled={signingOut} onClick={signOut}><LogOut size={17} aria-hidden="true"/> {signingOut?'Signing out…':'Sign out of this session'}</button></section>
   </dialog>;
 }
 
 export function AppShell() {
   const { user, loading, isAuthenticated, logout } = useAuth();
-  const { theme, toggleTheme } = useTheme();
+  const { theme, toggleTheme, setTheme } = useTheme();
   const navigate = useNavigate();
   const { pathname: rawPathname } = useLocation();
   const pathname = rawPathname.replace(/\/+$/, '') || '/';
@@ -224,8 +254,9 @@ export function AppShell() {
         <div className="flagship-tools">{canEdit && canAccessWorkspace(role, '/app/employees') && <Link className="btn btn-primary btn-sm" to="/app/employees?create=1" aria-label="Add Employee" title="Add Employee"><Plus size={16}/><span>Add Employee</span></Link>}{navItems.some(i=>i.to==='/app/employees') && <Link className="btn btn-secondary btn-sm" to="/app/employees" aria-label="Directory" title="Directory"><Users size={16}/><span>Directory</span></Link>}<button className="flagship-icon" title="Refresh workspace" aria-label="Refresh workspace" onClick={()=>window.location.reload()}><RefreshCw size={17}/></button><button className="flagship-icon" aria-label="Operational notifications" aria-expanded={noticeOpen} onClick={async()=>{if(noticeOpen){setNoticeOpen(false);return;}setNoticeOpen(true);setNotices(null);if(!canEdit){setNotices({restricted:true});return;}const results=await Promise.allSettled([apiRequest('/onboarding/summary'),apiRequest('/people-friction')]);setNotices({onboarding:results[0].status==='fulfilled'?results[0].value:null,friction:results[1].status==='fulfilled'?results[1].value:null});}}><Bell size={18} strokeWidth={1.5}/></button><button className="flagship-icon" aria-label={`Switch to ${theme==='dark'?'light':'dark'} theme`} onClick={toggleTheme}>{theme==='dark'?<Sun size={18}/>:<Moon size={18}/>}</button></div>
         {noticeOpen && <section className="flagship-notices" aria-label="Operational notifications"><div className="flagship-panel-head"><strong>Operational alerts</strong><button className="flagship-icon" aria-label="Close alerts" onClick={()=>setNoticeOpen(false)}><X size={16}/></button></div>{!notices?<p role="status">Loading alerts…</p>:notices.restricted?<p>Open your assigned modules to review work.</p>:<><Link to="/app/onboarding" onClick={()=>setNoticeOpen(false)}>Onboarding needing attention: {notices.onboarding?.needs_attention_count ?? 'Unavailable'}</Link><Link to="/app/friction-radar" onClick={()=>setNoticeOpen(false)}>Critical friction: {notices.friction?.summary?.critical_findings ?? 'Unavailable'}</Link><small>Current operational counts, not a notification history.</small></>}</section>}
       </header><main className="app-content" id="workspace-main" tabIndex={-1}>{canAccessWorkspace(user?.role, pathname) ? <><Outlet /><UpcomingCapabilities pathname={pathname} role={role}/></> : <section className="app-empty-state" role="alert"><Shield size={28}/><h1 className="app-page-title">Access restricted</h1><p>This workspace module is not available for your current role.</p><Link to="/app">Return to overview</Link></section>}</main></div>
-      {settingsOpen && <FlagshipAccountSettings user={user} role={role} theme={theme} toggleTheme={toggleTheme} onClose={()=>setSettingsOpen(false)}/>}
+      {settingsOpen && <FlagshipAccountSettings user={user} role={role} theme={theme} setTheme={setTheme} onClose={()=>setSettingsOpen(false)} onLogout={handleLogout}/>}
       {quickOpen && <QuickJumpDialog query={quickQuery} onQuery={setQuickQuery} onClose={closeQuick}>{filteredQuick.length===0 && !'profile & settings'.includes(quickQuery.trim().toLowerCase()) && <p>No matching modules.</p>}{'profile & settings'.includes(quickQuery.trim().toLowerCase()) && <button type="button" className="app-nav-link" onClick={()=>{setQuickOpen(false);setQuickQuery('');setSettingsOpen(true);}}><Settings size={18}/><span>Profile &amp; Settings</span></button>}{filteredQuick.map(item=><button className="app-nav-link" key={item.to} onClick={()=>{setQuickOpen(false);setQuickQuery('');navigate(item.to);}}><item.icon size={18}/><span>{item.label}</span></button>)}</QuickJumpDialog>}
     </div>
   );
 }
+
