@@ -2581,3 +2581,55 @@ test('V47 onboarding task filters combine search status and milestone within the
   await expect(page.getByText('Other plan task',{exact:true})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
 });
+
+test('V48 goal deadline review includes overdue upcoming undated and completed records',async({page})=>{
+  await page.setViewportSize({width:375,height:900});
+  await goalsFixture(page,'hr');
+  const day=offset=>new Date(Date.now()+offset*86400000).toISOString().slice(0,10);
+  const rows=[
+    {...v71Goal,id:801,title:'Synthetic late goal',status:'In Progress',progress:20,due_date:day(-2)},
+    {...v71Goal,id:802,title:'Synthetic upcoming goal',status:'In Progress',progress:40,due_date:day(3)},
+    {...v71Goal,id:803,title:'Synthetic later goal',status:'Not Started',progress:0,due_date:day(20)},
+    {...v71Goal,id:804,title:'Synthetic undated goal',status:'Not Started',progress:0,due_date:null},
+    {...v71Goal,id:805,title:'Synthetic completed goal',status:'Completed',progress:100,due_date:day(-10)}
+  ];
+  await page.route('**/api/goals',route=>route.fulfill({json:rows}));
+  await page.goto(base+'/app/goals');
+  await page.getByRole('button',{name:'Timeline',exact:true}).click();
+  const panel=page.getByRole('region',{name:'Goal deadlines'});
+  await expect(panel.getByText('5 of 5 goals shown',{exact:true})).toBeVisible();
+  await expect(panel.getByText('2 days overdue',{exact:true})).toBeVisible();
+  await panel.getByRole('button',{name:'Due within 7 days (1)',exact:true}).click();
+  await expect(panel.getByText('1 of 5 goals shown',{exact:true})).toBeVisible();
+  await expect(panel.getByRole('button',{name:'Synthetic upcoming goal',exact:true})).toBeVisible();
+  await expect(panel.getByRole('button',{name:'Synthetic late goal',exact:true})).toHaveCount(0);
+  await panel.getByRole('button',{name:'No valid due date (1)',exact:true}).click();
+  await expect(panel.getByRole('button',{name:'Synthetic undated goal',exact:true})).toBeVisible();
+  await panel.getByRole('button',{name:'Completed (1)',exact:true}).click();
+  await expect(panel.getByRole('button',{name:'Synthetic completed goal',exact:true})).toBeVisible();
+  await panel.getByRole('button',{name:'Synthetic completed goal',exact:true}).click();
+  await expect(page.getByRole('dialog',{name:'Goal details'})).toBeVisible();
+  await page.getByRole('button',{name:'Close goal details'}).click();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+});
+
+test('V48 failed goal filter never presents previous-filter records as current',async({page})=>{
+  await goalsFixture(page,'hr');
+  let available=false;
+  await page.route('**/api/goals?*',route=>{
+    const query=new URL(route.request().url()).searchParams;
+    if(query.get('search')==='unavailable'){
+      return available?route.fulfill({json:[{...v71Goal,id:901,title:'Synthetic recovered goal'}]}):route.fulfill({status:503,json:{detail:'Synthetic goal filter unavailable'}});
+    }
+    return route.fallback();
+  });
+  await page.goto(base+'/app/goals');
+  await expect(page.getByRole('button',{name:'Synthetic performance goal',exact:true})).toBeVisible();
+  await page.getByLabel('Search goals').fill('unavailable');
+  await expect(page.getByText('Unable to load matching goals',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Synthetic performance goal',exact:true})).toHaveCount(0);
+  available=true;
+  await page.getByRole('button',{name:'Retry goals',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Synthetic recovered goal',exact:true})).toBeVisible();
+  await expect(page.getByText('Unable to load matching goals',{exact:true})).toHaveCount(0);
+});

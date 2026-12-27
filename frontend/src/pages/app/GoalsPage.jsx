@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { DEADLINE_FILTERS, goalDeadlineReview, deadlineLabel } from '../../lib/goalDeadlines';
 import '../../styles/goals-v7.css';
 
 const GOAL_STATUSES = [
@@ -74,10 +75,13 @@ function GoalsWorkspace({user}) {
   const canCreate = ['admin', 'hr', 'manager'].includes(role);
   const canEditGoal = ['admin', 'hr', 'manager'].includes(role);
 
-  const [goals, setGoals] = useState([]);
+  const [storedGoals, setGoals] = useState([]);
+  const [loadedFilterKey,setLoadedFilterKey]=useState(null);
+  const [deadlineFilter,setDeadlineFilter]=useState('all');
   const [view, setView] = useState('Overview');
-  const [intelligence,setIntelligence]=useState(null);
-  const [alignment,setAlignment]=useState(null);
+  const [storedIntelligence,setIntelligence]=useState(null);
+  const [storedAlignment,setAlignment]=useState(null);
+  const [insightFilterKey,setInsightFilterKey]=useState(null);
   const [okrForm,setOkrForm]=useState({title:'',cycle:String(new Date().getFullYear()),department:'',parent_id:'',objective_id:'',goal_id:'',metric:'',target:'100',actual:'0'});
   const [okrDraft,setOkrDraft]=useState({});
   const [okrBusy,setOkrBusy]=useState(false);
@@ -88,7 +92,7 @@ function GoalsWorkspace({user}) {
   const [priority, setPriority] = useState('');
   const [drafts, setDrafts] = useState({});
   const [editing, setEditing] = useState(null);
-  const [summary, setSummary] = useState(null);
+  const [storedSummary, setSummary] = useState(null);
   const [employees, setEmployees] = useState([]);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
@@ -110,7 +114,7 @@ function GoalsWorkspace({user}) {
   });
   const [saving, setSaving] = useState(false);
 
-  const [selectedGoal, setSelectedGoal] = useState(null);
+  const [storedSelectedGoal, setSelectedGoal] = useState(null);
   const [draftStatus, setDraftStatus] = useState('Not Started');
   const [statusSaving, setStatusSaving] = useState(false);
   const [modalError, setModalError] = useState('');
@@ -121,6 +125,12 @@ function GoalsWorkspace({user}) {
   const historyRequest = useRef(null);
   const filterKey = JSON.stringify([canCreate,selectedEmployeeId,statusFilter,archived,search,cycle,priority]);
   const latestFilter = useRef(filterKey);
+  const hasCurrentData=loadedFilterKey===filterKey;
+  const goals=hasCurrentData?storedGoals:[];
+  const summary=hasCurrentData?storedSummary:null;
+  const selectedGoal=hasCurrentData?storedSelectedGoal:null;
+  const intelligence=insightFilterKey===filterKey?storedIntelligence:null;
+  const alignment=insightFilterKey===filterKey?storedAlignment:null;
 
   const employeeMap = useMemo(() => {
     const map = new Map();
@@ -166,9 +176,11 @@ function GoalsWorkspace({user}) {
 
       const [gList, gSum, empList] = await Promise.all(reqs);
       if(signal.aborted||latestFilter.current!==filterKey)return;
-      setGoals(Array.isArray(gList) ? gList : []);
+      if(!Array.isArray(gList)||!gSum||typeof gSum!=='object'||Array.isArray(gSum)||(canCreate&&!Array.isArray(empList)))throw Error('Unexpected performance goals response.');
+      setGoals(gList);
       setDrafts({});
       setSummary(gSum);
+      setLoadedFilterKey(filterKey);
 
       if (empList) {
         setEmployees(empList);
@@ -187,6 +199,8 @@ function GoalsWorkspace({user}) {
 
   useEffect(() => {
     latestFilter.current=filterKey;
+    setSelectedGoal(null);
+    historyRequest.current?.abort();
     loadData();
     return()=>listRequest.current?.abort();
   }, [loadData,filterKey]);
@@ -208,7 +222,7 @@ function GoalsWorkspace({user}) {
     setOkrError('');
     try {
       const [insights,aligned]=await Promise.all([apiRequest('/goals/intelligence'+query,{signal}),apiRequest('/goals/alignment'+alignmentQuery,{signal})]);
-      if(!signal.aborted&&latestFilter.current===filterKey){setIntelligence(insights);setAlignment(aligned);setOkrDraft({});}
+      if(!signal.aborted&&latestFilter.current===filterKey){setIntelligence(insights);setAlignment(aligned);setInsightFilterKey(filterKey);setOkrDraft({});}
     } catch(err){if(!signal.aborted&&latestFilter.current===filterKey){setIntelligence(null);setAlignment(null);setOkrError(err.message || 'Unable to load alignment');}}
   },[cycle,search,priority,statusFilter,canCreate,selectedEmployeeId,filterKey]);
   useEffect(()=>{if(['Overview','Analytics','Alignment'].includes(view)&&!archived)loadIntelligence();return()=>insightRequest.current?.abort();},[view,archived,loadIntelligence]);
@@ -373,7 +387,9 @@ function GoalsWorkspace({user}) {
   const overdue = (g) => g.status !== 'Completed' && g.due_date && String(g.due_date).slice(0,10) < today;
   const inconsistent = (g) => (g.progress > 0 && g.status === 'Not Started') || (g.progress === 100 && g.status !== 'Completed') || (g.status === 'Completed' && g.progress !== 100);
   const dateLabel = (value) => value ? new Date(String(value).slice(0,10)+'T00:00:00Z').toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'}) : 'No due date';
-  const dueSoon = goals.filter(g=>!overdue(g) && g.status!=='Completed' && g.due_date && String(g.due_date).slice(0,10)<=new Date(Date.now()+7*86400000).toISOString().slice(0,10)).length;
+  const deadlineReview=useMemo(()=>goalDeadlineReview(goals,new Date(today+'T00:00:00Z')),[goals,today]);
+  const dueSoon=deadlineReview.buckets.soon;
+  const deadlineRows=deadlineReview.rows.filter(row=>deadlineFilter==='all'||row.state===deadlineFilter);
   const inconsistencies=goals.filter(inconsistent).length;
   return (
     <div className="goals-v7 goals-v71">
@@ -406,7 +422,7 @@ function GoalsWorkspace({user}) {
       {error && (
         <div className="app-alert app-alert--error" role="alert">
           <AlertCircle size={16} />
-          <span>{error}</span>
+          <span>{error}{hasCurrentData?' Showing the last successfully loaded goals for these filters.':''}</span>
         </div>
       )}
       {notice && (
@@ -481,10 +497,19 @@ function GoalsWorkspace({user}) {
         </select>
       </div>
 
-      {!loading && view==='Overview' && !archived && <div className="goals-insights surface-card"><h2>Deadline intelligence</h2><div className="goals-deadline-stats"><div><strong>{summary?.overdue_goals ?? goals.filter(overdue).length}</strong><span>Overdue goals</span></div><div><strong>{dueSoon}</strong><span>Due within 7 days</span></div><div><strong>{inconsistencies}</strong><span>Records to review</span></div></div><button type="button" className="btn btn-secondary btn-sm" onClick={()=>setView('Timeline')}>Review deadlines</button></div>}
-      {!loading && view==='Analytics' && <div className="goals-insights surface-card"><h2>Goal progress by status</h2>{GOAL_STATUSES.map(status=>{const list=goals.filter(g=>g.status===status);return <div key={status} className="goals-metric"><span>{status} · {list.length}</span><progress max="100" value={list.length?list.reduce((a,g)=>a+g.progress,0)/list.length:0}/></div>})}<small>Based on the displayed goals; not an employee performance rating.</small></div>}
-      {!loading && view==='Board' && <div className="goals-board">{GOAL_STATUSES.map(status=><section key={status} className="surface-card"><h3>{status}</h3>{goals.filter(g=>g.status===status).map(g=><button type="button" className="goals-board-card" key={g.id} onClick={()=>openGoalDetails(g)}><strong>{g.title}</strong><small>{resolveEmployeeLabel(g)} · {g.progress}%</small><progress max="100" value={g.progress}/></button>)}</section>)}</div>}
-      {!loading && view==='Timeline' && <div className="goals-insights surface-card"><h2>Goal deadlines</h2>{[...goals].filter(g=>g.due_date).sort((a,b)=>a.due_date.localeCompare(b.due_date)).map(g=><div className="goals-metric" key={g.id}><button className="btn btn-ghost" onClick={()=>openGoalDetails(g)}>{g.title}</button><span>{formatDateValue(g.due_date)} {overdue(g)?'· Overdue':''}</span></div>)}</div>}
+      {!loading && hasCurrentData && view==='Overview' && !archived && <div className="goals-insights surface-card"><h2>Deadline intelligence</h2><div className="goals-deadline-stats"><div><strong>{summary?.overdue_goals ?? goals.filter(overdue).length}</strong><span>Overdue goals</span></div><div><strong>{dueSoon}</strong><span>Due within 7 days</span></div><div><strong>{inconsistencies}</strong><span>Records to review</span></div></div><button type="button" className="btn btn-secondary btn-sm" onClick={()=>setView('Timeline')}>Review deadlines</button></div>}
+      {!loading && hasCurrentData && view==='Analytics' && <div className="goals-insights surface-card"><h2>Goal progress by status</h2>{GOAL_STATUSES.map(status=>{const list=goals.filter(g=>g.status===status);return <div key={status} className="goals-metric"><span>{status} · {list.length}</span><progress max="100" value={list.length?list.reduce((a,g)=>a+g.progress,0)/list.length:0}/></div>})}<small>Based on the displayed goals; not an employee performance rating.</small></div>}
+      {!loading && hasCurrentData && view==='Board' && <div className="goals-board">{GOAL_STATUSES.map(status=><section key={status} className="surface-card"><h3>{status}</h3>{goals.filter(g=>g.status===status).map(g=><button type="button" className="goals-board-card" key={g.id} onClick={()=>openGoalDetails(g)}><strong>{g.title}</strong><small>{resolveEmployeeLabel(g)} · {g.progress}%</small><progress max="100" value={g.progress}/></button>)}</section>)}</div>}
+      {!loading && view==='Timeline' && hasCurrentData && <section className="goals-insights surface-card goals-deadline-review" aria-label="Goal deadlines"><h2>Goal deadlines</h2>
+        <small>{archived?'Archived':'Authorized'} goals matching the current portfolio filters. Deadline windows use UTC calendar days.</small>
+        <div className="goals-deadline-filters" role="group" aria-label="Deadline categories">
+          <button type="button" className={'btn '+(deadlineFilter==='all'?'btn-primary':'btn-secondary')} aria-pressed={deadlineFilter==='all'} onClick={()=>setDeadlineFilter('all')}>All goals ({goals.length})</button>
+          {DEADLINE_FILTERS.map(([key,label])=><button type="button" key={key} className={'btn '+(deadlineFilter===key?'btn-primary':'btn-secondary')} aria-pressed={deadlineFilter===key} onClick={()=>setDeadlineFilter(key)}>{label} ({deadlineReview.buckets[key]})</button>)}
+        </div>
+        <p role="status">{deadlineRows.length} of {goals.length} goals shown</p>
+        {!deadlineRows.length&&<p>No goals match this deadline category.</p>}
+        {deadlineRows.map(row=><div className="goals-deadline-row" key={row.goal.id}><div><button type="button" className="goals-title-link" onClick={()=>openGoalDetails(row.goal)}>{row.goal.title}</button><small>{!isEmployee?resolveEmployeeLabel(row.goal)+' · ':''}{row.goal.priority} priority · {row.goal.status}</small></div><div><strong className={row.state==='overdue'?'goals-overdue':''}>{deadlineLabel(row)}</strong><small>{row.target?dateLabel(row.target):'Target not recorded'} · {row.goal.progress}% progress</small></div></div>)}
+      </section>}
       {!archived && ['Overview','Analytics','Alignment'].includes(view) && okrError && <div role="alert" className="app-alert app-alert--error">{okrError}</div>}
       {!archived && ['Overview','Analytics'].includes(view) && intelligence && <section className="goals-insights surface-card"><h2>Department intelligence</h2><small>Authorized active goals matching the current filters. Not employee ratings.</small>{intelligence.departments.map(d=><div className="goals-department" key={d.department}><div><strong>{d.department}</strong><small>{d.completed}/{d.total} completed · {d.overdue} overdue · {d.due_soon} due soon</small></div><div><strong>{d.average_progress}%</strong><progress aria-label={d.department+' average progress'} max="100" value={d.average_progress}/></div></div>)}</section>}
       {!archived && view==='Alignment' && <section className="goals-insights surface-card"><h2>Objective alignment</h2><small>Measured outcomes are independent of manually recorded goal progress.</small>
@@ -498,6 +523,8 @@ function GoalsWorkspace({user}) {
         <div className="surface-card" style={{ padding: '2rem', color: 'var(--text-secondary)' }}>
           Loading {isEmployee ? 'your goals' : 'performance goals'}...
         </div>
+      ) : !hasCurrentData && error ? (
+        <div className="app-empty-state"><strong>Unable to load matching goals</strong><button type="button" className="btn btn-secondary" onClick={loadData}>Retry goals</button></div>
       ) : goals.length === 0 ? (
         <div className="app-empty-state">
           <Target size={28} color="var(--brand-primary)" />

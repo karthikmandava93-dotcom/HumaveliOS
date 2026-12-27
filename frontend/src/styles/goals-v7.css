@@ -60,3 +60,11 @@
 .goals-v71 .goals-detail-panel .form-select{min-width:0!important}
 @container (max-width:950px){.goals-v71 .goals-kpis{grid-template-columns:repeat(5,minmax(0,1fr))}.goals-v71 .goals-table,.goals-v71 .goals-table tbody{display:block}.goals-v71 .goals-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.goals-v71 .goals-table tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:10px;border-bottom:1px solid var(--border-subtle);gap:6px}.goals-v71 .goals-table td{display:block;border:0;padding:5px}.goals-v71 .goals-table td:before{content:attr(data-label);display:block;font-size:.68rem;color:var(--text-muted);margin-bottom:5px}.goals-v71 .goals-table td[data-label=Goal]{grid-column:span 2}.goals-v71 .goals-table td[data-label=Actions]{grid-column:1/-1}.goals-v71 .goals-dates div{white-space:normal}}
 @container (max-width:560px){.goals-v71 .goals-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.goals-v71 .goals-kpis .app-kpi-card:last-child{grid-column:1/-1}.goals-v71 .goals-table tr{grid-template-columns:repeat(2,minmax(0,1fr))}.goals-v71 .goals-table td[data-label=Goal]{grid-column:1/-1}.goals-v71 .goals-department{grid-template-columns:minmax(0,1fr) minmax(70px,30%)}.goals-v71 .goals-deadline-stats>div{padding:7px}.goals-v71 .app-toolbar>*{flex-basis:120px}}
+
+.goals-v71 .goals-deadline-filters{display:flex;flex-wrap:wrap;gap:8px;min-width:0}
+.goals-v71 .goals-deadline-filters button{white-space:normal;max-width:100%;text-align:left}
+.goals-v71 .goals-deadline-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border-subtle)}
+.goals-v71 .goals-deadline-row>div{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+.goals-v71 .goals-deadline-row small{color:var(--text-secondary);font-size:.76rem}
+.goals-v71 .goals-deadline-row .goals-title-link{text-align:left;justify-self:start;white-space:normal}
+@container(max-width:560px){.goals-v71 .goals-deadline-row{grid-template-columns:minmax(0,1fr);gap:6px}}
