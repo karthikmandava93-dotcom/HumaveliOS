@@ -3,6 +3,7 @@ import { AlertCircle, Briefcase, CheckCircle2, Plus, Trash2, Upload } from 'luci
 import { apiRequest } from '../../lib/api';
 import '../../styles/recruitment-v6.css';
 import InterviewScorecardsPanel from './InterviewScorecardsPanel';
+import {parseCandidateCsv} from '../../lib/candidateCsv';
 
 
 const STAGES = ['Applied', 'Screening', 'Interview', 'Offer', 'Hired', 'Rejected', 'Withdrawn'];
@@ -20,27 +21,6 @@ const EMPTY_CANDIDATE = {
   notes: '',
 };
 
-function parseCsv(text) {
-  const rows = [];
-  let row = [], cell = '', quoted = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    if (ch === '"') {
-      if (quoted && text[i + 1] === '"') { cell += '"'; i += 1; }
-      else quoted = !quoted;
-    } else if (!quoted && ch === ',') {
-      row.push(cell.trim()); cell = '';
-    } else if (!quoted && (ch === '\n' || ch === '\r')) {
-      if (ch === '\r' && text[i + 1] === '\n') i += 1;
-      row.push(cell.trim()); if (row.some(Boolean)) rows.push(row);
-      row = []; cell = '';
-    } else cell += ch;
-  }
-  if (quoted) throw new Error('CSV contains an unclosed quoted field.');
-  row.push(cell.trim()); if (row.some(Boolean)) rows.push(row);
-  return rows;
-}
-
 export function RecruitmentPage() {
   const [candidates, setCandidates] = useState([]);
   const [summary, setSummary] = useState(null);
@@ -52,6 +32,7 @@ export function RecruitmentPage() {
   const [interviewWindow, setInterviewWindow] = useState('all');
   const [agendaHasMore, setAgendaHasMore] = useState(false);
   const requestSequence = useRef(0);
+  const csvUploadSequence=useRef(0);
   const [archived, setArchived] = useState(false);
   const [followUpDays,setFollowUpDays]=useState('');
   const followUpActive=Boolean(followUpDays)&&!archived&&!isInterviews&&view!=='Analytics';
@@ -59,6 +40,7 @@ export function RecruitmentPage() {
   const [selected, setSelected] = useState(null);
   const [editing, setEditing] = useState(null);
   const [csvRows, setCsvRows] = useState(null);
+  const [csvIgnored,setCsvIgnored]=useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -158,22 +140,16 @@ export function RecruitmentPage() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    const uploadId=++csvUploadSequence.current;
     setError('');
     setNotice('');
     try {
-      const text = await file.text();
-      const lines = parseCsv(text.replace(/^\uFEFF/, ''));
-      if (lines.length < 2) {
-        setError('CSV must include a header row and at least one candidate row.');
-        return;
-      }
-      const headers = lines[0].map((h) => h.toLowerCase());
-      const rows = lines.slice(1).map((line) => {
-        const vals = line;
-        const obj = {};
-        headers.forEach((h, idx) => {
-          obj[h] = vals[idx] || '';
-        });
+      setCsvRows(null);setCsvIgnored([]);
+      if(file.size>5*1024*1024)throw Error('CSV file exceeds 5 MiB. Split the file into smaller uploads.');
+      const text=await file.text();
+      if(uploadId!==csvUploadSequence.current)return;
+      const {records,ignored}=parseCandidateCsv(text);
+      const rows=records.map(obj=>{
         return {
           candidate_id: obj.candidate_id || `CAND-${crypto.randomUUID().slice(0, 12)}`,
           full_name: obj.full_name || '',
@@ -187,9 +163,9 @@ export function RecruitmentPage() {
           notes: obj.notes || null,
         };
       });
-      if (rows.length > 500) throw new Error('Maximum 500 rows per upload.');
+      setCsvIgnored(ignored);
       setCsvRows(rows);
-    } catch (err) { setError(err.message || 'CSV preview failed.'); }
+    } catch (err) { if(uploadId===csvUploadSequence.current)setError(err.message || 'CSV preview failed.'); }
   };
 
   const confirmImport = async () => {
@@ -384,7 +360,7 @@ export function RecruitmentPage() {
 
       {view !== 'Analytics' && <div className="ats-tabs"><button className="btn btn-secondary btn-sm" disabled={page===0 || loading} onClick={()=>setPage(p=>p-1)}>Previous</button><span>Page {page+1}</span><button className="btn btn-secondary btn-sm" disabled={(isInterviews ? !agendaHasMore : candidates.length<100) || loading} onClick={()=>setPage(p=>p+1)}>Next</button></div>}
       {selected && <div className="modal-backdrop" onClick={()=>setSelected(null)}><section className="modal-panel ats-profile" role="dialog" aria-label="Candidate 360" onClick={e=>e.stopPropagation()}><h2>{selected.full_name}</h2><p>Candidate 360 · {selected.candidate_id}</p>{['email','role','department','source','stage','recruiter','applied_date','interview_date','offer_date','hired_date','notes'].map(k=><div className="ats-metric" key={k}><strong>{k.replaceAll('_',' ')}</strong><span>{selected[k] || 'Not recorded'}</span></div>)}{!archived && <InterviewScorecardsPanel key={selected.id} candidateId={selected.id} />}<div className="ats-tabs"><button className="btn btn-secondary" onClick={()=>setSelected(null)}>Close</button><button className="btn btn-primary" onClick={()=>archived?restore(selected):edit(selected)}>{archived?'Restore':'Edit candidate'}</button></div></section></div>}
-      {csvRows && <div className="modal-backdrop"><section className="modal-panel" role="dialog" aria-label="CSV import preview"><h2>Review CSV import</h2><p>{csvRows.length} candidate rows. Existing IDs and emails will be validated by the server.</p><div className="ats-preview">{csvRows.slice(0,20).map((c,i)=><div key={i}>{i+1}. {c.full_name || 'Missing name'} · {c.email || 'Missing email'} · {c.role}</div>)}</div><div className="ats-tabs"><button className="btn btn-secondary" disabled={saving} onClick={()=>setCsvRows(null)}>Cancel</button><button className="btn btn-primary" disabled={saving} onClick={confirmImport}>Confirm import</button></div></section></div>}
+      {csvRows && <div className="modal-backdrop"><section className="modal-panel" role="dialog" aria-label="CSV import preview"><h2>Review CSV import</h2><p>{csvRows.length} candidate rows. Existing IDs and emails will be validated by the server.</p>{csvIgnored.length>0&&<p>Columns not imported: {csvIgnored.join(', ')}.</p>}<div className="ats-preview">{csvRows.slice(0,20).map((c,i)=><div key={i}>{i+1}. {c.full_name || 'Missing name'} · {c.email || 'Missing email'} · {c.role}</div>)}</div><div className="ats-tabs"><button className="btn btn-secondary" disabled={saving} onClick={()=>setCsvRows(null)}>Cancel</button><button className="btn btn-primary" disabled={saving} onClick={confirmImport}>Confirm import</button></div></section></div>}
       {modalOpen && (
         <div className="modal-backdrop" onClick={() => setModalOpen(false)}>
           <div className="modal-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={editing ? "Edit candidate" : "Add candidate"}>

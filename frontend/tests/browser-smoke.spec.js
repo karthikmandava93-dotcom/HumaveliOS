@@ -2293,3 +2293,26 @@ test('V37 directory completeness identifies only active records and opens an exi
   await expect(page.getByRole('heading',{name:'My Team',exact:true})).toBeVisible();
   await expect(panel).toHaveCount(0);
 });
+
+test('V38 recruitment CSV preview rejects malformed files and shows ignored columns before import',async({page})=>{
+  await loginFixture(page,'hr');
+  let posts=0;
+  await page.route('**/api/candidates**',route=>{
+    if(route.request().method()==='POST'){posts++;return route.fulfill({json:{imported:1,failed:0,errors:[]}});}
+    return route.fulfill({json:[]});
+  });
+  await page.route('**/api/recruitment/summary',route=>route.fulfill({json:{total_candidates:0,open_pipeline:0,hired_candidates:0,hire_conversion_rate:0,stage_breakdown:{}}}));
+  await page.goto(base+'/app/recruitment');
+  const input=page.locator('input[type="file"]');
+  await input.setInputFiles({name:'malformed.csv',mimeType:'text/csv',buffer:Buffer.from('full_name,email,role\nTest,x@example.com,Analyst')});
+  await expect(page.getByText('CSV is missing required columns: department.')).toBeVisible();
+  await expect(page.getByRole('dialog',{name:'CSV import preview'})).toHaveCount(0);
+  await input.setInputFiles({name:'valid.csv',mimeType:'text/csv',buffer:Buffer.from('full_name,email,role,department,extra\n"Test, Candidate",x@example.com,Analyst,Ops,ignored')});
+  const modal=page.getByRole('dialog',{name:'CSV import preview'});
+  await expect(modal.getByText('Columns not imported: extra.')).toBeVisible();
+  await expect(modal.getByText('Test, Candidate',{exact:false})).toBeVisible();
+  expect(posts).toBe(0);
+  await modal.getByRole('button',{name:'Cancel'}).click();
+  await expect(modal).toHaveCount(0);
+  expect(posts).toBe(0);
+});
