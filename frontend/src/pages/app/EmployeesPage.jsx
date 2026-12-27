@@ -5,6 +5,7 @@ import '../../styles/employees-360.css';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { ReportingLineReview } from './ReportingLineReview';
+import { SkillsInventory } from './SkillsInventory';
 
 const EMPTY_EMP = {
   employee_id: '',
@@ -286,6 +287,7 @@ export function EmployeesPage() {
         {[[user?.role === 'manager' ? 'Direct reports' : 'Total employees',employees.length,Users],['Active employees',active,UserCheck],['Inactive employees',inactive,UserMinus],['Departments',departments.length,Building2]].map(([title,value,Icon]) => <div className="app-kpi-card" key={title}><div className="emp-kpi-head"><span className="kpi-tile-label">{title}</span><Icon size={19} aria-hidden="true"/></div><div className="kpi-tile-value">{value}</div></div>)}
       </div>}
       {canEdit&&!loading&&!error&&<ReportingLineReview key={(user?.sub ?? user?.id ?? user?.email)+":"+user?.role} employees={employees} onProfile={setProfileId}/>}
+      {canEdit&&!loading&&!error&&<SkillsInventory key={(user?.sub ?? user?.id ?? user?.email)+":"+user?.role} employees={employees} onProfile={setProfileId}/>}
       <section className="surface-card emp-directory">
         <header className="emp-directory-head"><div><h2>Employee directory</h2><p>{user?.role === 'manager' ? 'Your assigned team only' : 'Manage workforce records and reporting lines'}</p></div><button type="button" className="btn btn-secondary btn-sm" onClick={() => loadEmployees()} disabled={loading}><RefreshCw size={14}/> Refresh</button></header>
         <div className="emp-filters">

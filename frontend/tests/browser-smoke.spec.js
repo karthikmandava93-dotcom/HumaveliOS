@@ -2008,3 +2008,36 @@ test('V27 Document Centre filters authorized issued letters without exposing HR 
   await expect(panel.getByRole('button',{name:/Experience Certificate/})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
 });
+
+
+test('V28 recorded skills inventory counts active records and is HR/admin only',async({page})=>{
+  await page.setViewportSize({width:375,height:900});
+  const fixture=employeeFixture.slice(0,4).map((row,i)=>({...row,full_name:['Synthetic Skill One','Synthetic Skill Two','Synthetic No Skills','Synthetic Inactive'][i],department:['HR','IT','HR','IT'][i],is_active:i!==3,skills:['Excel, excel; People Ops','EXCEL; SQL','N/A','Rust'][i]}));
+  await loginFixture(page,'hr');
+  await page.route('**/api/employees/search',route=>route.fulfill({json:fixture}));
+  await page.goto(base+'/app/employees');
+  const panel=page.getByRole('region',{name:'Recorded skills inventory'});
+  await panel.getByRole('button',{name:'Review recorded skills'}).click();
+  const counts=panel.getByRole('region',{name:'Skill counts'});
+  await expect(counts.getByRole('row')).toHaveCount(4);
+  await expect(counts.getByRole('button',{name:'Rust',exact:true})).toHaveCount(0);
+  await panel.getByLabel('Search recorded skills').fill('excel');
+  await expect(counts.getByRole('row')).toHaveCount(2);
+  await expect(counts.getByRole('row').nth(1).getByText('2',{exact:true})).toBeVisible();
+  await counts.getByRole('button',{name:'Excel',exact:true}).click();
+  const people=panel.getByRole('region',{name:'Employees with selected skill'});
+  await expect(people.getByRole('button',{name:/Synthetic Skill One/})).toBeVisible();
+  await expect(people.getByRole('button',{name:/Synthetic Skill Two/})).toBeVisible();
+  await panel.getByLabel('Skills department').selectOption('HR');
+  await expect(counts.getByRole('row').nth(1).getByText('1',{exact:true})).toBeVisible();
+  await panel.getByRole('button',{name:'No skills recorded (1)'}).click();
+  await people.getByRole('button',{name:/Synthetic No Skills/}).click();
+  await expect(page.getByRole('dialog',{name:'Synthetic No Skills'})).toBeVisible();
+  await page.keyboard.press('Escape');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  await loginFixture(page,'manager');
+  await page.route('**/api/employees/search',route=>route.fulfill({json:fixture.slice(0,1)}));
+  await page.reload();
+  await expect(page.getByRole('heading',{name:'My Team',exact:true})).toBeVisible();
+  await expect(panel).toHaveCount(0);
+});
