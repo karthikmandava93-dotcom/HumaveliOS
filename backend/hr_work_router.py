@@ -77,7 +77,7 @@ def timing(row,now=None):
     remaining=(row.due_at-(now or datetime.utcnow())).total_seconds()
     return "inactive" if row.status in TERMINAL else "overdue" if remaining<=0 else "due_soon" if remaining<=86400 else "on_track"
 
-def shape(db,p,row):
+def shape(db,p,row,now=None):
     workflow=db.get(HRApprovalWorkflow,row.workflow_id) if row.workflow_id else None
     owner=p.user_id==row.owner_id
     is_blocked=blocked(db,row)
@@ -89,7 +89,7 @@ def shape(db,p,row):
             actions.append("Reject")
         if owner and row.kind=="Task" and not is_blocked and row.status in ("Pending","In Progress"):
             actions.append("Start" if row.status=="Pending" else "Complete")
-    return {**{k:getattr(row,k) for k in ("id","title","description","kind","status","priority","employee_id","owner_id","workflow_id","step","version")},"due_at":row.due_at.isoformat()+"Z","timing":timing(row),"blocked":is_blocked,"actions":actions,"step_count":len(approvers(workflow)) if workflow else 0}
+    return {**{k:getattr(row,k) for k in ("id","title","description","kind","status","priority","employee_id","owner_id","workflow_id","step","version")},"due_at":row.due_at.isoformat()+"Z","timing":timing(row,now),"blocked":is_blocked,"actions":actions,"step_count":len(approvers(workflow)) if workflow else 0}
 
 @router.get("/owners")
 def owners(request:Request,db:Session=Depends(get_db)):
@@ -125,12 +125,26 @@ def summary(request:Request,db:Session=Depends(get_db)):
     return {"active":q.count(),"my_inbox":q.filter(HRWorkItem.owner_id==p.user_id).count(),"overdue":q.filter(HRWorkItem.due_at<=now).count(),"due_soon":q.filter(HRWorkItem.due_at>now,HRWorkItem.due_at<=now+timedelta(days=1)).count(),"blocked":q.filter(HRWorkItem.id.in_(db.query(HRWorkDependency.item_id).join(HRWorkItem,HRWorkItem.id==HRWorkDependency.prerequisite_id).filter(~HRWorkItem.status.in_(DONE)))).count()}
 
 @router.get("/items")
-def items(request:Request,db:Session=Depends(get_db),limit:int=Query(50,ge=1,le=100),offset:int=Query(0,ge=0),mine:bool=False,kind:Literal["Approval","Task"]|None=None,status:Literal["Pending","In Progress","Approved","Rejected","Completed","Cancelled"]|None=None):
+def items(request:Request,db:Session=Depends(get_db),limit:int=Query(50,ge=1,le=100),offset:int=Query(0,ge=0),mine:bool=False,kind:Literal["Approval","Task"]|None=None,status:Literal["Pending","In Progress","Approved","Rejected","Completed","Cancelled"]|None=None,search:str=Query("",max_length=200),priority:Literal["Low","Medium","High"]|None=None,attention:Literal["active","overdue","due_soon","on_track","blocked","clear","inactive"]|None=None):
     p,own=principal(request,db);q=scope(db,p,own)
     if mine:q=q.filter(HRWorkItem.owner_id==p.user_id)
     if kind:q=q.filter(HRWorkItem.kind==kind)
     if status:q=q.filter(HRWorkItem.status==status)
-    return [shape(db,p,row) for row in q.order_by(HRWorkItem.due_at,HRWorkItem.id).offset(offset).limit(limit).all()]
+    if search.strip():q=q.filter(HRWorkItem.title.icontains(search.strip(),autoescape=True))
+    if priority:q=q.filter(HRWorkItem.priority==priority)
+    now=datetime.utcnow()
+    if attention=="inactive":
+        q=q.filter(HRWorkItem.status.in_(TERMINAL))
+    elif attention:
+        q=q.filter(~HRWorkItem.status.in_(TERMINAL))
+        if attention=="overdue":q=q.filter(HRWorkItem.due_at<=now)
+        elif attention=="due_soon":q=q.filter(HRWorkItem.due_at>now,HRWorkItem.due_at<=now+timedelta(days=1))
+        elif attention=="on_track":q=q.filter(HRWorkItem.due_at>now+timedelta(days=1))
+        elif attention in ("blocked","clear"):
+            blocked_ids=db.query(HRWorkDependency.item_id).join(HRWorkItem,HRWorkItem.id==HRWorkDependency.prerequisite_id).filter(~HRWorkItem.status.in_(DONE))
+            condition=HRWorkItem.id.in_(blocked_ids)
+            q=q.filter(condition if attention=="blocked" else ~condition)
+    return [shape(db,p,row,now) for row in q.order_by(HRWorkItem.due_at,HRWorkItem.id).offset(offset).limit(limit).all()]
 
 @router.post("/items",status_code=201)
 def create(payload:WorkInput,request:Request,db:Session=Depends(get_db)):

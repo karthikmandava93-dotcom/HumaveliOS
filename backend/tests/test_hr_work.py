@@ -115,3 +115,43 @@ def test_work_lifecycle(tmp_path):
     assert decide(downgraded,pp,"Reject",1).status_code==403
     assert decide(downgraded,pp,"Approve",1).status_code==403
     assert a.get(pp).json()["version"]==1
+
+
+    # V24: attention and search work against the complete authorized queue.
+    active_blocked=a.post(root+"/items",json={**task,"title":"Synthetic waiting task","prerequisites":[rejected_id]})
+    assert active_blocked.status_code==201,active_blocked.text
+    blocked_id=active_blocked.json()["id"]
+    all_rows=a.get(root+"/items?limit=100").json()
+    def matches(row,attention):
+        if attention=="inactive":return row["timing"]=="inactive"
+        if row["timing"]=="inactive":return False
+        if attention=="active":return True
+        if attention=="blocked":return row["blocked"]
+        if attention=="clear":return not row["blocked"]
+        return row["timing"]==attention
+    for attention in ("active","overdue","due_soon","on_track","blocked","clear","inactive"):
+        expected=[r["id"] for r in all_rows if matches(r,attention)]
+        assert [r["id"] for r in a.get(root+"/items",params={"attention":attention}).json()]==expected
+        assert [r["id"] for r in o.get(root+"/items",params={"attention":attention}).json()]==expected
+        for c in (x,admin):
+            assert c.get(root+"/items",params={"attention":attention}).json()==[]
+    assert a.get(root+"/items?attention=blocked&status=Cancelled").json()==[]
+    assert a.get(root+"/items?attention=blocked&mine=true").json()==[]
+    assert [r["id"] for r in o.get(root+"/items?attention=blocked&mine=true&kind=Task&priority=High&search=waiting").json()]==[blocked_id]
+    assert o.get(root+"/items?search=%25").json()==[]
+    assert o.get(root+"/items?attention=invalid").status_code==422
+    assert o.get(root+"/items?priority=invalid").status_code==422
+    assert TestClient(app).get(root+"/items?attention=blocked").status_code==401
+    with SessionLocal() as db:
+        for n in range(55):
+            db.add(HRWorkItem(title="Synthetic queue filler",description="Test only",kind="Task",priority="Medium",
+                employee_id=emps["other"],owner_id=ids["other"],created_by=ids["author"],
+                due_at=datetime.utcnow()-timedelta(days=2),status="Pending"))
+        db.commit()
+    assert blocked_id not in [r["id"] for r in a.get(root+"/items").json()]
+    assert [r["id"] for r in a.get(root+"/items?attention=blocked").json()]==[blocked_id]
+    assert x.get(root+"/items?attention=blocked").json()==[]
+    assert len(x.get(root+"/items?attention=overdue&limit=100").json())==55
+    ordered=a.get(root+"/items?attention=overdue&limit=100").json()
+    assert len(ordered)==56
+    assert [r["id"] for r in a.get(root+"/items?attention=overdue&limit=2&offset=50").json()]==[r["id"] for r in ordered[50:52]]

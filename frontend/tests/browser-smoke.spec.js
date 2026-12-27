@@ -1857,3 +1857,53 @@ test('V23 helpdesk SLA triage applies server filters and retains applied query o
   await expect(page.getByRole('button',{name:/Synthetic ticket 200/})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
 });
+
+
+test('V24 work attention filters preserve applied scope and pagination',async({page})=>{
+  await page.setViewportSize({width:375,height:900});
+  await loginFixture(page,'employee');
+  await page.route('**/api/hr-operations/**',route=>route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/summary')?{total:0,by_status:{},scope:'own'}:[]}));
+  const make=(id,blocked,mine)=>({id,title:'Synthetic work '+id,kind:'Task',status:'Pending',priority:'High',owner_id:mine?1:2,version:1,blocked,timing:'due_soon',due_at:'2026-12-28T00:00:00Z',actions:[]});
+  const rows=[...Array.from({length:51},(_,i)=>make(100+i,true,false)),make(200,false,true)];
+  await page.route('**/api/hr-work/**',route=>{
+    const url=new URL(route.request().url()),path=url.pathname;
+    if(path.endsWith('/summary'))return route.fulfill({json:{active:52,my_inbox:1,blocked:51,due_soon:52,overdue:0}});
+    if(path.endsWith('/items')){
+      let result=rows;
+      if(url.searchParams.get('mine')==='true')result=result.filter(r=>r.owner_id===1);
+      if(url.searchParams.get('attention')==='blocked')result=result.filter(r=>r.blocked);
+      if(url.searchParams.get('attention')==='clear')result=result.filter(r=>!r.blocked);
+      if(url.searchParams.get('search'))result=result.filter(r=>r.title.includes(url.searchParams.get('search')));
+      const offset=Number(url.searchParams.get('offset')||0);
+      return route.fulfill({json:result.slice(offset,offset+50)});
+    }
+    const id=Number(path.split('/').pop());
+    return route.fulfill({json:{...rows.find(r=>r.id===id),description:'Synthetic work details',events:[],prerequisites:[]}});
+  });
+  await page.goto(base+'/app/hr-operations');
+  await page.getByRole('button',{name:'Approvals & Tasks',exact:true}).click();
+  const panel=page.getByRole('region',{name:'Approvals and Tasks'});
+  await expect(panel.getByRole('button',{name:/Synthetic work 200/})).toBeVisible();
+  await panel.getByLabel('Scope',{exact:true}).selectOption('all');
+  await panel.getByLabel('Work attention').selectOption('blocked');
+  await panel.getByLabel('Search work titles').fill('Synthetic work');
+  await panel.getByRole('button',{name:'Apply work filters'}).click();
+  await expect(panel.getByRole('button',{name:/Synthetic work 100/})).toBeVisible();
+  await expect(panel.getByRole('button',{name:/Synthetic work 200/})).toHaveCount(0);
+  await panel.getByLabel('Work attention').selectOption('clear');
+  const request=page.waitForRequest(r=>r.url().includes('/items?')&&r.url().includes('attention=blocked')&&r.url().includes('offset=50'));
+  await panel.getByRole('button',{name:'Next work items'}).click();
+  await request;
+  await expect(panel.getByRole('button',{name:/Synthetic work 150/})).toBeVisible();
+  await expect(panel.getByRole('button',{name:'Next work items'})).toBeDisabled();
+  await panel.getByRole('button',{name:/Synthetic work 150/})).click();
+  await expect(panel.getByText('Prerequisites are incomplete.')).toBeVisible();
+  await expect(panel.getByRole('button',{name:'Confirm decision'})).toHaveCount(0);
+  await panel.getByRole('button',{name:'Apply work filters'}).click();
+  await expect(panel.getByRole('button',{name:/Synthetic work 200/})).toBeVisible();
+  await panel.getByRole('button',{name:'Reset work filters'}).click();
+  await expect(panel.getByLabel('Scope',{exact:true})).toHaveValue('mine');
+  await expect(panel.getByLabel('Work attention')).toHaveValue('');
+  await expect(panel.getByLabel('Search work titles')).toHaveValue('');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+});
