@@ -2209,3 +2209,36 @@ test('V34 milestone attention list drills into authorized onboarding plans',asyn
   await attention.getByLabel('Attention reason').selectOption('noTasks');
   await expect(attention.getByRole('button',{name:'Review onboarding for Synthetic completed'})).toBeVisible();
 });
+
+test('V35 personal verified payments use applied payroll period filters before paging',async({page})=>{
+  await page.setViewportSize({width:375,height:900});
+  await loginFixture(page,'employee');
+  const requests=[];
+  const all=Array.from({length:51},(_,i)=>({id:i+1,year:i===50?2026:2027,month:i===50?12:1,amount:'25000.09',currency:'INR',status:'Paid',payment_date:'2026-12-01',method:'BankTransfer'}));
+  await page.route('**/api/payroll/**',route=>{
+    const url=new URL(route.request().url()),path=url.pathname;
+    if(path.endsWith('/payroll/release-availability'))return route.fulfill({json:{disbursements:true}});
+    if(path.endsWith('/payroll/access'))return route.fulfill({json:{capabilities:[],own_employee_id:7}});
+    if(path.endsWith('/payslips'))return route.fulfill({json:[]});
+    if(path.endsWith('/disbursements/mine')){
+      const q=Object.fromEntries(url.searchParams);requests.push(q);
+      return route.fulfill({json:all.filter(r=>(!q.year||r.year===Number(q.year))&&(!q.month||r.month===Number(q.month))).slice(Number(q.offset),Number(q.offset)+Number(q.limit))});
+    }
+    throw Error('Unexpected employee payroll route '+path);
+  });
+  await page.goto(base+'/app/payroll');
+  const panel=page.getByRole('region',{name:'My Payments',exact:true});
+  await expect(panel.getByText('2027 / 01',{exact:true})).toHaveCount(50);
+  await panel.getByRole('button',{name:'Next personal payments'}).click();
+  await expect(panel.getByText('2026 / 12',{exact:true})).toBeVisible();
+  await panel.getByLabel('Payroll year').fill('2026');
+  await panel.getByLabel('Payroll month').selectOption('12');
+  await panel.getByRole('button',{name:'Filter payments'}).click();
+  await expect(panel.getByText('2026 / 12',{exact:true})).toBeVisible();
+  await expect(panel.getByRole('button',{name:'Previous personal payments'})).toBeDisabled();
+  expect(requests.some(r=>r.year==='2026'&&r.month==='12'&&r.offset==='0')).toBeTruthy();
+  await panel.getByRole('button',{name:'Clear payment filters'}).click();
+  await expect(panel.getByText('2027 / 01',{exact:true})).toHaveCount(50);
+  await expect(panel.getByRole('button',{name:'Next personal payments'})).toBeEnabled();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+});

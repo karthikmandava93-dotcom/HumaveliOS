@@ -10,18 +10,28 @@ import '../../styles/payroll.css';
 
 function MyPayments(){
   const [offset,setOffset]=useState(0),[revision,setRevision]=useState(0),[result,setResult]=useState(null);
-  const requestKey=JSON.stringify([offset,revision]);
+  const [year,setYear]=useState(''),[month,setMonth]=useState(''),[applied,setApplied]=useState({year:'',month:''});
+  const requestKey=JSON.stringify([offset,revision,applied]);
   const ready=result?.key===requestKey;
   const rows=ready?result.rows:[];
   useEffect(()=>{
     const c=new AbortController();
-    apiRequest('/payroll/disbursements/mine?offset='+offset+'&limit=50',{signal:c.signal}).then(data=>{
+    const query=new URLSearchParams({offset:String(offset),limit:'50'});
+    if(applied.year)query.set('year',applied.year);
+    if(applied.month)query.set('month',applied.month);
+    apiRequest('/payroll/disbursements/mine?'+query.toString(),{signal:c.signal}).then(data=>{
       if(!Array.isArray(data))throw Error('Payment records unavailable.');
       if(!c.signal.aborted)setResult({key:requestKey,rows:data});
     }).catch(e=>{if(!c.signal.aborted)setResult({key:requestKey,rows:[],error:e.message||'Payment records unavailable.'});});
     return()=>c.abort();
-  },[requestKey,offset]);
-  return <section className="surface-card payroll-panel" aria-label="My Payments"><div className="payroll-heading"><h2>My Payments</h2><button type="button" className="btn btn-secondary" disabled={!ready} onClick={()=>setRevision(v=>v+1)}>Refresh my payments</button></div><p>Your independently verified external salary payment records. Not a bank confirmation.</p>{!ready?<p role="status">Loading payments…</p>:result.error?<p role="alert">{result.error}</p>:<>{!rows.length?<p>No verified payments available.</p>:<ul className="payroll-list">{rows.map(row=><li key={row.id}><div><strong>{row.year} / {String(row.month).padStart(2,'0')}</strong><small>{row.currency} {row.amount} · {row.method}</small></div><div><strong>{row.status}</strong><small>Payment date: {row.payment_date}</small></div></li>)}</ul>}<div className="payroll-heading"><button type="button" className="btn btn-secondary" disabled={offset===0} onClick={()=>setOffset(v=>v-50)}>Previous personal payments</button><button type="button" className="btn btn-secondary" disabled={rows.length<50} onClick={()=>setOffset(v=>v+50)}>Next personal payments</button></div></>}</section>;
+  },[requestKey,offset,applied]);
+  return <section className="surface-card payroll-panel" aria-label="My Payments"><div className="payroll-heading"><h2>My Payments</h2><button type="button" className="btn btn-secondary" disabled={!ready} onClick={()=>setRevision(v=>v+1)}>Refresh my payments</button></div><p>Your independently verified external salary payment records. Not a bank confirmation.</p>
+    <form className="payroll-form" onSubmit={e=>{e.preventDefault();if(year&&(!/^\d{4}$/.test(year)||Number(year)<2000||Number(year)>2100))return;setOffset(0);setApplied({year,month});}}>
+      <label>Payroll year<input className="form-input" type="number" min="2000" max="2100" step="1" value={year} onChange={e=>setYear(e.target.value)} placeholder="All years"/></label>
+      <label>Payroll month<select className="form-select" value={month} onChange={e=>setMonth(e.target.value)}><option value="">All months</option>{Array.from({length:12},(_,i)=><option value={String(i+1)} key={i}>{new Intl.DateTimeFormat('en-IN',{month:'long',timeZone:'UTC'}).format(new Date(Date.UTC(2026,i,1)))}</option>)}</select></label>
+      <button className="btn btn-secondary" type="submit">Filter payments</button><button className="btn btn-secondary" type="button" onClick={()=>{setYear('');setMonth('');setOffset(0);setApplied({year:'',month:''});}}>Clear payment filters</button>
+    </form>
+    {!ready?<p role="status">Loading payments…</p>:result.error?<p role="alert">{result.error}</p>:<>{!rows.length?<p>{applied.year||applied.month?'No verified payments match these filters.':'No verified payments available.'}</p>:<ul className="payroll-list">{rows.map(row=><li key={row.id}><div><strong>{row.year} / {String(row.month).padStart(2,'0')}</strong><small>{row.currency} {row.amount} · {row.method}</small></div><div><strong>{row.status}</strong><small>Payment date: {row.payment_date}</small></div></li>)}</ul>}<div className="payroll-heading"><button type="button" className="btn btn-secondary" disabled={offset===0} onClick={()=>setOffset(v=>v-50)}>Previous personal payments</button><button type="button" className="btn btn-secondary" disabled={rows.length<50} onClick={()=>setOffset(v=>v+50)}>Next personal payments</button></div></>}</section>;
 }
 
 function UpcomingPayroll({employee}){

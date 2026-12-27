@@ -92,7 +92,9 @@ def access(request: Request, response: Response, db: Session=Depends(get_db)):
 
 @router.get("/mine")
 def my_payments(request: Request, response: Response, db: Session=Depends(get_db),
-                offset: int=Query(0, ge=0), limit: int=Query(50, ge=1, le=100)):
+                offset: int=Query(0, ge=0), limit: int=Query(50, ge=1, le=100),
+                year: int | None=Query(None, ge=2000, le=2100),
+                month: int | None=Query(None, ge=1, le=12)):
     private(response)
     user = identity(request, db)
     if user.role != "employee":
@@ -101,14 +103,18 @@ def my_payments(request: Request, response: Response, db: Session=Depends(get_db
     if employee_id is None:
         return []
     # Only independently verified, internally consistent paid evidence is published.
-    rows = db.query(PayrollDisbursement, PayrollEntry, PayrollFinalization, PayrollPeriod).join(
+    q = db.query(PayrollDisbursement, PayrollEntry, PayrollFinalization, PayrollPeriod).join(
         PayrollEntry, PayrollEntry.id == PayrollDisbursement.entry_id).join(
         PayrollFinalization, PayrollFinalization.id == PayrollDisbursement.finalization_id).join(
         PayrollPeriod, PayrollPeriod.id == PayrollFinalization.period_id).filter(
         PayrollEntry.employee_id == employee_id, PayrollEntry.run_id == PayrollFinalization.run_id,
         PayrollDisbursement.status == "Paid", PayrollDisbursement.active_slot == 1,
-        PayrollDisbursement.amount == PayrollEntry.net).order_by(
-        PayrollPeriod.year.desc(), PayrollPeriod.month.desc(), PayrollDisbursement.id.desc()).offset(offset).limit(limit).all()
+        PayrollDisbursement.amount == PayrollEntry.net)
+    if year is not None:
+        q = q.filter(PayrollPeriod.year == year)
+    if month is not None:
+        q = q.filter(PayrollPeriod.month == month)
+    rows = q.order_by(PayrollPeriod.year.desc(), PayrollPeriod.month.desc(), PayrollDisbursement.id.desc()).offset(offset).limit(limit).all()
     result = []
     for record, entry, seal, period in rows:
         validate_payment_evidence(db, seal.id, entry.id, record.amount)

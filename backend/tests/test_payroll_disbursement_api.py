@@ -226,4 +226,18 @@ def test_disbursement_api(tmp_path, monkeypatch):
     monkeypatch.setenv("HUMAVELIOS_RELEASE_DISBURSEMENTS","1")
     assert m.get("/payroll/release-availability").json()=={"disbursements":True}
     assert len(o.get(pay+"/mine").json())==1
+    # Verify another genuine payment for the same worker, with a distinct period.
+    with SessionLocal() as db:
+        owner_entry=db.query(PayrollEntry).filter_by(run_id=run2["id"],employee_id=emps["owner"]).one().id
+    owner_record=next(record for record in saved["records"] if record["entry_id"]==owner_entry)
+    post(c,pay+"/"+str(owner_record["id"])+"/decision",{"expected_version":1,"action":"Paid","payment_date":date.today().isoformat()},200)
+    assert [(r["year"],r["month"]) for r in o.get(pay+"/mine").json()]==[(2027,1),(2026,12)]
+    assert o.get(pay+"/mine?year=2026&month=12&limit=1").json()==personal.json()
+    assert o.get(pay+"/mine?year=2026&month=12&offset=1&limit=1").json()==[]
+    assert o.get(pay+"/mine?month=1").json()[0]["id"]==owner_record["id"]
+    assert o.get(pay+"/mine?year=2027&month=12").json()==[]
+    for q in ("year=1999","year=2101","month=0","month=13","month=bad"):
+        assert o.get(pay+"/mine?"+q).status_code==422
+    assert x.get(pay+"/mine?year=2027&month=1").json()==[]
+    assert m.get(pay+"/mine?year=2026").status_code==403
     for client in clients.values():client.close()
