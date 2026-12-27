@@ -2550,3 +2550,34 @@ test('V46 HR can resolve an ambiguous manager reference using a unique employee 
   await expect.poll(()=>saved?.manager).toBe('SYN-002');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
 });
+
+test('V47 onboarding task filters combine search status and milestone within the selected plan',async({page})=>{
+  await page.setViewportSize({width:375,height:900});
+  await loginFixture(page,'hr');
+  const rows=[onboardingFixture[0],{...onboardingFixture[0],id:2,employee_id:2,employee_name:'Synthetic second joiner',tasks:[{id:103,phase:'day_30',title:'Other plan task',category:'General',due_day:7,is_completed:false}]}];
+  await page.route('**/api/onboarding',route=>route.fulfill({json:rows}));
+  await page.route('**/api/employees/search',route=>route.fulfill({json:[]}));
+  await page.goto(base+'/app/onboarding');
+  await expect(page.getByText('2 of 2 tasks shown',{exact:true})).toBeVisible();
+  const search=page.getByLabel('Search onboarding tasks');
+  const status=page.getByLabel('Filter onboarding tasks');
+  const phase=page.getByLabel('Filter onboarding milestone');
+  await search.fill('orientation');
+  await expect(page.getByText('1 of 2 tasks shown',{exact:true})).toBeVisible();
+  await expect(page.getByText('Complete orientation',{exact:true})).toBeVisible();
+  await status.selectOption('pending');
+  await expect(page.getByText('0 of 2 tasks shown',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Clear task filters'}).click();
+  await expect(page.getByText('2 of 2 tasks shown',{exact:true})).toBeVisible();
+  await phase.selectOption('day_60');
+  await expect(page.getByText('1 of 2 tasks shown',{exact:true})).toBeVisible();
+  await expect(page.getByText('Review milestones',{exact:true})).toBeVisible();
+  await expect(page.getByText('Complete orientation',{exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'View onboarding for Synthetic second joiner'}).click();
+  await expect(search).toHaveValue('');
+  await expect(status).toHaveValue('all');
+  await expect(phase).toHaveValue('all');
+  await expect(page.getByText('1 of 1 tasks shown',{exact:true})).toBeVisible();
+  await expect(page.getByText('Other plan task',{exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+});

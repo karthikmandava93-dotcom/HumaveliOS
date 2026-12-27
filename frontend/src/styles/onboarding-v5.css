@@ -47,3 +47,7 @@
 .ob-loading{padding:16px}
 @container(max-width:850px){.ob-workbench{grid-template-columns:minmax(0,1fr)}.ob-queue{max-height:300px}.onboarding-v5 .ob-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container(max-width:460px){.ob-overview{grid-template-columns:minmax(0,1fr)}.ob-add-task{grid-template-columns:minmax(0,1fr)}.ob-task-heading .form-select{width:100%}.ob-summary,.ob-phase,.ob-overview,.ob-task-heading{margin-inline:10px}}
+
+.ob-task-filters{display:flex;flex-wrap:wrap;gap:8px;margin:0 16px;min-width:0}
+.ob-task-filters>*{flex:1 1 150px;min-width:0;max-width:100%}
+@container(max-width:460px){.ob-task-filters{margin-inline:10px}.ob-task-filters>*{flex-basis:100%}}

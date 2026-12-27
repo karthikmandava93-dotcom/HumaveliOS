@@ -2369,27 +2369,48 @@ def restore_goal(goal_id: int, request: Request, db: Session = Depends(get_db)):
 # ============================================================
 
 def calculate_plan_progress(plan: OnboardingPlan, db: Session) -> int:
-    """Calculate and update the completion progress for an onboarding plan."""
+    """Update progress within the caller's task transaction, without committing."""
+    db.flush()
     tasks = db.query(OnboardingTask).filter(OnboardingTask.plan_id == plan.id).all()
-    if not tasks:
+    completed_count = sum(1 for task in tasks if task.is_completed)
+    if not tasks or not completed_count:
         plan.progress = 0
         plan.status = "Not Started"
-        db.commit()
-        return 0
-
-    completed_count = sum(1 for t in tasks if t.is_completed)
-    progress_pct = int(round((completed_count / len(tasks)) * 100))
-    plan.progress = progress_pct
-
-    if progress_pct == 100:
+    elif completed_count == len(tasks):
+        plan.progress = 100
         plan.status = "Completed"
-    elif progress_pct > 0:
-        plan.status = "In Progress"
     else:
-        plan.status = "Not Started"
+        # Rounded values must never indicate completion if unfinished tasks remain.
+        plan.progress = max(1, min(99, int(round(completed_count / len(tasks) * 100))))
+        plan.status = "In Progress"
+    return plan.progress
 
-    db.commit()
-    return progress_pct
+
+def lock_onboarding_task(task_id: int, db: Session):
+    """Lock the parent plan before modifying any of its tasks on PostgreSQL."""
+    plan_id = db.query(OnboardingTask.plan_id).filter(OnboardingTask.id == task_id).scalar()
+    if plan_id is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    plan = db.query(OnboardingPlan).filter(OnboardingPlan.id == plan_id).with_for_update().first()
+    if not plan:
+        raise HTTPException(status_code=404, detail="Onboarding plan not found")
+    task = db.query(OnboardingTask).filter(
+        OnboardingTask.id == task_id, OnboardingTask.plan_id == plan.id
+    ).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return plan, task
+
+
+def record_onboarding_task_event(db: Session, request: Request, action: str, task_id: int, details: str):
+    """Task changes, progress and their audit event succeed or roll back together."""
+    state = getattr(request.state, "user", {}) or {}
+    db.add(AuditLog(
+        actor_user_id=int(state["sub"]) if state.get("sub") else None,
+        actor_email=state.get("email") or "unknown", actor_role=state.get("role"),
+        action=action, module="Onboarding", target_type="OnboardingTask",
+        target_id=str(task_id), details=details, result="allowed",
+    ))
 
 
 def build_ai_onboarding_plan_tasks(
@@ -3058,7 +3079,7 @@ def add_onboarding_task(
     if role not in {"admin", "hr", "manager"}:
         raise HTTPException(status_code=403, detail="Only admins, HR, and managers can add onboarding tasks")
 
-    plan = db.query(OnboardingPlan).filter(OnboardingPlan.employee_id == employee_id).first()
+    plan = db.query(OnboardingPlan).filter(OnboardingPlan.employee_id == employee_id).with_for_update().first()
     if not plan:
         raise HTTPException(status_code=404, detail="No onboarding plan found for this employee")
     ensure_manager_employee_access(request, plan.employee_id, db, allow_self=True)
@@ -3073,21 +3094,11 @@ def add_onboarding_task(
         is_completed=False,
     )
     db.add(task)
+    calculate_plan_progress(plan, db)
+    record_onboarding_task_event(db, request, "ONBOARDING_TASK_ADDED", task.id,
+                                 f"Added onboarding task #{task.id} to plan #{plan.id}")
     db.commit()
     db.refresh(task)
-
-    calculate_plan_progress(plan, db)
-
-    log_audit(
-        db,
-        request,
-        "ONBOARDING_TASK_ADDED",
-        "Onboarding",
-        target_type="OnboardingTask",
-        target_id=task.id,
-        details=f"Added task '{task.title}' to {payload.phase} for employee #{employee_id}",
-    )
-
     return task
 
 
@@ -3102,11 +3113,7 @@ def update_onboarding_task(
     db: Session = Depends(get_db),
 ):
     """Update task completion or details. Employees can check off their own tasks."""
-    task = db.query(OnboardingTask).filter(OnboardingTask.id == task_id).first()
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
-
-    plan = db.query(OnboardingPlan).filter(OnboardingPlan.id == task.plan_id).first()
+    plan, task = lock_onboarding_task(task_id, db)
     role = request.state.user.get("role")
 
     if role == "employee":
@@ -3118,7 +3125,7 @@ def update_onboarding_task(
             raise HTTPException(status_code=404, detail="Onboarding plan not found")
         ensure_manager_employee_access(request, plan.employee_id, db, allow_self=True)
 
-    if payload.is_completed is not None:
+    if payload.is_completed is not None and payload.is_completed != bool(task.is_completed):
         task.is_completed = payload.is_completed
         task.completed_at = datetime.utcnow() if payload.is_completed else None
 
@@ -3132,22 +3139,11 @@ def update_onboarding_task(
         if payload.due_day is not None:
             task.due_day = payload.due_day
 
+    calculate_plan_progress(plan, db)
+    record_onboarding_task_event(db, request, "ONBOARDING_TASK_UPDATED", task.id,
+                                 f"Updated task #{task.id} (Completed: {task.is_completed})")
     db.commit()
     db.refresh(task)
-
-    if plan:
-        calculate_plan_progress(plan, db)
-
-    log_audit(
-        db,
-        request,
-        "ONBOARDING_TASK_UPDATED",
-        "Onboarding",
-        target_type="OnboardingTask",
-        target_id=task.id,
-        details=f"Updated task #{task.id} (Completed: {task.is_completed})",
-    )
-
     return task
 
 
@@ -3162,19 +3158,14 @@ def delete_onboarding_task(
     if role not in {"admin", "hr", "manager"}:
         raise HTTPException(status_code=403, detail="Only admins, HR, and managers can delete onboarding tasks")
 
-    task = db.query(OnboardingTask).filter(OnboardingTask.id == task_id).first()
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
-
-    plan = db.query(OnboardingPlan).filter(OnboardingPlan.id == task.plan_id).first()
-    if plan and role == "manager":
+    plan, task = lock_onboarding_task(task_id, db)
+    if role == "manager":
         ensure_manager_employee_access(request, plan.employee_id, db, allow_self=True)
     db.delete(task)
+    calculate_plan_progress(plan, db)
+    record_onboarding_task_event(db, request, "ONBOARDING_TASK_DELETED", task_id,
+                                 f"Deleted task #{task_id} from plan #{plan.id}")
     db.commit()
-
-    if plan:
-        calculate_plan_progress(plan, db)
-
     return {"message": "Task deleted successfully", "task_id": task_id}
 
 
@@ -3189,7 +3180,7 @@ def delete_onboarding_plan(
     if role not in {"admin", "hr"}:
         raise HTTPException(status_code=403, detail="Only admins and HR can delete onboarding plans")
 
-    plan = db.query(OnboardingPlan).filter(OnboardingPlan.id == plan_id).first()
+    plan = db.query(OnboardingPlan).filter(OnboardingPlan.id == plan_id).with_for_update().first()
     if not plan:
         raise HTTPException(status_code=404, detail="Onboarding plan not found")
 
