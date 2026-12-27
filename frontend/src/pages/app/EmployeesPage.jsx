@@ -5,6 +5,7 @@ import '../../styles/employees-360.css';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { ReportingLineReview } from './ReportingLineReview';
+import { managerReferenceReview } from '../../lib/reportingLines';
 import { SkillsInventory } from './SkillsInventory';
 import { EmployeeRecordReview } from './EmployeeRecordReview';
 
@@ -91,6 +92,7 @@ export function EmployeesPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(EMPTY_EMP);
+  const managerReference = useMemo(()=>modalOpen&&canEdit?managerReferenceReview(employees,form.manager,editingId):null,[modalOpen,canEdit,employees,form.manager,editingId]);
   const [saving, setSaving] = useState(false);
 
   const [lifecycleEmp, setLifecycleEmp] = useState(null);
@@ -361,8 +363,14 @@ export function EmployeesPage() {
                   </select>
                 </div>
                 <div className="form-field">
-                  <label className="form-label">Manager</label>
-                  <input className="form-input" value={form.manager} onChange={(e) => setForm({ ...form, manager: e.target.value })} />
+                  <label className="form-label" htmlFor="employee-manager-reference">Manager</label>
+                  <input id="employee-manager-reference" className="form-input" value={form.manager} onChange={(e) => setForm({ ...form, manager: e.target.value })} />
+                  <small>Enter a recorded employee ID, name or work email. Prefer a unique employee ID.</small>
+                  {managerReference?.state==='ambiguous'&&<small role="status">Multiple directory matches. Choose a unique employee ID to resolve the reporting reference.</small>}
+                  {managerReference?.state==='inactive'&&<small role="status">This reference matches an inactive employee.</small>}
+                  {managerReference?.state==='self'&&<small role="status">This employee cannot report to their own profile.</small>}
+                  {managerReference?.state==='unresolved'&&<small>No exact directory match. Verify an external manager account email before saving.</small>}
+                  {managerReference?.suggestions.length>0&&<label className="form-field">Choose a directory reference<select className="form-select" style={{minWidth:0,width:'100%'}} value="" onChange={e=>{if(e.target.value)setForm(previous=>({...previous,manager:e.target.value}));}}><option value="">Select employee ID</option>{managerReference.suggestions.map(employee=><option key={employee.id} value={employee.employee_id}>{employee.full_name} · {employee.employee_id}</option>)}</select>{managerReference.count>10&&<small>Showing 10 matches. Refine the manager search.</small>}</label>}
                 </div>
               </div>
               <div className="form-grid-2">

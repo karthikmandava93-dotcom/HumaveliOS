@@ -60,3 +60,26 @@ export function reportingLineReview(employees) {
   for (const row of rows) counts[row.state]++;
   return {rows, counts};
 }
+
+/** Suggestions are based only on the already-authorized directory. They do not grant access. */
+export function managerReferenceReview(employees, value, selfId) {
+  const term = normalize(value);
+  if (!term) return {state:'missing', suggestions:[], count:0};
+  const keys = new Map();
+  const aliases = employee => new Set([employee.employee_id, employee.email, employee.full_name].map(normalize).filter(Boolean));
+  for (const employee of employees) {
+    for (const alias of aliases(employee)) {
+      if (!keys.has(alias)) keys.set(alias, new Set());
+      keys.get(alias).add(employee.id);
+    }
+  }
+  const ids = keys.get(term) || new Set();
+  const match = ids.size === 1 ? employees.find(employee => ids.has(employee.id)) : null;
+  const state = ids.size > 1 ? 'ambiguous' : !match ? 'unresolved'
+    : match.id === selfId ? 'self' : match.is_active !== true ? 'inactive' : 'linked';
+  const suggestions = employees.filter(employee => employee.id !== selfId && employee.is_active === true
+    && normalize(employee.employee_id) && keys.get(normalize(employee.employee_id))?.size === 1
+    && [...aliases(employee)].some(alias => alias.includes(term)))
+    .sort((a,b)=>String(a.full_name).localeCompare(String(b.full_name))||String(a.employee_id).localeCompare(String(b.employee_id)));
+  return {state,suggestions:suggestions.slice(0,10),count:suggestions.length};
+}

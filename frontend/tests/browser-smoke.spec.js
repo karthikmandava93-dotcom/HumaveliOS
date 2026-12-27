@@ -2524,3 +2524,29 @@ test('V44 audit log pagination and applied filters are server scoped with retry'
   await expect(panel.getByText('Events 1–100 · page 1',{exact:true})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
 });
+
+test('V46 HR can resolve an ambiguous manager reference using a unique employee ID',async({page})=>{
+  await page.setViewportSize({width:375,height:900});
+  await loginFixture(page,'hr');
+  const rows=employeeFixture.slice(0,4).map((row,index)=>({...row,full_name:['Synthetic report','Duplicate manager','Duplicate manager','Duplicate manager'][index],is_active:index!==3,manager:index===0?'Duplicate manager':''}));
+  let saved=null;
+  await page.route('**/api/employees/search',route=>route.fulfill({json:rows}));
+  await page.route('**/api/employees/1',route=>{
+    if(route.request().method()==='PUT'){saved=route.request().postDataJSON();rows[0]={...rows[0],...saved};return route.fulfill({json:rows[0]});}
+    return route.fulfill({json:rows[0]});
+  });
+  await page.goto(base+'/app/employees');
+  await page.getByRole('button',{name:'View profile for Synthetic report (SYN-001)'}).click();
+  await page.getByRole('button',{name:'Edit employee',exact:true}).click();
+  const manager=page.getByLabel('Manager',{exact:true});
+  await expect(manager).toHaveValue('Duplicate manager');
+  await expect(page.getByText('Multiple directory matches. Choose a unique employee ID to resolve the reporting reference.')).toBeVisible();
+  const choices=page.getByLabel('Choose a directory reference');
+  await expect(choices.locator('option')).toHaveCount(3);
+  await choices.selectOption('SYN-002');
+  await expect(manager).toHaveValue('SYN-002');
+  await expect(page.getByText('Multiple directory matches. Choose a unique employee ID to resolve the reporting reference.')).toHaveCount(0);
+  await page.getByRole('button',{name:'Save Employee',exact:true}).click();
+  await expect.poll(()=>saved?.manager).toBe('SYN-002');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+});

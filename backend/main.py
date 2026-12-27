@@ -1204,26 +1204,35 @@ def get_manager_scope(request: Request, db: Session) -> dict:
     if cached is not None and cached[0] == key and cached[1] is db:
         return cached[2]
     user_email = str(state_user.get("email", "")).strip().lower()
-    own_id = get_linked_employee_id(request, db)
-    own_emp = db.query(Employee).filter(Employee.id == own_id).first() if own_id else None
+    own_emp = resolve_employee_profile(request, db)
 
-    match_keys = {k for k in [user_email] if k}
-    if own_emp:
-        if own_emp.full_name and own_emp.full_name.strip():
-            match_keys.add(own_emp.full_name.strip().lower())
-        if own_emp.email and own_emp.email.strip():
-            match_keys.add(own_emp.email.strip().lower())
-        if own_emp.employee_id and own_emp.employee_id.strip():
-            match_keys.add(own_emp.employee_id.strip().lower())
+    def aliases(employee):
+        return {value.strip().lower() for value in
+                (employee.employee_id, employee.email, employee.full_name)
+                if value and value.strip()}
 
-    direct_reports = []
-    if match_keys:
-        for emp in db.query(Employee).all():
-            if own_emp and emp.id == own_emp.id:
-                continue
-            mgr_val = (emp.manager or "").strip().lower()
-            if mgr_val and mgr_val in match_keys:
-                direct_reports.append(emp)
+    # Match the directory review's exact, unique identity rules. Do not grant
+    # access through ambiguous display names or another employee's aliases.
+    # Account-email assignments without any employee record remain supported.
+    candidates = aliases(own_emp) if own_emp else set()
+    if user_email:
+        candidates.add(user_email)
+    employees = db.query(Employee).filter(Employee.deleted_at.is_(None)).all() if candidates else []
+    owners = {alias: set() for alias in candidates}
+    for employee in employees:
+        for alias in candidates.intersection(aliases(employee)):
+            owners[alias].add(employee.id)
+
+    match_keys = {
+        alias for alias, ids in owners.items()
+        if (own_emp is not None and ids == {own_emp.id})
+        or (alias == user_email and not ids)
+    }
+    direct_reports = [
+        employee for employee in employees
+        if (own_emp is None or employee.id != own_emp.id)
+        and (employee.manager or "").strip().lower() in match_keys
+    ]
 
     direct_report_ids = {emp.id for emp in direct_reports}
     allowed_ids = set(direct_report_ids)

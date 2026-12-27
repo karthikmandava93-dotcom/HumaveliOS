@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {reportingLineReview} from '../src/lib/reportingLines.js';
+import {reportingLineReview,managerReferenceReview} from '../src/lib/reportingLines.js';
 const employee=(id,name,manager='',active=true)=>({id,employee_id:'E'+id,full_name:name,email:'e'+id+'@example.com',manager,is_active:active});
 test('V22 exact manager resolution distinguishes blank, unknown, duplicate, inactive and self references',()=>{
   const rows=[employee(1,'Lead'),employee(2,'Report',' e1@EXAMPLE.com '),employee(3,'Missing','Unknown'),employee(4,'Duplicate'),employee(5,'Duplicate'),employee(6,'Ambiguous','Duplicate'),employee(7,'Former','',false),employee(8,'Inactive link','E7'),employee(9,'Own','E9'),employee(10,'Self downstream','E9')];
@@ -27,4 +27,16 @@ test('V22 large chains avoid recursion and do not infer missing manager identiti
   assert.equal(data.counts.unresolved,1);
   assert.equal(data.counts.cycle,0);
   assert.equal(reportingLineReview([]).rows.length,0);
+});
+
+test('V46 manager suggestions use uniquely identifiable active employee IDs',()=>{
+  const rows=[employee(1,'Duplicate'),employee(2,'Duplicate'),employee(3,'Duplicate','',false),employee(4,'E1')];
+  const result=managerReferenceReview(rows,'Duplicate',null);
+  assert.equal(result.state,'ambiguous');
+  assert.deepEqual(result.suggestions.map(row=>row.employee_id),['E2']);
+  assert.equal(managerReferenceReview(rows,'E2',2).state,'self');
+  assert.equal(managerReferenceReview(rows,'E2',2).suggestions.length,0);
+  assert.equal(managerReferenceReview(rows,'E3',null).state,'inactive');
+  assert.equal(managerReferenceReview(rows,'external@example.com',null).state,'unresolved');
+  assert.equal(rows[0].manager,'');
 });
