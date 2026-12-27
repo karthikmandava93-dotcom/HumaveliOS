@@ -1896,7 +1896,7 @@ test('V24 work attention filters preserve applied scope and pagination',async({p
   await request;
   await expect(panel.getByRole('button',{name:/Synthetic work 150/})).toBeVisible();
   await expect(panel.getByRole('button',{name:'Next work items'})).toBeDisabled();
-  await panel.getByRole('button',{name:/Synthetic work 150/})).click();
+  await panel.getByRole('button',{name:/Synthetic work 150/}).click();
   await expect(panel.getByText('Prerequisites are incomplete.')).toBeVisible();
   await expect(panel.getByRole('button',{name:'Confirm decision'})).toHaveCount(0);
   await panel.getByRole('button',{name:'Apply work filters'}).click();
