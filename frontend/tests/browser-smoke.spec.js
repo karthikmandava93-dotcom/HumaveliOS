@@ -2316,3 +2316,29 @@ test('V38 recruitment CSV preview rejects malformed files and shows ignored colu
   await expect(modal).toHaveCount(0);
   expect(posts).toBe(0);
 });
+
+test('HR Action Centre combines queue, search and department filters', async ({page}) => {
+  await loginFixture(page,'hr');
+  await page.route('**/api/people-friction/action-centre', route=>route.fulfill({json:{
+    as_of:'2026-12-12',summary:{active:3,unassigned:1,overdue:1,due_soon:1,escalations:1},briefing:['Synthetic briefing'],
+    actions:[
+      {id:'goal:1',title:'Review induction',department:'Operations',action:{status:'open'},deadline:'unscheduled'},
+      {id:'goal:2',title:'Review payroll',department:'Finance',action:{status:'open',owner:'Synthetic coordinator'},deadline:'overdue'},
+      {id:'goal:3',title:'Review roster',department:'Operations',action:{status:'open',owner:'Synthetic coordinator'},deadline:'due_soon'}
+    ]
+  }}));
+  await page.goto(base+'/app/action-centre');
+  await expect(page.getByText('3 of 3 active actions')).toBeVisible();
+  await page.getByLabel('Department',{exact:true}).selectOption('Operations');
+  await expect(page.getByText('2 of 3 active actions')).toBeVisible();
+  await page.getByLabel('Action queue').selectOption('unscheduled');
+  await expect(page.getByText('1 of 3 active actions')).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Review induction'})).toBeVisible();
+  await page.getByLabel('Search actions').fill('payroll');
+  await expect(page.getByText('0 of 3 active actions')).toBeVisible();
+  await page.getByRole('button',{name:'Clear action filters'}).click();
+  await page.getByLabel('Search actions').fill('synthetic coordinator');
+  await expect(page.getByText('2 of 3 active actions')).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Review payroll'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Review roster'})).toBeVisible();
+});
