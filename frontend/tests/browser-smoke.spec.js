@@ -1799,9 +1799,13 @@ test('V22 reporting review identifies ambiguous and circular lines and keeps man
   await expect(results.getByRole('row')).toHaveCount(2);
   await expect(results.getByText('2 possible matches')).toBeVisible();
   await results.getByRole('button',{name:'Review profile for Synthetic Uncertain (SYN-005)'}).click();
-  await expect(page.getByRole('dialog',{name:'Synthetic Uncertain'})).toBeVisible();
+  const profile=page.getByRole('dialog',{name:'Synthetic Uncertain'});
+  await expect(profile).toBeVisible();
   await page.keyboard.press('Escape');
-  await panel.getByLabel('Search reporting lines').fill('no match');
+  await expect(profile).toBeHidden();
+  const search=panel.getByLabel('Search reporting lines');
+  await search.fill('no match');
+  await expect(search).toHaveValue('no match');
   await expect(panel.getByText('No reporting lines match these filters.')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
   await loginFixture(page,'manager');
