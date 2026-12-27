@@ -2201,7 +2201,7 @@ test('V34 milestone attention list drills into authorized onboarding plans',asyn
   await expect(attention.getByRole('button',{name:'Review onboarding for Synthetic overdue'})).toBeVisible();
   await expect(attention.getByRole('button',{name:'Review onboarding for Synthetic completed'})).toHaveCount(0);
   await attention.getByRole('button',{name:'Review onboarding for Synthetic overdue'}).click();
-  await expect(page.getByRole('button',{name:'View onboarding for Synthetic overdue'})).toHaveAttribute('aria-pressed','true');
+  await expect(page.getByRole('button',{name:'View onboarding for Synthetic overdue',exact:true})).toHaveAttribute('aria-pressed','true');
   await expect(page.getByText('Pending phase task',{exact:true})).toBeVisible();
   await panel.getByLabel('Plan creation cohort').selectOption('2026-01');
   await expect(attention.getByText('No plans match this milestone reason.')).toBeVisible();
