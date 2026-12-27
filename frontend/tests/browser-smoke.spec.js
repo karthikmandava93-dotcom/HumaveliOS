@@ -2669,3 +2669,55 @@ test('V49 attendance history exact continuation and filter reset',async({page})=
   await expect(history.locator('.status-pill')).toHaveCount(50);
   await expect(history.getByRole('button',{name:'Previous attendance'})).toBeDisabled();
 });
+
+test('V50 payroll period filters preserve authorized totals and scope',async({page})=>{
+  await loginFixture(page,'hr');
+  await page.route('**/api/payroll/**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/payroll/access'))return route.fulfill({json:{capabilities:['period.read'],own_employee_id:null}});
+    if(path.endsWith('/payroll/periods'))return route.fulfill({json:[{id:1,year:2026,month:12,currency:'INR',status:'Open',version:1},{id:2,year:2026,month:11,currency:'INR',status:'Locked',version:1},{id:3,year:2025,month:12,currency:'INR',status:'Locked',version:1}]});
+    if(path.endsWith('/payroll/release-availability'))return route.fulfill({json:{disbursements:false}});
+    return route.fulfill({json:[]});
+  });
+  await page.setViewportSize({width:375,height:900});
+  await page.goto(base+'/app/payroll');
+  await expect(page.getByText('Showing 3 of 3 listed periods.')).toBeVisible();
+  await page.getByLabel('Period year',{exact:true}).selectOption('2026');
+  await page.getByLabel('Period status',{exact:true}).selectOption('Locked');
+  await expect(page.getByText('Showing 1 of 3 listed periods.')).toBeVisible();
+  await expect(page.getByText('2026 / 11',{exact:true})).toBeVisible();
+  await expect(page.getByText('2026 / 12',{exact:true})).toHaveCount(0);
+  await expect(page.getByText('2025 / 12',{exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'Clear period filters'}).click();
+  await expect(page.getByText('Showing 3 of 3 listed periods.')).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+});
+test('V50 payroll refresh fails closed after release or access becomes unavailable',async({page})=>{
+  await loginFixture(page,'hr');
+  let phase=0,accessRequests=0;
+  await page.route('**/api/payroll/**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/payroll/access'))return phase===2?route.fulfill({status:403,json:{detail:'Synthetic payroll access denied'}}):route.fulfill({json:{capabilities:[],own_employee_id:null}});
+    if(path.endsWith('/payroll/release-availability'))return phase===1?route.fulfill({status:503,json:{detail:'Synthetic availability outage'}}):route.fulfill({json:{disbursements:true}});
+    if(path.endsWith('/disbursements/access')){accessRequests++;return route.fulfill({json:{capabilities:[]}});}
+    if(path.includes('/disbursements/'))throw Error('Unexpected payment request');
+    return route.fulfill({json:[]});
+  });
+  await page.goto(base+'/app/payroll');
+  await expect.poll(()=>accessRequests).toBe(1);
+  await expect(page.getByText(/External payment evidence is available only/)).toBeVisible();
+  phase=1;
+  await page.getByRole('button',{name:'Refresh',exact:true}).click();
+  await expect(page.getByText(/Payment feature availability could not be confirmed/)).toBeVisible();
+  await expect(page.getByText('Availability unknown',{exact:true})).toHaveCount(2);
+  expect(accessRequests).toBe(1);
+  phase=0;
+  await page.getByRole('button',{name:'Refresh',exact:true}).click();
+  await expect.poll(()=>accessRequests).toBe(2);
+  phase=2;
+  await page.getByRole('button',{name:'Refresh',exact:true}).click();
+  await expect(page.getByText('Synthetic payroll access denied',{exact:true})).toBeVisible();
+  await expect(page.getByText(/Payment feature availability could not be confirmed/)).toBeVisible();
+  await expect(page.getByRole('region',{name:'Disbursement Centre'})).toHaveCount(0);
+  expect(accessRequests).toBe(2);
+});
