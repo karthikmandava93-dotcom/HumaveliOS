@@ -1878,6 +1878,17 @@ def goal_alignment(request: Request, cycle: Optional[str] = None, db: Session = 
             "key_results": [{"id": k.id, "objective_id": k.objective_id, "goal_id": k.goal_id, "goal_title": visible[k.goal_id].title, "metric": k.metric, "target": k.target, "actual": k.actual, "updated_at": k.updated_at} for k in results]}
 
 
+def record_performance_event(db: Session, request: Request, action: str, module: str, *, target_type: str, target_id: int, details: str | None = None):
+    """Persist goal/alignment changes and their audit trail in one transaction."""
+    state = getattr(request.state, "user", {}) or {}
+    db.add(AuditLog(
+        actor_user_id=int(state["sub"]) if state.get("sub") else None,
+        actor_email=state.get("email") or "unknown", actor_role=state.get("role"),
+        action=action, module=module, target_type=target_type, target_id=str(target_id),
+        details=details, result="allowed",
+    ))
+
+
 @app.post("/goals/alignment/objectives", status_code=201)
 def create_objective(data: ObjectiveCreate, request: Request, db: Session = Depends(get_db)):
     if request.state.user.get("role") not in {"admin", "hr"}:
@@ -1890,9 +1901,9 @@ def create_objective(data: ObjectiveCreate, request: Request, db: Session = Depe
             raise HTTPException(status_code=400, detail="Department objective requires a root objective in the same cycle")
     obj = PerformanceObjective(title=data.title.strip(), cycle=data.cycle.strip(), department=data.department, parent_id=data.parent_id)
     db.add(obj)
+    db.flush()
+    record_performance_event(db, request, "OBJECTIVE_CREATED", "Performance & Goals", target_type="PerformanceObjective", target_id=obj.id)
     db.commit()
-    db.refresh(obj)
-    log_audit(db, request, "OBJECTIVE_CREATED", "Performance & Goals", target_type="PerformanceObjective", target_id=obj.id)
     return {"id": obj.id, "title": obj.title}
 
 
@@ -1911,9 +1922,9 @@ def create_key_result(data: KeyResultCreate, request: Request, db: Session = Dep
         raise HTTPException(status_code=409, detail="Goal already aligned")
     kr = PerformanceKeyResult(**data.model_dump())
     db.add(kr)
+    db.flush()
+    record_performance_event(db, request, "KEY_RESULT_CREATED", "Performance & Goals", target_type="PerformanceKeyResult", target_id=kr.id)
     db.commit()
-    db.refresh(kr)
-    log_audit(db, request, "KEY_RESULT_CREATED", "Performance & Goals", target_type="PerformanceKeyResult", target_id=kr.id)
     return {"id": kr.id}
 
 
@@ -1930,9 +1941,9 @@ def update_key_result(key_id: int, data: KeyResultProgress, request: Request, db
     if kr.updated_at != data.expected_updated_at:
         raise HTTPException(status_code=409, detail="Key result changed; refresh")
     kr.actual = data.actual
+    db.flush()
+    record_performance_event(db, request, "KEY_RESULT_UPDATED", "Performance & Goals", target_type="PerformanceKeyResult", target_id=kr.id)
     db.commit()
-    db.refresh(kr)
-    log_audit(db, request, "KEY_RESULT_UPDATED", "Performance & Goals", target_type="PerformanceKeyResult", target_id=kr.id)
     return {"id": kr.id, "actual": kr.actual, "updated_at": kr.updated_at}
 
 
@@ -2054,10 +2065,9 @@ def create_goal(
     )
 
     db.add(goal)
-    db.commit()
-    db.refresh(goal)
+    db.flush()
 
-    log_audit(
+    record_performance_event(
         db,
         request,
         "GOAL_CREATED",
@@ -2069,6 +2079,7 @@ def create_goal(
             f"{employee.id}"
         ),
     )
+    db.commit()
 
     return serialize_goal(goal, db)
 
@@ -2195,10 +2206,9 @@ def update_goal(
         priority=goal.priority,
     )
 
-    db.commit()
-    db.refresh(goal)
+    db.flush()
 
-    log_audit(
+    record_performance_event(
         db,
         request,
         "GOAL_UPDATED",
@@ -2214,6 +2224,7 @@ def update_goal(
             )
         ),
     )
+    db.commit()
 
     return serialize_goal(goal, db)
 
@@ -2257,10 +2268,9 @@ def update_goal_status(
         priority=goal.priority,
     )
 
-    db.commit()
-    db.refresh(goal)
+    db.flush()
 
-    log_audit(
+    record_performance_event(
         db,
         request,
         "GOAL_STATUS_UPDATED",
@@ -2277,6 +2287,7 @@ def update_goal_status(
             }
         ),
     )
+    db.commit()
 
     return serialize_goal(goal, db)
 
@@ -2330,9 +2341,9 @@ def delete_goal(
     deleted_employee_id = goal.employee_id
 
     goal.deleted_at = datetime.utcnow()
-    db.commit()
+    db.flush()
 
-    log_audit(
+    record_performance_event(
         db,
         request,
         "GOAL_ARCHIVED",
@@ -2344,6 +2355,7 @@ def delete_goal(
             f"for employee {deleted_employee_id}"
         ),
     )
+    db.commit()
 
     return {
         "message": "Performance goal archived successfully",
@@ -2359,9 +2371,9 @@ def restore_goal(goal_id: int, request: Request, db: Session = Depends(get_db)):
     goal = get_goal_or_404(goal_id, db, archived=True, lock=True)
     ensure_manager_employee_access(request, goal.employee_id, db, allow_self=True)
     goal.deleted_at = None
+    db.flush()
+    record_performance_event(db, request, "GOAL_RESTORED", "Performance & Goals", target_type="PerformanceGoal", target_id=goal.id)
     db.commit()
-    db.refresh(goal)
-    log_audit(db, request, "GOAL_RESTORED", "Performance & Goals", target_type="PerformanceGoal", target_id=goal.id)
     return serialize_goal(goal, db)
 
 
