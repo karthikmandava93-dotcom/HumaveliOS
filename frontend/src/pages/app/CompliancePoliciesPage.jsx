@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import '../../styles/hr-operations.css';
@@ -9,7 +9,7 @@ const today=()=>new Date().toISOString().slice(0,10);
 const blank=()=>({code:'',title:'',category:'',body:'',due_date:today()});
 const utc=value=>value?new Date(value).toISOString().slice(0,16).replace('T',' ')+' UTC':'—';
 function Panel({title,children}){return <section className="surface-card hr-ops-panel" aria-label={title}><h2>{title}</h2>{children}</section>;}
-function Pager({label,offset,count,size,onChange,disabled}){return <div className="hr-ops-actions" aria-label={label+' pagination'}><button type="button" className="btn btn-secondary" disabled={disabled||offset===0} onClick={()=>onChange(Math.max(0,offset-size))}>Previous {label}</button><span>Page {Math.floor(offset/size)+1}</span><button type="button" className="btn btn-secondary" disabled={disabled||count<size} onClick={()=>onChange(offset+size)}>Next {label}</button></div>;}
+function Pager({label,offset,count,size,onChange,disabled}){return <div className="hr-ops-actions" aria-label={label+' pagination'}><button type="button" className="btn btn-secondary" disabled={disabled||offset===0} onClick={()=>onChange(Math.max(0,offset-size))}>Previous {label}</button><span>Page {Math.floor(offset/size)+1}</span><button type="button" className="btn btn-secondary" disabled={disabled||count<=size} onClick={()=>onChange(offset+size)}>Next {label}</button></div>;}
 
 function Workspace({role}){
   const [tab,setTab]=useState('Policies');
@@ -28,6 +28,7 @@ function Workspace({role}){
   const [draft,setDraft]=useState(blank);
   const [confirmed,setConfirmed]=useState(false);
   const [saving,setSaving]=useState(false);
+  const mutationInFlight=useRef(false);
   const [notice,setNotice]=useState('');
   const [error,setError]=useState('');
   const key=JSON.stringify([role,offset,revision,policyStatus,policyCode]);
@@ -41,12 +42,12 @@ function Workspace({role}){
     const signal=controller.signal;
     async function load(){
       try{
-        const params=new URLSearchParams({limit:String(SIZE),offset:String(offset)});
+        const params=new URLSearchParams({limit:String(SIZE+1),offset:String(offset)});
         if(policyStatus)params.set('status',policyStatus);
         if(policyCode)params.set('code',policyCode);
         const [access,policies,summary]=await Promise.all([apiRequest(BASE+'/access',{signal}),apiRequest(BASE+'/policies?'+params.toString(),{signal}),apiRequest(BASE+'/summary',{signal}).catch(()=>null)]);
         if(access?.role!==role||!Array.isArray(policies))throw Error('Unable to verify policy access.');
-        if(!signal.aborted)setResult({key,data:{access,policies,summary}});
+        if(!signal.aborted)setResult({key,data:{access,policies:policies.slice(0,SIZE),policyCount:policies.length,summary}});
       }catch(e){if(!signal.aborted)setResult({key,error:e.message||'Unable to load policies.'});}
     }
     load();return()=>controller.abort();
@@ -55,22 +56,23 @@ function Workspace({role}){
   useEffect(()=>{
     if(!coverageAllowed)return;
     const controller=new AbortController();
-    const query=new URLSearchParams({limit:'50',offset:String(coverageOffset)});
+    const query=new URLSearchParams({limit:'51',offset:String(coverageOffset)});
     if(receiptStatus!=='all')query.set('receipt_status',receiptStatus);
     if(employeeFilter)query.set('employee_code',employeeFilter);
     apiRequest(BASE+'/policies/'+selected+'/coverage?'+query.toString(),{signal:controller.signal}).then(data=>{
-      if(!controller.signal.aborted)setCoverage({key:coverageKey,data});
+      if(!Array.isArray(data?.records))throw Error('Unable to verify acknowledgement tracking.');
+      if(!controller.signal.aborted)setCoverage({key:coverageKey,data:{...data,recordCount:data.records.length,records:data.records.slice(0,50)}});
     }).catch(e=>{if(!controller.signal.aborted)setCoverage({key:coverageKey,error:e.message||'Unable to load acknowledgements.'});});
     return()=>controller.abort();
   },[coverageAllowed,coverageKey,selected,coverageOffset,receiptStatus,employeeFilter]);
   function open(id){setSelected(id);setConfirmed(false);setCoverageOffset(0);setReceiptStatus('all');setEmployeeCode('');setEmployeeFilter('');}
-  function refresh(){setRevision(v=>v+1);}
+  function refresh(){setConfirmed(false);setRevision(v=>v+1);}
   async function mutate(path,method,body,message,onDone){
-    if(saving)return;
-    setSaving(true);setError('');setNotice('');
+    if(mutationInFlight.current)return;
+    mutationInFlight.current=true;setSaving(true);setError('');setNotice('');
     try{await apiRequest(BASE+path,{method,body});onDone?.();setNotice(message);refresh();}
     catch(e){setError(e.message||'Policy operation failed.');refresh();}
-    finally{setSaving(false);}
+    finally{mutationInFlight.current=false;setSaving(false);}
   }
   function transition(action){
     if(!policy||!hr)return;
@@ -95,7 +97,7 @@ function Workspace({role}){
             <div className="hr-ops-actions"><button type="submit" className="btn btn-secondary" disabled={saving}>Find policies</button><button type="button" className="btn btn-secondary" disabled={saving} onClick={()=>{setPolicyStatus('');setPolicyCode('');setPolicyCodeInput('');setOffset(0);open(null);}}>Clear policy filters</button></div>
           </form>}
           {!data.policies.length?<div className="app-empty-state"><strong>{policyStatus||policyCode?'No visible policies match these filters.':hr?'No policies yet.':'No policies available.'}</strong><p>{policyStatus||policyCode?'Clear the filters to view your authorized revisions.':hr?'Create an HR-approved draft, publish it when reviewed, and track employee acknowledgements.':'Published policies and your previously acknowledged revisions will appear here.'}</p>{hr&&!policyStatus&&!policyCode&&<button type="button" className="btn btn-primary" onClick={()=>setTab('Create policy')}>Create first policy</button>}</div>:data.policies.map(p=><article className="hr-ops-row" key={p.id}><span><strong>{p.title}</strong><small>{p.category} · {p.code} · Revision {p.revision}</small><small>Due {p.due_date} · {p.status}{p.acknowledged_at?' · Acknowledged':p.status==='Published'&&p.due_date<today()?' · Past deadline':''}</small></span><button type="button" className="btn btn-secondary" disabled={saving} aria-label={'Open '+p.title+' revision '+p.revision} onClick={()=>open(p.id)}>Open</button></article>)}
-          {(data.policies.length>=SIZE||offset>0)&&<Pager label="policies" offset={offset} count={data.policies.length} size={SIZE} disabled={disabled} onChange={v=>{setOffset(v);open(null);}}/>}
+          {(data.policyCount>SIZE||offset>0)&&<Pager label="policies" offset={offset} count={data.policyCount} size={SIZE} disabled={disabled} onChange={v=>{setOffset(v);open(null);}}/>}
         </Panel>
         {policy&&<Panel title="Policy details">
           <h3>{policy.title}</h3><p>{policy.code} · Revision {policy.revision} · {policy.status} · Due {policy.due_date}</p>
@@ -105,15 +107,15 @@ function Workspace({role}){
         </Panel>}
         {coverageAllowed&&<Panel title="Acknowledgement tracking">
           <form className="hr-ops-form" onSubmit={e=>{e.preventDefault();setCoverageOffset(0);setEmployeeFilter(employeeCode.trim());}}>
-            <label>Receipt status<select className="form-input" value={receiptStatus} onChange={e=>{setCoverageOffset(0);setReceiptStatus(e.target.value);}}><option value="all">All receipts</option><option value="acknowledged">Acknowledged</option>{policy.status==='Published'&&<><option value="pending">Pending</option><option value="overdue">Overdue</option></>}</select></label>
+            <label>Receipt status<select className="form-input" value={receiptStatus} onChange={e=>{setCoverageOffset(0);setReceiptStatus(e.target.value);}}><option value="all">All receipts</option><option value="acknowledged">Acknowledged</option><option value="on_time">Acknowledged on time</option><option value="late">Acknowledged late</option>{policy.status==='Published'&&<><option value="pending">Pending</option><option value="overdue">Overdue</option></>}</select></label>
             <label>Employee code<input className="form-input" value={employeeCode} maxLength={100} onChange={e=>setEmployeeCode(e.target.value)} placeholder="Exact employee code"/></label>
             <div className="hr-ops-actions"><button className="btn btn-secondary" type="submit">Find employee</button><button className="btn btn-secondary" type="button" onClick={()=>{setReceiptStatus('all');setEmployeeCode('');setEmployeeFilter('');setCoverageOffset(0);}}>Clear tracking filters</button></div>
           </form>
           {coverage?.key===coverageKey&&coverage.error?<p role="alert">{coverage.error}</p>:!currentCoverage?<p role="status">Loading acknowledgement tracking…</p>:<>
-            <p>{currentCoverage.scope==='historical_receipts'?'Historical receipts only. Previous audience size is not inferred.':'Current active linked employee accounts; new eligible employees appear automatically. Deadline is measured in UTC.'}</p>
-            <div className="hr-ops-kpis">{[['Eligible',currentCoverage.eligible],['Acknowledged',currentCoverage.acknowledged],['Pending',currentCoverage.pending],['Overdue',currentCoverage.overdue]].map(([label,value])=><div className="app-kpi-card" key={label}><span className="kpi-tile-label">{label}</span><strong className="kpi-tile-value">{value??'—'}</strong></div>)}</div>
-            {!currentCoverage.records.length?<p>No records match these tracking filters on this page.</p>:currentCoverage.records.map(row=><article className="hr-ops-row" key={row.employee_id}><span><strong>{row.name}</strong><small>{row.employee_id}</small></span><span>{row.acknowledged_at?utc(row.acknowledged_at):policy.due_date<today()?'Overdue':'Pending'}</span></article>)}
-            <Pager label="employees" offset={coverageOffset} count={currentCoverage.records.length} size={50} disabled={disabled} onChange={setCoverageOffset}/>
+            <p>{currentCoverage.scope==='historical_receipts'?'Historical receipts only; on-time and late receipts use the revision deadline. Previous audience size is not inferred.':'Current active linked employee accounts; new eligible employees appear automatically. Deadline is measured in UTC; receipts after the deadline are counted as late.'}</p>
+            <div className="hr-ops-kpis">{[['Eligible',currentCoverage.eligible],['Acknowledged',currentCoverage.acknowledged],['On time',currentCoverage.on_time],['Late',currentCoverage.late],['Pending',currentCoverage.pending],['Overdue',currentCoverage.overdue]].map(([label,value])=><div className="app-kpi-card" key={label}><span className="kpi-tile-label">{label}</span><strong className="kpi-tile-value">{value??'—'}</strong></div>)}</div>
+            {!currentCoverage.records.length?<p>No records match these tracking filters on this page.</p>:currentCoverage.records.map(row=><article className="hr-ops-row" key={row.employee_id}><span><strong>{row.name}</strong><small>{row.employee_id}</small></span><span>{row.acknowledged_at?(utc(row.acknowledged_at)+(row.receipt_timing==='on_time'?' · On time':row.receipt_timing==='late'?' · Late':'')):policy.due_date<today()?'Overdue':'Pending'}</span></article>)}
+            <Pager label="employees" offset={coverageOffset} count={currentCoverage.recordCount} size={50} disabled={disabled} onChange={setCoverageOffset}/>
           </>}
         </Panel>}
       </>}

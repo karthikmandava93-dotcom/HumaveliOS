@@ -138,3 +138,28 @@ def test_policy_lifecycle(tmp_path):
     with SessionLocal() as db:
         assert db.query(PolicyAcknowledgement).count() == 2
         assert db.query(AuditLog).filter(AuditLog.module == "Compliance & Policies").count() >= 8
+
+    # A synthetic deadline boundary: UTC due date is inclusive; late receipts remain valid.
+    from unittest.mock import patch
+    from datetime import time
+    boundary = datetime.now(timezone.utc).date()
+    third = hr.post(url, json={**payload, "code":"TIMING", "due_date":boundary.isoformat()}).json()
+    third_url = url + f"/{third['id']}"
+    assert hr.patch(third_url, json={"action":"publish"}).status_code == 200
+    on_deadline = datetime.combine(boundary, time(23, 59, 59))
+    after_deadline = datetime.combine(boundary + timedelta(days=1), time.min)
+    with patch("compliance_router.now", return_value=on_deadline):
+        assert emp.post(third_url+"/acknowledge", json={"acknowledged":True}).status_code == 201
+    with patch("compliance_router.now", return_value=after_deadline):
+        assert other.post(third_url+"/acknowledge", json={"acknowledged":True}).status_code == 201
+        report = hr.get(third_url+"/coverage").json()
+        assert (report["eligible"],report["acknowledged"],report["on_time"],report["late"],report["pending"],report["overdue"]) == (5,2,1,1,3,3)
+        timely = hr.get(third_url+"/coverage?receipt_status=on_time").json()
+        assert [(r["employee_id"],r["receipt_timing"]) for r in timely["records"]] == [("POL-employee","on_time")]
+        late = hr.get(third_url+"/coverage?receipt_status=late").json()
+        assert [(r["employee_id"],r["receipt_timing"]) for r in late["records"]] == [("POL-other","late")]
+        assert hr.patch(third_url,json={"action":"archive"}).status_code == 200
+    archived = hr.get(third_url+"/coverage?receipt_status=late").json()
+    assert archived["eligible"] is None and archived["pending"] is None
+    assert (archived["acknowledged"], archived["on_time"], archived["late"]) == (2,1,1)
+    assert [r["employee_id"] for r in archived["records"]] == ["POL-other"]

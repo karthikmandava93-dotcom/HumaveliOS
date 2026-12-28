@@ -4,7 +4,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import false, func, text
+from sqlalchemy import and_, case, false, func, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -221,45 +221,67 @@ def acknowledge(policy_id: int, payload: Receipt, request: Request, response: Re
 @router.get("/policies/{policy_id}/coverage")
 def coverage(policy_id: int, request: Request, response: Response, db: Session = Depends(get_db),
              limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
-             receipt_status: Literal["all", "acknowledged", "pending", "overdue"] = "all",
+             receipt_status: Literal["all", "acknowledged", "on_time", "late", "pending", "overdue"] = "all",
              employee_code: str | None = Query(None, min_length=1, max_length=100)):
     user = identity(request, response, db)
     require_hr(user)
     row = db.get(CompliancePolicy, policy_id)
     if row is None or row.published_at is None:
         raise HTTPException(404, "Published policy unavailable")
-    # Archived revisions retain actual historical receipts without inventing historic audience counts.
+    # Receipt deadlines are UTC calendar dates. Never infer a historical audience.
+    receipt = PolicyAcknowledgement.acknowledged_at
+    on_time = func.date(receipt) <= row.due_date
+    late = func.date(receipt) > row.due_date
+
+    def record(employee, acknowledged_at):
+        return {"employee_id": employee.employee_id, "name": employee.full_name,
+                "acknowledged_at": stamp(acknowledged_at),
+                "receipt_timing": ("late" if acknowledged_at.date() > row.due_date else "on_time")
+                if acknowledged_at else None}
+
     if row.status == "Archived":
-        q = db.query(PolicyAcknowledgement, Employee).join(Employee, Employee.id == PolicyAcknowledgement.employee_id).filter(
+        q = db.query(PolicyAcknowledgement, Employee).join(
+            Employee, Employee.id == PolicyAcknowledgement.employee_id).filter(
             PolicyAcknowledgement.policy_id == policy_id)
-        total = q.count()
+        total, timely, delayed = q.with_entities(
+            func.count(PolicyAcknowledgement.id), func.count(case((on_time, 1))),
+            func.count(case((late, 1)))).one()
         if employee_code is not None:
             q = q.filter(Employee.employee_id == employee_code)
         if receipt_status in {"pending", "overdue"}:
-            q = q.filter(False)
-        records = [{"employee_id": e.employee_id, "name": e.full_name, "acknowledged_at": stamp(a.acknowledged_at)}
+            q = q.filter(false())
+        elif receipt_status == "on_time":
+            q = q.filter(on_time)
+        elif receipt_status == "late":
+            q = q.filter(late)
+        records = [record(e, a.acknowledged_at)
                    for a, e in q.order_by(Employee.id).offset(offset).limit(limit).all()]
-        return {"scope": "historical_receipts", "eligible": None, "acknowledged": total, "pending": None, "overdue": None, "records": records}
-    audience = active_audience(db)
-    eligible = audience.count()
-    current_ids = audience.with_entities(Employee.id)
-    acks = db.query(PolicyAcknowledgement).filter(PolicyAcknowledgement.policy_id == policy_id,
-                                                  PolicyAcknowledgement.employee_id.in_(current_ids))
-    acknowledged = acks.count()
-    people_query = audience
-    acknowledged_ids = acks.with_entities(PolicyAcknowledgement.employee_id)
+        return {"scope": "historical_receipts", "eligible": None, "acknowledged": total,
+                "on_time": timely, "late": delayed, "pending": None, "overdue": None, "records": records}
+
+    # One aggregate statement over the authorized current audience and its optional receipt
+    # keeps the totals internally consistent if links/receipts change concurrently.
+    audience = active_audience(db).outerjoin(PolicyAcknowledgement, and_(
+        PolicyAcknowledgement.policy_id == policy_id,
+        PolicyAcknowledgement.employee_id == Employee.id))
+    eligible, acknowledged, timely, delayed = audience.with_entities(
+        func.count(Employee.id), func.count(PolicyAcknowledgement.id),
+        func.count(case((on_time, 1))), func.count(case((late, 1)))).one()
+    people_query = audience.with_entities(Employee, receipt)
     if receipt_status == "acknowledged":
-        people_query = people_query.filter(Employee.id.in_(acknowledged_ids))
+        people_query = people_query.filter(receipt.is_not(None))
+    elif receipt_status == "on_time":
+        people_query = people_query.filter(on_time)
+    elif receipt_status == "late":
+        people_query = people_query.filter(late)
     elif receipt_status in {"pending", "overdue"}:
-        people_query = people_query.filter(~Employee.id.in_(acknowledged_ids))
+        people_query = people_query.filter(receipt.is_(None))
         if receipt_status == "overdue" and row.due_date >= now().date():
-            people_query = people_query.filter(False)
+            people_query = people_query.filter(false())
     if employee_code is not None:
         people_query = people_query.filter(Employee.employee_id == employee_code)
-    people = people_query.order_by(Employee.id).offset(offset).limit(limit).all()
-    dates = dict(db.query(PolicyAcknowledgement.employee_id, PolicyAcknowledgement.acknowledged_at).filter(
-        PolicyAcknowledgement.policy_id == policy_id, PolicyAcknowledgement.employee_id.in_([e.id for e in people])).all())
-    records = [{"employee_id": e.employee_id, "name": e.full_name, "acknowledged_at": stamp(dates.get(e.id))} for e in people]
+    records = [record(e, a) for e, a in people_query.order_by(Employee.id).offset(offset).limit(limit).all()]
     pending = eligible - acknowledged
     return {"scope": "current_active_linked", "eligible": eligible, "acknowledged": acknowledged,
-            "pending": pending, "overdue": pending if row.due_date < now().date() else 0, "records": records}
+            "on_time": timely, "late": delayed, "pending": pending,
+            "overdue": pending if row.due_date < now().date() else 0, "records": records}

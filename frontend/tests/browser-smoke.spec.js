@@ -2855,3 +2855,28 @@ test('V54 recruitment refresh keeps current filter after delayed mutation and hi
   await expect(page.getByRole('button',{name:second.full_name})).toBeVisible();
   await expect(page.getByRole('button',{name:'Next',exact:true})).toBeDisabled();
 });
+
+
+test('V55 compliance distinguishes late receipts and uses exact lookahead pagination',async({page})=>{
+  await policyFixture(page,'hr');
+  const rows=Array.from({length:51},(_,i)=>({employee_id:'SYN-TIME-'+i,name:'Synthetic receipt '+i,acknowledged_at:'2026-12-28T00:00:00Z',receipt_timing:i===50?'late':'on_time'}));
+  await page.route('**/api/compliance/policies/*/coverage?*',route=>{
+    const q=new URL(route.request().url()).searchParams;
+    let records=q.get('receipt_status')==='late'?rows.filter(r=>r.receipt_timing==='late'):rows;
+    const offset=Number(q.get('offset')||0),limit=Number(q.get('limit')||50);
+    return route.fulfill({json:{scope:'current_active_linked',eligible:51,acknowledged:51,on_time:50,late:1,pending:0,overdue:0,records:records.slice(offset,offset+limit)}});
+  });
+  await page.goto(base+'/app/compliance');
+  await page.getByRole('button',{name:'Open Workplace conduct revision 1'}).click();
+  const tracking=page.getByRole('region',{name:'Acknowledgement tracking'});
+  await expect(tracking.getByText('Synthetic receipt 0',{exact:true})).toBeVisible();
+  await expect(tracking.getByText('Synthetic receipt 50',{exact:true})).toHaveCount(0);
+  await tracking.getByRole('button',{name:'Next employees'}).click();
+  await expect(tracking.getByText('Synthetic receipt 50',{exact:true})).toBeVisible();
+  await expect(tracking.getByText(/UTC · Late/)).toBeVisible();
+  await expect(tracking.getByRole('button',{name:'Next employees'})).toBeDisabled();
+  await tracking.getByLabel('Receipt status').selectOption('late');
+  await expect(tracking.getByText('Synthetic receipt 50',{exact:true})).toBeVisible();
+  await expect(tracking.getByRole('button',{name:'Previous employees'})).toBeDisabled();
+  await expect(tracking.getByText('Synthetic receipt 0',{exact:true})).toHaveCount(0);
+});
