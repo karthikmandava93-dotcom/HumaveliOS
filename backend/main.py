@@ -17,7 +17,7 @@ from perf_observability import PerformanceMiddleware, install_sql_monitor, perfo
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, Field
 from sqlalchemy.orm import Session
-from sqlalchemy.exc import TimeoutError as DatabasePoolTimeout
+from sqlalchemy.exc import IntegrityError, TimeoutError as DatabasePoolTimeout
 from sqlalchemy.pool import QueuePool
 from starlette.concurrency import run_in_threadpool
 
@@ -4905,6 +4905,26 @@ def get_candidates(
     return query.order_by(Candidate.id.desc()).offset(skip).limit(limit).all()
 
 
+def commit_candidate_write(db, request, action, candidate=None, details=None):
+    """Persist candidate changes and their audit event atomically, without candidate PII."""
+    actor = request.state.user
+    try:
+        db.flush()
+        db.add(AuditLog(actor_user_id=int(actor["sub"]), actor_email=actor.get("email") or "unknown",
+                        actor_role=actor.get("role"), result="allowed", action=action,
+                        module="Recruitment", target_type="Candidate",
+                        target_id=str(candidate.id) if candidate is not None else None, details=details))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Candidate or audit record conflict; refresh before retrying")
+    except Exception:
+        db.rollback()
+        raise
+    if candidate is not None:
+        db.refresh(candidate)
+
+
 @app.post("/candidates", response_model=CandidateResponse, status_code=201)
 def create_candidate(candidate_data: CandidateCreate, request: Request, db: Session = Depends(get_db)):
     candidate_id = candidate_data.candidate_id.strip()
@@ -4941,17 +4961,7 @@ def create_candidate(candidate_data: CandidateCreate, request: Request, db: Sess
         notes=candidate_data.notes.strip() if candidate_data.notes else None,
     )
     db.add(candidate)
-    db.commit()
-    db.refresh(candidate)
-    log_audit(
-        db,
-        request,
-        "CANDIDATE_CREATED",
-        "Recruitment",
-        target_type="Candidate",
-        target_id=candidate.id,
-        details=f"Created candidate {candidate.full_name} for {candidate.role}",
-    )
+    commit_candidate_write(db, request, "CANDIDATE_CREATED", candidate, "Created candidate")
     return candidate
 
 
@@ -5020,21 +5030,10 @@ def import_candidates(
         seen_ids.add(candidate_id)
         seen_emails.add(email)
 
-    if imported:
-        db.commit()
-        for candidate in imported:
-            db.refresh(candidate)
-    else:
-        db.rollback()
-
-    log_audit(
-        db,
-        request,
-        "CANDIDATES_IMPORTED",
-        "Recruitment",
-        target_type="Candidate",
-        details=f"Imported {len(imported)} candidate(s); {len(errors)} failed",
-    )
+    commit_candidate_write(db, request, "CANDIDATES_IMPORTED",
+                           details=f"Imported {len(imported)} candidate(s); {len(errors)} failed")
+    for candidate in imported:
+        db.refresh(candidate)
 
     return {
         "imported": len(imported),
@@ -5082,17 +5081,7 @@ def update_candidate(candidate_id: int, candidate_data: CandidateCreate, request
     candidate.hired_date = candidate_data.hired_date
     candidate.recruiter = candidate_data.recruiter.strip() if candidate_data.recruiter else None
     candidate.notes = candidate_data.notes.strip() if candidate_data.notes else None
-    db.commit()
-    db.refresh(candidate)
-    log_audit(
-        db,
-        request,
-        "CANDIDATE_UPDATED",
-        "Recruitment",
-        target_type="Candidate",
-        target_id=candidate.id,
-        details=f"Updated candidate {candidate.full_name} stage to {candidate.stage}",
-    )
+    commit_candidate_write(db, request, "CANDIDATE_UPDATED", candidate, "Updated candidate profile")
     return candidate
 
 
@@ -5103,19 +5092,8 @@ def delete_candidate(candidate_id: int, request: Request, db: Session = Depends(
         raise HTTPException(status_code=404, detail="Candidate not found")
     if expected_updated_at is not None and candidate.updated_at != expected_updated_at:
         raise HTTPException(status_code=409, detail="Candidate changed; reopen the profile before editing")
-    deleted_name = candidate.full_name
-    deleted_candidate_code = candidate.candidate_id
     candidate.deleted_at = datetime.utcnow()
-    db.commit()
-    log_audit(
-        db,
-        request,
-        "CANDIDATE_ARCHIVED",
-        "Recruitment",
-        target_type="Candidate",
-        target_id=candidate_id,
-        details=f"Archived candidate {deleted_name} ({deleted_candidate_code})",
-    )
+    commit_candidate_write(db, request, "CANDIDATE_ARCHIVED", candidate, "Archived candidate")
     return {"message": "Candidate archived successfully"}
 
 
@@ -5127,9 +5105,7 @@ def restore_candidate(candidate_id: int, request: Request, db: Session = Depends
     if expected_updated_at is not None and candidate.updated_at != expected_updated_at:
         raise HTTPException(status_code=409, detail="Candidate changed; reopen the profile before editing")
     candidate.deleted_at = None
-    db.commit()
-    db.refresh(candidate)
-    log_audit(db, request, "CANDIDATE_RESTORED", "Recruitment", target_type="Candidate", target_id=candidate.id, details="Restored candidate")
+    commit_candidate_write(db, request, "CANDIDATE_RESTORED", candidate, "Restored candidate")
     return candidate
 
 
@@ -5148,9 +5124,7 @@ def update_candidate_stage(candidate_id: int, request: Request, stage: str = Que
     candidate.stage = stage
     if stage == "Hired" and not candidate.hired_date:
         candidate.hired_date = datetime.utcnow()
-    db.commit()
-    db.refresh(candidate)
-    log_audit(db, request, "CANDIDATE_STAGE_UPDATED", "Recruitment", target_type="Candidate", target_id=candidate.id, details=f"Stage changed from {previous} to {stage}")
+    commit_candidate_write(db, request, "CANDIDATE_STAGE_UPDATED", candidate, f"Stage changed from {previous} to {stage}")
     return candidate
 
 
