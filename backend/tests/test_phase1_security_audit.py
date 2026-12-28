@@ -228,6 +228,17 @@ def test_06_recovery_rate_limits_and_token_invalidation(monkeypatch):
     assert "reset_token" not in real.json()
     assert anon.post("/auth/forgot-password", json={"email": account}).status_code == 200
     first, second = delivered
+    from sqlalchemy import event
+    def fail_reset_audit(*args):
+        if args[-1].action == "PASSWORD_RESET_COMPLETED":
+            raise RuntimeError("synthetic reset audit failure")
+    event.listen(AuditLog, "before_insert", fail_reset_audit)
+    try:
+        failing = TestClient(app, raise_server_exceptions=False)
+        assert failing.post("/auth/reset-password", json={"token": first, "new_password": new_password}).status_code == 500
+    finally:
+        event.remove(AuditLog, "before_insert", fail_reset_audit)
+    assert worker.get("/auth/me").status_code == 200
     assert anon.post("/auth/reset-password", json={"token": first, "new_password": new_password}).status_code == 200
     assert worker.get("/auth/me").status_code == 401
     for token in (first, second):

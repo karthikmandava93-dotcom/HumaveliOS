@@ -16,6 +16,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from perf_observability import PerformanceMiddleware, install_sql_monitor, performance_monitor
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, Field
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError, TimeoutError as DatabasePoolTimeout
 from sqlalchemy.pool import QueuePool
@@ -106,6 +107,7 @@ class UserUpdateRequest(BaseModel):
     role: Optional[str] = None
     password: Optional[str] = None
     is_active: Optional[bool] = None
+    expected_updated_at: Optional[datetime] = None
 
 
 class UserResponse(BaseModel):
@@ -121,6 +123,7 @@ class UserResponse(BaseModel):
 
 class UserEmployeeLinkRequest(BaseModel):
     employee_id: Optional[int] = None
+    expected_updated_at: Optional[datetime] = None
 
 
 class AuditLogResponse(BaseModel):
@@ -785,13 +788,19 @@ def login(login_data: LoginRequest, request: Request, response: Response, db: Se
     ip = get_client_ip(request)
     auth_rate_limiter.check_ip_rate(ip, "login")
     auth_rate_limiter.check_login_lockout(ip, email)
-    user = db.query(User).filter(User.email == email, User.deleted_at.is_(None)).first()
+    # Lock the account before validating credentials and creating a session. Account
+    # changes lock the same row, so a concurrent old-password login cannot escape revocation.
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(text("BEGIN IMMEDIATE"))
+    user = db.query(User).filter(User.email == email, User.deleted_at.is_(None)).with_for_update().first()
     if not user:
         employee = db.query(Employee).filter(Employee.employee_id == email.upper(), Employee.deleted_at.is_(None)).first()
         if employee:
             link = db.query(UserEmployeeLink).filter(UserEmployeeLink.employee_id == employee.id).first()
             if link:
-                user = db.query(User).filter(User.id == link.user_id, User.deleted_at.is_(None)).first()
+                user = db.query(User).filter(User.id == link.user_id, User.deleted_at.is_(None)).with_for_update().first()
+                if user and not db.query(UserEmployeeLink).filter(UserEmployeeLink.user_id == user.id, UserEmployeeLink.employee_id == employee.id).first():
+                    user = None
     mfa_secret = os.getenv("PEOPLEOS_MFA_TOTP_SECRET")
     portal_allowed = user and user.role in PORTAL_ROLE_MAP.get(login_data.portal, set())
     mfa_allowed = not mfa_secret or not user or user.role != "admin" or verify_totp_code(mfa_secret, login_data.mfa_code or "")
@@ -811,20 +820,17 @@ def login(login_data: LoginRequest, request: Request, response: Response, db: Se
         )
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
+    try:
+        token, session, ttl = create_user_session(db, user, request, commit=False)
+        db.add(AuditLog(actor_user_id=user.id, actor_email=user.email, actor_role=user.role,
+                        action="LOGIN_SUCCESS", module="Authentication", result="allowed",
+                        target_type="User", target_id=str(user.id), details="Successful login"))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     auth_rate_limiter.clear_login_failures(ip, email)
-    token, session, ttl = create_user_session(db, user, request)
     response.set_cookie(AUTH_COOKIE_NAME, token, httponly=True, secure=secure_auth_cookie(request), samesite='lax', max_age=ttl)
-    log_audit(
-        db,
-        request,
-        "LOGIN_SUCCESS",
-        "Authentication",
-        target_type="User",
-        target_id=user.id,
-        details="Successful login",
-        actor_user_id=user.id,
-        actor_email=user.email,
-    )
     return LoginResponse(
         access_token=None if login_data.session_mode == 'cookie' else token,
         expires_in=ttl,
@@ -949,6 +955,8 @@ def reset_password(payload: ResetPasswordRequest, request: Request, db: Session 
     auth_rate_limiter.check_ip_rate(get_client_ip(request), 'reset-password')
     validate_password_policy(payload.new_password)
     tok_hash = _hash_reset_token((payload.token or "").strip())
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(text("BEGIN IMMEDIATE"))
     now_dt = datetime.utcnow()
     token_row = (
         db.query(PasswordResetToken)
@@ -977,18 +985,16 @@ def reset_password(payload: ResetPasswordRequest, request: Request, db: Session 
     user.password_salt = base64.urlsafe_b64encode(salt_bytes).decode("ascii")
     user.password_hash = hash_password(payload.new_password, salt_bytes)
     invalidate_password_reset_tokens(db, user.id, now_dt)
-    revoke_all_user_sessions(db, user.id)
-    log_audit(
-        db,
-        request,
-        "PASSWORD_RESET_COMPLETED",
-        "Authentication",
-        target_type="User",
-        target_id=str(user.id),
-        details="Password reset completed via token",
-        actor_user_id=user.id,
-        actor_email=user.email,
-    )
+    revoke_all_user_sessions(db, user.id, commit=False)
+    # Password, token consumption, session revocation and audit share one transaction.
+    try:
+        db.add(AuditLog(actor_user_id=user.id, actor_email=user.email, actor_role=user.role,
+                        action="PASSWORD_RESET_COMPLETED", module="Authentication", result="allowed",
+                        target_type="User", target_id=str(user.id), details="Password reset completed via token"))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     return {"message": "Password has been reset successfully. You can now sign in with your new password."}
 
 
@@ -1106,9 +1112,9 @@ def build_user_response(user: User, db: Session) -> dict:
 
 
 def ensure_employee_link_available(employee_id: int, db: Session, *, exclude_user_id: int | None = None) -> Employee:
-    employee = db.query(Employee).filter(Employee.id == employee_id).first()
+    employee = db.query(Employee).filter(Employee.id == employee_id, Employee.deleted_at.is_(None), Employee.is_active.is_(True)).first()
     if not employee:
-        raise HTTPException(status_code=404, detail="Employee profile not found")
+        raise HTTPException(status_code=404, detail="Active employee profile not found")
     query = db.query(UserEmployeeLink).filter(UserEmployeeLink.employee_id == employee_id)
     if exclude_user_id is not None:
         query = query.filter(UserEmployeeLink.user_id != exclude_user_id)
@@ -1276,9 +1282,10 @@ def list_users(
     db: Session = Depends(get_db),
     skip: int = Query(default=0, ge=0),
     limit: Optional[int] = Query(default=None, ge=1, le=500),
+    archived: bool = False,
 ):
     ensure_admin_request(request)
-    query = db.query(User).filter(User.deleted_at.is_(None)).order_by(User.created_at.asc(), User.id.asc())
+    query = db.query(User).filter(User.deleted_at.is_not(None) if archived else User.deleted_at.is_(None)).order_by(User.created_at.asc(), User.id.asc())
     users = _apply_optional_page(query, skip, limit).all()
     return _build_users_page(users, db)
 
@@ -1299,12 +1306,53 @@ def employee_link_options(request: Request, db: Session = Depends(get_db),
             for row in query.order_by(Employee.full_name, Employee.id).offset(skip).limit(limit).all()]
 
 
-@app.delete("/users/{user_id}")
-def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
+def begin_admin_write(request: Request, db: Session):
+    """Serialize account mutations and recheck the live administrator session after the lock."""
     ensure_admin_request(request)
-    user = db.query(User).filter(User.id == user_id).first()
+    dialect = db.get_bind().dialect.name
+    if dialect == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(77110458)"))
+    elif dialect == "sqlite":
+        db.execute(text("BEGIN IMMEDIATE"))
+    else:
+        raise HTTPException(503, "Unsupported account write database")
+    verified = verify_session_token(db, extract_request_token(request), touch=False)
+    if not verified:
+        raise HTTPException(401, "Administrator session no longer valid")
+    if verified[0].role != "admin":
+        raise HTTPException(403, "Administrator access required")
+
+
+def commit_admin_write(db: Session, request: Request, user: User, action: str, details: str | None = None):
+    """Commit identity changes, session invalidation and non-secret audit evidence together."""
+    actor = request.state.user
+    try:
+        db.flush()
+        db.add(AuditLog(actor_user_id=int(actor["sub"]), actor_email=actor.get("email") or "unknown",
+                        actor_role=actor.get("role"), result="allowed", action=action,
+                        module="Users & Roles", target_type="User", target_id=str(user.id), details=details))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Account or employee link conflict; refresh before retrying")
+    except Exception:
+        db.rollback()
+        raise
+    db.refresh(user)
+
+
+def check_account_version(user, expected):
+    if expected is not None and user.updated_at != expected:
+        raise HTTPException(409, "Account changed; refresh before retrying")
+
+
+@app.delete("/users/{user_id}")
+def delete_user(user_id: int, request: Request, db: Session = Depends(get_db), expected_updated_at: Optional[datetime] = Query(default=None)):
+    begin_admin_write(request, db)
+    user = db.query(User).filter(User.id == user_id, User.deleted_at.is_(None)).with_for_update().first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+    check_account_version(user, expected_updated_at)
 
     current_admin_id = int(request.state.user["sub"])
     if user.id == current_admin_id:
@@ -1314,6 +1362,7 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
         active_admins = db.query(User).filter(
             User.role == "admin",
             User.is_active == True,
+            User.deleted_at.is_(None),
             User.id != user.id,
         ).count()
         if active_admins == 0:
@@ -1324,39 +1373,32 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
         db.delete(link)
 
     deleted_email = user.email
-    deleted_role = user.role
     user.deleted_at = datetime.utcnow()
     user.is_active = False
-    revoke_all_user_sessions(db, user.id)
-    db.commit()
-    log_audit(
-        db,
-        request,
-        "USER_DELETED",
-        "Users & Roles",
-        target_type="User",
-        target_id=user_id,
-        details=f"Deleted user {deleted_email} ({deleted_role})",
-    )
+    revoke_all_user_sessions(db, user.id, commit=False)
+    invalidate_password_reset_tokens(db, user.id)
+    commit_admin_write(db, request, user, "USER_DELETED", "Archived user and invalidated sessions")
     return {"message": "User deleted successfully", "email": deleted_email}
 
 
 @app.post("/users/{user_id}/restore", response_model=UserResponse)
-def restore_user(user_id: int, request: Request, db: Session = Depends(get_db)):
-    ensure_admin_request(request)
-    user = db.query(User).filter(User.id == user_id, User.deleted_at.is_not(None)).first()
+def restore_user(user_id: int, request: Request, db: Session = Depends(get_db), expected_updated_at: Optional[datetime] = Query(default=None)):
+    begin_admin_write(request, db)
+    user = db.query(User).filter(User.id == user_id, User.deleted_at.is_not(None)).with_for_update().first()
     if not user:
         raise HTTPException(status_code=404, detail="Archived user not found")
+    check_account_version(user, expected_updated_at)
     user.deleted_at = None
     user.is_active = True
-    revoke_all_user_sessions(db, user.id)
-    log_audit(db, request, "USER_RESTORED", "Users & Roles", target_type="User", target_id=user.id)
+    revoke_all_user_sessions(db, user.id, commit=False)
+    invalidate_password_reset_tokens(db, user.id)
+    commit_admin_write(db, request, user, "USER_RESTORED", "Restored user; prior sessions remain revoked")
     return build_user_response(user, db)
 
 
 @app.post("/users", response_model=UserResponse, status_code=201)
 def create_user(user_data: UserCreateRequest, request: Request, db: Session = Depends(get_db)):
-    ensure_admin_request(request)
+    begin_admin_write(request, db)
     email = str(user_data.email).strip().lower()
     role = user_data.role.strip().lower()
     password = user_data.password
@@ -1381,30 +1423,25 @@ def create_user(user_data: UserCreateRequest, request: Request, db: Session = De
         is_active=True,
     )
     db.add(user)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Account already exists")
     if employee is not None:
         db.add(UserEmployeeLink(user_id=user.id, employee_id=employee.id))
-    db.commit()
-    db.refresh(user)
-    log_audit(
-        db,
-        request,
-        "USER_CREATED",
-        "Users & Roles",
-        target_type="User",
-        target_id=user.id,
-        details=f"Created user {user.email} with role {user.role}",
-    )
+    commit_admin_write(db, request, user, "USER_CREATED", f"Created user with role {user.role}")
     return build_user_response(user, db)
 
 
 @app.put("/users/{user_id}", response_model=UserResponse)
 def update_user(user_id: int, user_data: UserUpdateRequest, request: Request, db: Session = Depends(get_db)):
-    ensure_admin_request(request)
-    user = db.query(User).filter(User.id == user_id).first()
+    begin_admin_write(request, db)
+    user = db.query(User).filter(User.id == user_id, User.deleted_at.is_(None)).with_for_update().first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
+    check_account_version(user, user_data.expected_updated_at)
     current_admin_id = int(request.state.user["sub"])
     old_role = user.role
     old_active = user.is_active
@@ -1420,7 +1457,7 @@ def update_user(user_id: int, user_data: UserUpdateRequest, request: Request, db
         if role not in USER_ROLES:
             raise HTTPException(status_code=400, detail=f"Invalid role. Choose one of: {', '.join(sorted(USER_ROLES))}")
         if user.role == "admin" and role != "admin" and user.is_active:
-            active_admins = db.query(User).filter(User.role == "admin", User.is_active == True, User.id != user.id).count()
+            active_admins = db.query(User).filter(User.role == "admin", User.is_active == True, User.deleted_at.is_(None), User.id != user.id).count()
             if active_admins == 0:
                 raise HTTPException(status_code=400, detail="At least one active administrator must remain")
         user.role = role
@@ -1440,7 +1477,7 @@ def update_user(user_id: int, user_data: UserUpdateRequest, request: Request, db
 
     if user_data.is_active is not None:
         if user.role == "admin" and user.is_active and user_data.is_active is False:
-            active_admins = db.query(User).filter(User.role == "admin", User.is_active == True, User.id != user.id).count()
+            active_admins = db.query(User).filter(User.role == "admin", User.is_active == True, User.deleted_at.is_(None), User.id != user.id).count()
             if active_admins == 0:
                 raise HTTPException(status_code=400, detail="At least one active administrator must remain")
         user.is_active = user_data.is_active
@@ -1449,18 +1486,8 @@ def update_user(user_id: int, user_data: UserUpdateRequest, request: Request, db
             changes.append(f"status: {'active' if old_active else 'inactive'} -> {'active' if user_data.is_active else 'inactive'}")
 
     if changes:
-        revoke_all_user_sessions(db, user.id)
-    db.commit()
-    db.refresh(user)
-    log_audit(
-        db,
-        request,
-        "USER_UPDATED",
-        "Users & Roles",
-        target_type="User",
-        target_id=user.id,
-        details="; ".join(changes) if changes else "User update request completed",
-    )
+        revoke_all_user_sessions(db, user.id, commit=False)
+    commit_admin_write(db, request, user, "USER_UPDATED", "; ".join(changes) if changes else "User update request completed")
     return build_user_response(user, db)
 
 
@@ -1471,10 +1498,11 @@ def link_employee_to_user(
     request: Request,
     db: Session = Depends(get_db),
 ):
-    ensure_admin_request(request)
-    user = db.query(User).filter(User.id == user_id).first()
+    begin_admin_write(request, db)
+    user = db.query(User).filter(User.id == user_id, User.deleted_at.is_(None)).with_for_update().first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+    check_account_version(user, link_data.expected_updated_at)
     if user.role != "employee":
         raise HTTPException(status_code=400, detail="Only Employee accounts can be linked to an employee profile")
 
@@ -1483,34 +1511,21 @@ def link_employee_to_user(
         if existing:
             linked_employee_id = existing.employee_id
             db.delete(existing)
-            db.commit()
-            log_audit(
-                db,
-                request,
-                "USER_EMPLOYEE_UNLINKED",
-                "Users & Roles",
-                target_type="User",
-                target_id=user.id,
-                details=f"Unlinked employee profile {linked_employee_id}",
-            )
+            revoke_all_user_sessions(db, user.id, commit=False)
+            invalidate_password_reset_tokens(db, user.id)
+            commit_admin_write(db, request, user, "USER_EMPLOYEE_UNLINKED", f"Unlinked employee profile {linked_employee_id}")
         return build_user_response(user, db)
 
     employee = ensure_employee_link_available(link_data.employee_id, db, exclude_user_id=user.id)
+    if existing and existing.employee_id == employee.id:
+        return build_user_response(user, db)
     if existing:
         existing.employee_id = employee.id
     else:
         db.add(UserEmployeeLink(user_id=user.id, employee_id=employee.id))
-    db.commit()
-    db.refresh(user)
-    log_audit(
-        db,
-        request,
-        "USER_EMPLOYEE_LINKED",
-        "Users & Roles",
-        target_type="User",
-        target_id=user.id,
-        details=f"Linked employee profile {employee.id}",
-    )
+    revoke_all_user_sessions(db, user.id, commit=False)
+    invalidate_password_reset_tokens(db, user.id)
+    commit_admin_write(db, request, user, "USER_EMPLOYEE_LINKED", f"Linked employee profile {employee.id}")
     return build_user_response(user, db)
 
 

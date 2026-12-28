@@ -114,7 +114,7 @@ def get_user_agent(request: Request | None) -> str | None:
     return ua[:255] if ua else None
 
 
-def create_user_session(db: Session, user: User, request: Request | None = None) -> tuple[str, UserSession, int]:
+def create_user_session(db: Session, user: User, request: Request | None = None, *, commit: bool = True) -> tuple[str, UserSession, int]:
     raw_token = secrets.token_urlsafe(36)
     session_id = secrets.token_hex(16)
     ttl = ADMIN_SESSION_TTL_SECONDS if user.role == "admin" else AUTH_TOKEN_TTL_SECONDS
@@ -131,12 +131,15 @@ def create_user_session(db: Session, user: User, request: Request | None = None)
         last_seen_at=now,
     )
     db.add(session)
-    db.commit()
-    db.refresh(session)
+    if commit:
+        db.commit()
+        db.refresh(session)
+    else:
+        db.flush()
     return raw_token, session, ttl
 
 
-def verify_session_token(db: Session, raw_token: str) -> tuple[User, UserSession] | None:
+def verify_session_token(db: Session, raw_token: str, *, touch: bool = True) -> tuple[User, UserSession] | None:
     if not raw_token or len(raw_token) < 16:
         return None
     token_hash = hash_session_token(raw_token)
@@ -158,7 +161,7 @@ def verify_session_token(db: Session, raw_token: str) -> tuple[User, UserSession
     user, session = verified
     # Activity is telemetry only: do not extend expiry or cache authorization.
     cutoff = now - timedelta(minutes=5)
-    if session.last_seen_at is None or session.last_seen_at < cutoff:
+    if touch and (session.last_seen_at is None or session.last_seen_at < cutoff):
         db.query(UserSession).filter(
             UserSession.id == session.id,
             UserSession.revoked_at.is_(None),
@@ -185,7 +188,7 @@ def revoke_session_by_token(db: Session, raw_token: str) -> bool:
     return True
 
 
-def revoke_all_user_sessions(db: Session, user_id: int) -> int:
+def revoke_all_user_sessions(db: Session, user_id: int, *, commit: bool = True) -> int:
     now = datetime.utcnow()
     active_sessions = (
         db.query(UserSession)
@@ -197,7 +200,8 @@ def revoke_all_user_sessions(db: Session, user_id: int) -> int:
     user = db.query(User).filter(User.id == user_id).first()
     if user:
         user.token_version = (user.token_version or 1) + 1
-    db.commit()
+    if commit:
+        db.commit()
     return len(active_sessions)
 
 

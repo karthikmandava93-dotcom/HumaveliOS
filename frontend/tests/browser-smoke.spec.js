@@ -2909,3 +2909,32 @@ test('V56 workforce analytics excludes unverified tenure and blocks stale export
   await expect(report).toHaveCount(0);
   await expect(page.getByText('Total Employees',{exact:true})).toHaveCount(0);
 });
+
+test('V58 admin can restore archived accounts and fails closed on account refresh error',async({page})=>{
+  await loginFixture(page,'admin');
+  const admin={id:1,email:'admin@example.com',role:'admin',is_active:true};
+  const archived={id:88,email:'synthetic-archived@example.com',role:'employee',is_active:false,updated_at:'2026-12-28T00:00:00'};
+  let restored=false,fail=false;
+  await page.route('**/api/users',route=>fail?route.fulfill({status:503,json:{detail:'Synthetic account outage'}}):route.fulfill({json:restored?[admin,{...archived,is_active:true}]:[admin]}));
+  await page.route('**/api/users?archived=true',route=>route.fulfill({json:restored?[]:[archived]}));
+  await page.route('**/api/users/88/restore?*',route=>{
+    expect(new URL(route.request().url()).searchParams.get('expected_updated_at')).toBe(archived.updated_at);
+    restored=true;return route.fulfill({json:{...archived,is_active:true}});
+  });
+  await page.route('**/api/audit-logs?*',route=>route.fulfill({json:[]}));
+  await page.goto(base+'/app/admin');
+  await page.getByRole('button',{name:'Archived accounts',exact:true}).click();
+  await expect(page.getByText(archived.email,{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Edit role'})).toHaveCount(0);
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Restore account'}).click();
+  await expect(page.getByText('Restored user '+archived.email+'.')).toBeVisible();
+  await expect(page.getByText(archived.email,{exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'Show current accounts'}).click();
+  await expect(page.getByText(archived.email,{exact:true})).toBeVisible();
+  fail=true;
+  await page.getByRole('button',{name:'Refresh accounts'}).click();
+  await expect(page.getByText('Account list unavailable.',{exact:false})).toBeVisible();
+  await expect(page.getByText(archived.email,{exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Create User',exact:true})).toBeDisabled();
+});

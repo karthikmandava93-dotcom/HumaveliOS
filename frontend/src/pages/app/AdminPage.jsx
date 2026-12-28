@@ -4,13 +4,20 @@ import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 
 export function AdminPage() {
-  const {user:currentUser}=useAuth();
+  const {user}=useAuth();
+  return <AdminWorkspace key={JSON.stringify([user?.email,user?.role])} currentUser={user}/>;
+}
+function AdminWorkspace({currentUser}) {
   const dialogRef=useRef(null);
   const [editing,setEditing]=useState(null);
   const [editMode,setEditMode]=useState('role');
   const [modalError,setModalError]=useState('');
   const [copyNotice,setCopyNotice]=useState('');
   const [rowBusy,setRowBusy]=useState(false);
+  const [archived,setArchived]=useState(false);
+  const [userListReady,setUserListReady]=useState(false);
+  const userRequest=useRef(null);
+  const mutationRef=useRef(false);
   const [users, setUsers] = useState([]);
   const [logs, setLogs] = useState([]);
   const [employees, setEmployees] = useState([]);
@@ -36,6 +43,9 @@ export function AdminPage() {
   const [employeeSearch, setEmployeeSearch] = useState('');
   const [lookupBusy, setLookupBusy] = useState(false);
   const [lookupPage, setLookupPage] = useState(0);
+  const [lookupHasMore,setLookupHasMore]=useState(false);
+  const versionBody=u=>u?.updated_at?{expected_updated_at:u.updated_at}:{};
+  const versionQuery=u=>u?.updated_at?'?expected_updated_at='+encodeURIComponent(u.updated_at):'';
   const closeModal = () => {
     setModalOpen(false); setShowPassword(false); setConfirmPassword(''); setEditing(null); setModalError(''); setCopyNotice(''); setEmployees([]);
     setForm({ email: '', password: '', role: 'employee', employee_id: '' });
@@ -48,6 +58,7 @@ export function AdminPage() {
     setForm(f => ({ ...f, password })); setConfirmPassword(password);
   };
   const openModal=(account=null,mode='role')=>{
+    if(!userListReady||archived||mutationRef.current)return;
     setEditing(account);setEditMode(mode);setModalError('');setCopyNotice('');setShowPassword(false);setConfirmPassword('');
     setEmployees([]);setEmployeeSearch('');setLookupPage(0);setLookupError('');
     setForm(account?{email:account.email,password:'',role:account.role,employee_id:account.employee_id?String(account.employee_id):''}:{email:'',password:'',role:'employee',employee_id:''});
@@ -78,34 +89,40 @@ export function AdminPage() {
       if(controller.signal.aborted)return;
       if(!Array.isArray(rows))throw Error('Audit log response unavailable');
       setLogs(rows.slice(0,100));setLogHasMore(rows.length>100);setAppliedLogFilters(filters);setLogPage(page);
-    }catch(err){if(!controller.signal.aborted)setLogError('Audit logs: '+(err.message||'Unavailable'))}
+    }catch(err){if(!controller.signal.aborted){if(err.status===401||err.status===403){setLogs([]);setLogHasMore(false);}setLogError('Audit logs: '+(err.message||'Unavailable'));}}
     finally{if(!controller.signal.aborted)setLogLoading(false)}
   };
   const loadData = async () => {
-    setLoading(true);
-    setError('');
+    userRequest.current?.abort();
+    const controller=new AbortController();
+    userRequest.current=controller;
+    setLoading(true);setUserListReady(false);setUsers([]);setError('');
     try {
-      const results=await Promise.allSettled([apiRequest('/users'),loadLogs()]);
-      if(results[0].status==='fulfilled')setUsers(results[0].value);
-      else setError('User accounts: '+(results[0].reason.message||'Unavailable'));
-    } catch (err) {
-      setError(err.message || 'Administrator access required.');
+      const results=await Promise.allSettled([apiRequest(archived?'/users?archived=true':'/users',{signal:controller.signal}),loadLogs()]);
+      if(controller.signal.aborted)return;
+      if(results[0].status==='fulfilled'&&Array.isArray(results[0].value)){
+        setUsers(results[0].value);setUserListReady(true);
+      }else{
+        const reason=results[0].reason;
+        if(reason?.status===401||reason?.status===403){setLogs([]);setLogHasMore(false);closeModal();}
+        setError('User accounts: '+(reason?.message||'Unavailable'));
+      }
     } finally {
-      setLoading(false);
+      if(!controller.signal.aborted)setLoading(false);
     }
   };
 
   useEffect(() => {
     loadData();
-    return ()=>logRequest.current?.abort();
-  }, []);
+    return ()=>{userRequest.current?.abort();logRequest.current?.abort();};
+  }, [archived]);
 
   useEffect(() => {
     if (!modalOpen || form.role !== 'employee' || (editing && editMode!=='link')) return;
     const controller = new AbortController();
-    setLookupBusy(true); setLookupError('');
-    apiRequest(`/users/employee-link-options?limit=100&skip=${lookupPage * 100}&search=${encodeURIComponent(employeeSearch)}`, { signal: controller.signal })
-      .then(rows => { if (!controller.signal.aborted) setEmployees(rows); })
+    setLookupBusy(true); setLookupError('');setEmployees([]);setLookupHasMore(false);
+    apiRequest(`/users/employee-link-options?limit=101&skip=${lookupPage * 100}&search=${encodeURIComponent(employeeSearch)}`, { signal: controller.signal })
+      .then(rows => { if (!controller.signal.aborted) {if(!Array.isArray(rows))throw Error('Employee lookup unavailable');setEmployees(rows.slice(0,100));setLookupHasMore(rows.length>100);} })
       .catch(err => { if (!controller.signal.aborted) { setEmployees([]); setLookupError(err.message || 'Employee lookup unavailable'); } })
       .finally(() => { if (!controller.signal.aborted) setLookupBusy(false); });
     return () => controller.abort();
@@ -113,19 +130,21 @@ export function AdminPage() {
 
   const handleCreateUser = async (e) => {
     e.preventDefault();
+    if(mutationRef.current||!userListReady||loading||archived)return;
     if ((!editing || editMode==='password') && (!passwordValid || form.password !== confirmPassword)) { setModalError('Use a valid password and matching confirmation.'); return; }
-    setModalError('');
+    if(((!editing||editMode==='link')&&form.role==='employee')&&(lookupBusy||(lookupError&&(editing||form.employee_id)))){setModalError('Verify the employee lookup before saving.');return;}
+    mutationRef.current=true;setModalError('');
     setSaving(true);
     setError('');
     setNotice('');
     try {
       if(editing){
         if(editMode==='role') {
-          if(form.role!==editing.role)await apiRequest(`/users/${editing.id}`,{method:'PUT',body:{role:form.role}});
+          if(form.role!==editing.role)await apiRequest(`/users/${editing.id}`,{method:'PUT',body:{role:form.role,...versionBody(editing)}});
         }else if(editMode==='password'){
-          await apiRequest(`/users/${editing.id}`,{method:'PUT',body:{password:form.password}});
+          await apiRequest(`/users/${editing.id}`,{method:'PUT',body:{password:form.password,...versionBody(editing)}});
         }else{
-          await apiRequest(`/users/${editing.id}/employee`,{method:'PUT',body:{employee_id:form.employee_id?Number(form.employee_id):null}});
+          await apiRequest(`/users/${editing.id}/employee`,{method:'PUT',body:{employee_id:form.employee_id?Number(form.employee_id):null,...versionBody(editing)}});
         }
       }else await apiRequest('/users', {
         method: 'POST',
@@ -140,41 +159,52 @@ export function AdminPage() {
       setNotice(editing?'User account updated.':'User account created.');
       await loadData();
     } catch (err) {
-      setModalError(err.message || 'Could not save user.');
+      if([401,403,409].includes(err.status)){closeModal();await loadData();setError(err.message||'Account changed or access revoked.');}
+      else setModalError(err.message || 'Could not save user.');
     } finally {
-      setSaving(false);
+      mutationRef.current=false;setSaving(false);
     }
   };
 
   const handleToggleActive = async (u) => {
-    setRowBusy(true);
+    if(mutationRef.current||!userListReady||loading||archived)return;
+    mutationRef.current=true;setRowBusy(true);
     setError('');
     setNotice('');
     try {
       await apiRequest(`/users/${u.id}`, {
         method: 'PUT',
-        body: { is_active: !u.is_active },
+        body: { is_active: !u.is_active,...versionBody(u) },
       });
       setNotice(`Updated status for ${u.email}.`);
       await loadData();
     } catch (err) {
-      setError(err.message || 'Could not update user.');
-    } finally {setRowBusy(false);}
+      await loadData();setError(err.message || 'Could not update user.');
+    } finally {mutationRef.current=false;setRowBusy(false);}
   };
 
   const handleDeleteUser = async (u) => {
-    if (!window.confirm(`Delete user ${u.email}?`)) return;
-    setRowBusy(true);
+    if(mutationRef.current||!userListReady||loading||archived)return;
+    if (!window.confirm(`Archive user ${u.email}? Existing sessions will be revoked. You can restore the account later.`)) return;
+    mutationRef.current=true;setRowBusy(true);
     setError('');
     setNotice('');
     try {
-      await apiRequest(`/users/${u.id}`, { method: 'DELETE' });
-      setNotice(`Deleted user ${u.email}.`);
+      await apiRequest(`/users/${u.id}${versionQuery(u)}`, { method: 'DELETE' });
+      setNotice(`Archived user ${u.email}.`);
       await loadData();
     } catch (err) {
-      setError(err.message || 'Could not delete user.');
-    } finally {setRowBusy(false);}
+      await loadData();setError(err.message || 'Could not archive user.');
+    } finally {mutationRef.current=false;setRowBusy(false);}
   };
+  async function restoreUser(u){
+    if(mutationRef.current||!userListReady||loading||!archived)return;
+    if(!window.confirm(`Restore ${u.email}? This reactivates the account but does not restore previous sessions or employee links.`))return;
+    mutationRef.current=true;setRowBusy(true);setError('');setNotice('');
+    try{await apiRequest(`/users/${u.id}/restore${versionQuery(u)}`,{method:'POST'});setNotice(`Restored user ${u.email}.`);await loadData();}
+    catch(err){await loadData();setError(err.message||'Could not restore user.');}
+    finally{mutationRef.current=false;setRowBusy(false);}
+  }
 
   return (
     <>
@@ -186,7 +216,7 @@ export function AdminPage() {
             Manage user roles, employee links and inspect server-recorded security audit events.
           </p>
         </div>
-        <button type="button" className="btn btn-primary btn-sm" onClick={()=>openModal()}>
+        <button type="button" className="btn btn-primary btn-sm" disabled={!userListReady||loading||archived||rowBusy} onClick={()=>openModal()}>
           <Plus size={14} />
           <span>Create User</span>
         </button>
@@ -212,8 +242,9 @@ export function AdminPage() {
           <section style={{ display: 'grid', gap: '0.85rem' }}>
             <h2 style={{ fontSize: '1.2rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <Shield size={17} color="var(--brand-primary)" />
-              <span>User Accounts ({users.length})</span>
+              <span>{archived?`Archived Accounts (${users.length})`:`User Accounts (${userListReady?users.length:"—"})`}</span>
             </h2>
+            <div style={{display:'flex',gap:'0.5rem',flexWrap:'wrap'}}><button type="button" className="btn btn-secondary btn-sm" disabled={rowBusy||saving||modalOpen} onClick={()=>{setUserListReady(false);setUsers([]);setArchived(v=>!v);}}>{archived?"Show current accounts":"Archived accounts"}</button><button type="button" className="btn btn-secondary btn-sm" disabled={rowBusy||saving||modalOpen} onClick={loadData}>Refresh accounts</button></div>
             <div style={{display:'flex',gap:'0.5rem',flexWrap:'wrap'}}>
               <input className="form-input" aria-label="Search users" placeholder="Search users" value={userSearch} onChange={e=>setUserSearch(e.target.value)}/>
               <select className="form-select" aria-label="Filter user role" value={roleFilter} onChange={e=>setRoleFilter(e.target.value)}>
@@ -232,7 +263,7 @@ export function AdminPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {visibleUsers.length === 0 && <tr><td colSpan={5}>No matching user accounts.</td></tr>}
+                  {!userListReady&&<tr><td colSpan={5}>Account list unavailable. Refresh accounts before managing access.</td></tr>}{userListReady&&visibleUsers.length === 0 && <tr><td colSpan={5}>No matching user accounts.</td></tr>}
                   {visibleUsers.map((u) => (
                     <tr key={u.id}>
                       <td><strong>{u.email}</strong></td>
@@ -240,20 +271,21 @@ export function AdminPage() {
                       <td>{u.employee_name || '—'}</td>
                       <td>
                         <span className={`status-pill ${u.is_active ? 'status-pill--active' : 'status-pill--neutral'}`}>
-                          {u.is_active ? 'Active' : 'Inactive'}
+                          {archived?'Archived':u.is_active ? 'Active' : 'Inactive'}
                         </span>
                       </td>
                       <td>
                         <div style={{ display: 'flex', gap: '0.4rem',flexWrap:'wrap' }}>
+                          {archived?<button type="button" className="btn btn-secondary btn-sm" disabled={rowBusy} onClick={()=>restoreUser(u)}>Restore account</button>:<>
                           <button type="button" className="btn btn-secondary btn-sm" disabled={rowBusy||String(u.id)===String(currentUser?.sub)} onClick={()=>openModal(u,'role')}>Edit role</button>
                           {u.role==='employee'&&<button type="button" className="btn btn-secondary btn-sm" disabled={rowBusy} onClick={()=>openModal(u,'link')}>Link profile</button>}
                           <button type="button" className="btn btn-secondary btn-sm" disabled={rowBusy||String(u.id)===String(currentUser?.sub)} onClick={()=>openModal(u,'password')}>Reset password</button>
                           <button type="button" className="btn btn-secondary btn-sm" disabled={rowBusy||String(u.id)===String(currentUser?.sub)} onClick={() => handleToggleActive(u)}>
                             {u.is_active ? 'Deactivate' : 'Activate'}
                           </button>
-                          <button type="button" className="btn btn-ghost btn-sm" disabled={rowBusy||String(u.id)===String(currentUser?.sub)} onClick={() => handleDeleteUser(u)} aria-label={`Delete ${u.email}`} title="Delete user">
+                          <button type="button" className="btn btn-ghost btn-sm" disabled={rowBusy||String(u.id)===String(currentUser?.sub)} onClick={() => handleDeleteUser(u)} aria-label={`Archive ${u.email}`} title="Archive user">
                             <Trash2 size={14} color="var(--status-danger)" />
-                          </button>
+                          </button></>}
                         </div>
                       </td>
                     </tr>
@@ -367,7 +399,7 @@ export function AdminPage() {
                   {lookupError && <small role="alert">{lookupError}</small>}
                   <div style={{display:'flex',gap:'0.5rem'}}>
                     <button type="button" className="btn btn-secondary btn-sm" disabled={lookupBusy||lookupPage===0} onClick={()=>{setLookupPage(p=>p-1);setForm(f=>({...f,employee_id:''}));}}>Previous</button>
-                    <button type="button" className="btn btn-secondary btn-sm" disabled={lookupBusy||employees.length<100} onClick={()=>{setLookupPage(p=>p+1);setForm(f=>({...f,employee_id:''}));}}>Next</button>
+                    <button type="button" className="btn btn-secondary btn-sm" disabled={lookupBusy||!lookupHasMore} onClick={()=>{setLookupPage(p=>p+1);setForm(f=>({...f,employee_id:''}));}}>Next</button>
                   </div>
                   <select id="employee-link" className="form-select" disabled={lookupBusy} value={form.employee_id} onChange={(e) => setForm({ ...form, employee_id: e.target.value })}>
                     <option value="">Not linked</option>
@@ -380,7 +412,7 @@ export function AdminPage() {
               )}
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
                 <button type="button" className="btn btn-secondary" disabled={saving} onClick={closeModal}>Cancel</button>
-                <button type="submit" className="btn btn-primary" disabled={saving || ((!editing||editMode==='password')&&(!passwordValid||form.password!==confirmPassword)) || ((!editing||editMode==='link')&&form.role==='employee'&&lookupBusy)}>{saving?'Saving...':editing?'Save changes':'Create User'}</button>
+                <button type="submit" className="btn btn-primary" disabled={saving || !userListReady || ((!editing||editMode==='password')&&(!passwordValid||form.password!==confirmPassword)) || ((!editing||editMode==='link')&&form.role==='employee'&&(lookupBusy||Boolean(lookupError&&(editing||form.employee_id))))}>{saving?'Saving...':editing?'Save changes':'Create User'}</button>
               </div>
             </form>
         </dialog>
