@@ -12,6 +12,10 @@ const ATTENTION_OPTIONS=[['active','Active requests'],['breached','SLA overdue']
 
 export function HROperationsPage(){
   const {user}=useAuth();
+  return <HROperationsWorkspace key={JSON.stringify([user?.email,user?.role])}/>;
+}
+function HROperationsWorkspace(){
+  const {user}=useAuth();
   const [summary,setSummary]=useState(null),[rows,setRows]=useState([]),[error,setError]=useState(''),[busy,setBusy]=useState(true);
   const [selected,setSelected]=useState(null),[form,setForm]=useState({category:'General',title:'',description:'',priority:'Medium',employee_id:''});
   const [saving,setSaving]=useState(false);

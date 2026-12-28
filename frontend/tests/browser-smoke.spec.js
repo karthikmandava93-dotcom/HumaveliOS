@@ -2722,3 +2722,76 @@ test('V50 payroll refresh fails closed after release or access becomes unavailab
   expect(accessRequests).not.toContain(1);
   expect(accessRequests).not.toContain(3);
 });
+
+test('V52 revoked document detail is removed after refresh and no download remains',async({page})=>{
+  await loginFixture(page,'employee');
+  await page.route('**/api/hr-operations/**',route=>route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/summary')?{total:0,by_status:{},scope:'own'}:[]}));
+  const doc={id:92,title:'Experience Certificate',employee_id:1,status:'Issued',version:2,template_id:1};
+  let revoked=false;
+  await page.route('**/api/hr-documents**',route=>{
+    const p=new URL(route.request().url());
+    if(p.pathname.endsWith('/92'))return revoked?route.fulfill({status:404,json:{detail:'Document no longer available'}}):route.fulfill({json:{...doc,versions:[{version:2,sha256:'a'.repeat(64)}],events:[]}});
+    expect(p.searchParams.get('limit')).toBe('51');
+    return route.fulfill({json:revoked?[]:[doc]});
+  });
+  await page.goto(base+'/app/hr-operations');
+  await page.getByRole('button',{name:'Document Centre',exact:true}).click();
+  const panel=page.getByRole('region',{name:'Document Centre'});
+  await panel.getByRole('button',{name:/Experience Certificate/}).click();
+  await expect(panel.getByRole('button',{name:'Download PDF',exact:true})).toBeVisible();
+  await expect(panel.getByRole('button',{name:'Next documents'})).toBeDisabled();
+  revoked=true;
+  await panel.getByRole('button',{name:'Refresh documents'}).click();
+  await expect(panel.getByRole('alert')).toHaveText('Document no longer available');
+  await expect(panel.getByRole('button',{name:'Download PDF',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('region',{name:'Document details'})).toHaveCount(0);
+  await expect(panel.getByRole('button',{name:/Experience Certificate/})).toHaveCount(0);
+});
+test('V52 work decision success with failed list refresh removes stale action and confirms outcome',async({page})=>{
+  await loginFixture(page,'employee');
+  await page.route('**/api/hr-operations/**',route=>route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/summary')?{total:0,by_status:{},scope:'own'}:[]}));
+  let failed=false,posts=0;
+  const row={id:97,title:'Synthetic assigned task',description:'Synthetic work',kind:'Task',priority:'High',status:'Pending',owner_id:1,version:1,step_count:0,due_at:'2026-12-31T00:00:00Z',timing:'on_track',blocked:false,actions:['Start'],events:[]};
+  await page.route('**/api/hr-work/**',route=>{
+    const p=new URL(route.request().url());
+    if(p.pathname.endsWith('/summary'))return route.fulfill({json:{active:1,my_inbox:1}});
+    if(p.pathname.endsWith('/decision')){posts++;failed=true;return route.fulfill({json:{...row,status:'In Progress',version:2}});}
+    if(p.pathname.endsWith('/97'))return route.fulfill({json:row});
+    expect(p.searchParams.get('limit')).toBe('51');
+    return failed?route.fulfill({status:503,json:{detail:'Queue temporarily unavailable'}}):route.fulfill({json:[row]});
+  });
+  await page.goto(base+'/app/hr-operations');
+  await page.getByRole('button',{name:'Approvals & Tasks',exact:true}).click();
+  const panel=page.getByRole('region',{name:'Approvals and Tasks'});
+  await panel.getByRole('button',{name:/Synthetic assigned task/}).click();
+  const detail=page.getByRole('region',{name:'Work item details'});
+  await detail.getByLabel('Decision reason').fill('Synthetic decision');
+  await detail.getByRole('button',{name:'Confirm decision'}).click();
+  await expect(panel.getByText('Work decision recorded.',{exact:true})).toBeVisible();
+  await expect(panel.getByRole('alert')).toHaveText('Queue temporarily unavailable');
+  await expect(detail).toHaveCount(0);
+  await expect(panel.getByRole('button',{name:/Synthetic assigned task/})).toHaveCount(0);
+  expect(posts).toBe(1);
+});
+test('V52 offboarding case refresh revokes stale actionable detail',async({page})=>{
+  await loginFixture(page,'employee');
+  await page.route('**/api/hr-operations/**',route=>route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/summary')?{total:0,by_status:{},scope:'own'}:[]}));
+  const row={id:98,employee_id:1,status:'Open',version:1,notice_date:'2026-12-01',last_day:'2026-12-31',notice_days:30,days_remaining:16,clearances:[]};
+  let denied=false;
+  await page.route('**/api/hr-offboarding/**',route=>{
+    const p=new URL(route.request().url());
+    if(p.pathname.endsWith('/98'))return denied?route.fulfill({status:403,json:{detail:'Exit case access unavailable'}}):route.fulfill({json:row});
+    expect(p.searchParams.get('limit')).toBe('51');
+    return route.fulfill({json:denied?[]:[row]});
+  });
+  await page.goto(base+'/app/hr-operations');
+  await page.getByRole('button',{name:'Offboarding',exact:true}).click();
+  const panel=page.getByRole('region',{name:'Offboarding workspace'});
+  await panel.getByRole('button',{name:/Exit case #98/}).click();
+  await expect(panel.getByRole('button',{name:'Record feedback'})).toBeVisible();
+  denied=true;
+  await panel.getByRole('button',{name:'Refresh cases'}).click();
+  await expect(panel.getByRole('alert')).toHaveText('Exit case access unavailable');
+  await expect(page.getByRole('region',{name:'Exit case details'})).toHaveCount(0);
+  await expect(panel.getByRole('button',{name:'Record feedback'})).toHaveCount(0);
+});
