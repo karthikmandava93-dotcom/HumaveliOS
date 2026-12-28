@@ -1880,7 +1880,7 @@ test('V24 work attention filters preserve applied scope and pagination',async({p
       if(url.searchParams.get('attention')==='clear')result=result.filter(r=>!r.blocked);
       if(url.searchParams.get('search'))result=result.filter(r=>r.title.includes(url.searchParams.get('search')));
       const offset=Number(url.searchParams.get('offset')||0);
-      return route.fulfill({json:result.slice(offset,offset+50)});
+      return route.fulfill({json:result.slice(offset,offset+Number(url.searchParams.get('limit')||50))});
     }
     const id=Number(path.split('/').pop());
     return route.fulfill({json:{...rows.find(r=>r.id===id),description:'Synthetic work details',events:[],prerequisites:[]}});
@@ -1895,6 +1895,7 @@ test('V24 work attention filters preserve applied scope and pagination',async({p
   await panel.getByRole('button',{name:'Apply work filters'}).click();
   await expect(panel.getByRole('button',{name:/Synthetic work 100/})).toBeVisible();
   await expect(panel.getByRole('button',{name:/Synthetic work 200/})).toHaveCount(0);
+  await expect(panel.getByRole('button',{name:/Synthetic work 150/})).toHaveCount(0);
   await panel.getByLabel('Work attention').selectOption('clear');
   const request=page.waitForRequest(r=>r.url().includes('/items?')&&r.url().includes('attention=blocked')&&r.url().includes('offset=50'));
   await panel.getByRole('button',{name:'Next work items'}).click();
