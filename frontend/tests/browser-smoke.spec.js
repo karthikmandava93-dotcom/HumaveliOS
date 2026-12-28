@@ -2814,3 +2814,44 @@ test('V53 pulse rejects unverified aggregate data and retries without revealing 
   await expect(panel.getByText('50%',{exact:true})).toBeVisible();
   await expect(panel.getByText('4.20 / 5',{exact:true})).toHaveCount(5);
 });
+
+
+test('V54 recruitment refresh keeps current filter after delayed mutation and hides failed results',async({page})=>{
+  await loginFixture(page,'hr');
+  const first={id:701,candidate_id:'SYN-FIRST',full_name:'First synthetic candidate',email:'first@example.com',role:'Analyst',department:'Ops',source:'Direct',stage:'Applied',applied_date:'2026-12-01',updated_at:'2026-12-02T00:00:00'};
+  const second={...first,id:702,candidate_id:'SYN-SECOND',full_name:'Second synthetic candidate',email:'second@example.com'};
+  let mutationStarted=false, releaseMutation, fail=false;
+  const held=new Promise(resolve=>{releaseMutation=resolve});
+  await page.route('**/api/candidates**',async route=>{
+    const u=new URL(route.request().url());
+    if(route.request().method()==='PATCH'){
+      expect(u.searchParams.get('expected_updated_at')).toBe(first.updated_at);
+      mutationStarted=true;
+      await held;
+      return route.fulfill({json:{...first,stage:'Screening'}});
+    }
+    if(fail)return route.fulfill({status:503,json:{detail:'Recruitment temporarily unavailable'}});
+    return route.fulfill({json:u.searchParams.get('search')==='Second'?[second]:[first]});
+  });
+  await page.route('**/api/recruitment/summary',route=>route.fulfill({json:{total_candidates:2,open_pipeline:2,hired_candidates:0,hire_conversion_rate:0}}));
+  await page.goto(base+'/app/recruitment');
+  await page.getByRole('button',{name:first.full_name}).waitFor();
+  await page.getByRole('button',{name:'Pipeline',exact:true}).click();
+  await page.getByLabel('Stage for '+first.full_name).selectOption('Screening');
+  await expect.poll(()=>mutationStarted).toBeTruthy();
+  await page.getByPlaceholder('Search candidates, role, source...').fill('Second');
+  await expect(page.getByRole('button',{name:second.full_name})).toBeVisible();
+  releaseMutation();
+  await expect(page.getByText('Moved '+first.full_name+' to Screening.')).toBeVisible();
+  await expect(page.getByRole('button',{name:second.full_name})).toBeVisible();
+  await expect(page.getByRole('button',{name:first.full_name})).toHaveCount(0);
+  fail=true;
+  await page.getByRole('button',{name:'Filter',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Retry recruitment'})).toBeVisible();
+  await expect(page.getByRole('button',{name:second.full_name})).toHaveCount(0);
+  await expect(page.getByText('No candidates recorded')).toHaveCount(0);
+  fail=false;
+  await page.getByRole('button',{name:'Retry recruitment'}).click();
+  await expect(page.getByRole('button',{name:second.full_name})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Next',exact:true})).toBeDisabled();
+});

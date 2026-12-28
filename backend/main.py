@@ -5035,7 +5035,7 @@ def import_candidates(
 
 @app.put("/candidates/{candidate_id}", response_model=CandidateResponse)
 def update_candidate(candidate_id: int, candidate_data: CandidateCreate, request: Request, db: Session = Depends(get_db), expected_updated_at: Optional[datetime] = Query(default=None)):
-    candidate = db.query(Candidate).filter(Candidate.id == candidate_id, Candidate.deleted_at.is_(None)).first()
+    candidate = db.query(Candidate).filter(Candidate.id == candidate_id, Candidate.deleted_at.is_(None)).with_for_update().first()
     if not candidate:
         raise HTTPException(status_code=404, detail="Candidate not found")
 
@@ -5086,10 +5086,12 @@ def update_candidate(candidate_id: int, candidate_data: CandidateCreate, request
 
 
 @app.delete("/candidates/{candidate_id}")
-def delete_candidate(candidate_id: int, request: Request, db: Session = Depends(get_db)):
-    candidate = db.query(Candidate).filter(Candidate.id == candidate_id, Candidate.deleted_at.is_(None)).first()
+def delete_candidate(candidate_id: int, request: Request, db: Session = Depends(get_db), expected_updated_at: Optional[datetime] = Query(default=None)):
+    candidate = db.query(Candidate).filter(Candidate.id == candidate_id, Candidate.deleted_at.is_(None)).with_for_update().first()
     if not candidate:
         raise HTTPException(status_code=404, detail="Candidate not found")
+    if expected_updated_at is not None and candidate.updated_at != expected_updated_at:
+        raise HTTPException(status_code=409, detail="Candidate changed; reopen the profile before editing")
     deleted_name = candidate.full_name
     deleted_candidate_code = candidate.candidate_id
     candidate.deleted_at = datetime.utcnow()
@@ -5107,10 +5109,12 @@ def delete_candidate(candidate_id: int, request: Request, db: Session = Depends(
 
 
 @app.post("/candidates/{candidate_id}/restore", response_model=CandidateResponse)
-def restore_candidate(candidate_id: int, request: Request, db: Session = Depends(get_db)):
-    candidate = db.query(Candidate).filter(Candidate.id == candidate_id, Candidate.deleted_at.is_not(None)).first()
+def restore_candidate(candidate_id: int, request: Request, db: Session = Depends(get_db), expected_updated_at: Optional[datetime] = Query(default=None)):
+    candidate = db.query(Candidate).filter(Candidate.id == candidate_id, Candidate.deleted_at.is_not(None)).with_for_update().first()
     if not candidate:
         raise HTTPException(status_code=404, detail="Archived candidate not found")
+    if expected_updated_at is not None and candidate.updated_at != expected_updated_at:
+        raise HTTPException(status_code=409, detail="Candidate changed; reopen the profile before editing")
     candidate.deleted_at = None
     db.commit()
     db.refresh(candidate)
@@ -5119,12 +5123,14 @@ def restore_candidate(candidate_id: int, request: Request, db: Session = Depends
 
 
 @app.patch("/candidates/{candidate_id}/stage", response_model=CandidateResponse)
-def update_candidate_stage(candidate_id: int, request: Request, stage: str = Query(...), db: Session = Depends(get_db)):
+def update_candidate_stage(candidate_id: int, request: Request, stage: str = Query(...), db: Session = Depends(get_db), expected_updated_at: Optional[datetime] = Query(default=None)):
     if stage not in RECRUITMENT_STAGES:
         raise HTTPException(status_code=400, detail="Invalid recruitment stage")
-    candidate = db.query(Candidate).filter(Candidate.id == candidate_id, Candidate.deleted_at.is_(None)).first()
+    candidate = db.query(Candidate).filter(Candidate.id == candidate_id, Candidate.deleted_at.is_(None)).with_for_update().first()
     if not candidate:
         raise HTTPException(status_code=404, detail="Candidate not found")
+    if expected_updated_at is not None and candidate.updated_at != expected_updated_at:
+        raise HTTPException(status_code=409, detail="Candidate changed; reopen the profile before editing")
     if stage == "Hired" and not candidate.hired_date and candidate.applied_date.date() > date.today():
         raise HTTPException(status_code=400, detail="Hired date cannot be before applied date")
     previous = candidate.stage

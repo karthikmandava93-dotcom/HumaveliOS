@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, Briefcase, CheckCircle2, Plus, Trash2, Upload } from 'lucide-react';
+import { useAuth } from '../../lib/auth';
 import { apiRequest } from '../../lib/api';
 import '../../styles/recruitment-v6.css';
 import InterviewScorecardsPanel from './InterviewScorecardsPanel';
@@ -22,6 +23,10 @@ const EMPTY_CANDIDATE = {
 };
 
 export function RecruitmentPage() {
+  const {user} = useAuth();
+  return <RecruitmentWorkspace key={JSON.stringify([user?.email,user?.role])}/>;
+}
+function RecruitmentWorkspace() {
   const [candidates, setCandidates] = useState([]);
   const [summary, setSummary] = useState(null);
   const [stageFilter, setStageFilter] = useState('All');
@@ -41,7 +46,14 @@ export function RecruitmentPage() {
   const [editing, setEditing] = useState(null);
   const [csvRows, setCsvRows] = useState(null);
   const [csvIgnored,setCsvIgnored]=useState([]);
-  const [loading, setLoading] = useState(true);
+  const [pending, setLoading] = useState(true);
+  const [revision, setRevision] = useState(0);
+  const [loadedKey, setLoadedKey] = useState(null);
+  const [loadError, setLoadError] = useState('');
+  const filterKey = JSON.stringify([stageFilter,search,archived,page,filters,view,interviewWindow,followUpActive,followUpDays]);
+  const dataKey = JSON.stringify([filterKey,revision]);
+  const loading = pending || loadedKey !== dataKey;
+  const mutationRef = useRef(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -52,9 +64,10 @@ export function RecruitmentPage() {
   const loadData = useCallback(async () => {
     const requestId = ++requestSequence.current;
     setLoading(true);
-    setError('');
+    setLoadError('');
+    setCandidates([]); setSummary(null); setAgendaHasMore(false); setSelected(null);
     try {
-      const params = new URLSearchParams({skip: String(page * 100), limit: isInterviews ? '101' : '100', archived: String(archived)});
+      const params = new URLSearchParams({skip: String(page * 100), limit: '101', archived: String(archived)});
       if (isInterviews) {
         params.set('stage', 'Interview');
         params.set('interview_window', interviewWindow);
@@ -68,32 +81,38 @@ export function RecruitmentPage() {
         apiRequest('/recruitment/summary'),
       ]);
       if (requestId !== requestSequence.current) return;
-      const records = Array.isArray(list) ? list : [];
-      setAgendaHasMore(isInterviews && records.length > 100);
-      setCandidates(isInterviews ? records.slice(0,100) : records);
+      if (!Array.isArray(list) || !sum || typeof sum.total_candidates !== 'number') throw Error('Recruitment response unavailable.');
+      setAgendaHasMore(list.length > 100);
+      setCandidates(list.slice(0,100));
       setSummary(sum);
     } catch (err) {
       if (requestId === requestSequence.current) {
         setCandidates([]);
         setAgendaHasMore(false);
-        setError(err.message || 'Could not load recruitment pipeline.');
+        setSummary(null);
+        setLoadError(err.message || 'Could not load recruitment pipeline.');
       }
     } finally {
-      if (requestId === requestSequence.current) setLoading(false);
+      if (requestId === requestSequence.current) { setLoadedKey(dataKey); setLoading(false); }
     }
-  }, [stageFilter, search, archived, page, filters, isInterviews, interviewWindow, followUpActive, followUpDays]);
+  }, [stageFilter, search, archived, page, filters, isInterviews, interviewWindow, followUpActive, followUpDays, dataKey]);
 
   useEffect(() => {
     loadData();
+    return () => { requestSequence.current++; };
   }, [loadData]);
+  useEffect(() => { setSelected(null); setEditing(null); setModalOpen(false); }, [filterKey]);
+  const refresh = () => setRevision(v => v+1);
+  const versionQuery = (candidate, prefix='?') => candidate?.updated_at ? `${prefix}expected_updated_at=${encodeURIComponent(candidate.updated_at)}` : '';
 
   const handleCreate = async (e) => {
     e.preventDefault();
-    setSaving(true);
+    if(mutationRef.current) return;
+    mutationRef.current=true;setSaving(true);
     setError('');
     setNotice('');
     try {
-      await apiRequest(editing ? `/candidates/${editing}?expected_updated_at=${encodeURIComponent(form.updated_at)}` : '/candidates', {
+      await apiRequest(editing ? `/candidates/${editing}${versionQuery(form)}` : '/candidates', {
         method: editing ? 'PUT' : 'POST',
         body: {
           ...form,
@@ -105,35 +124,39 @@ export function RecruitmentPage() {
       setForm(EMPTY_CANDIDATE);
       setNotice(editing ? 'Candidate updated.' : 'Candidate added to pipeline.');
       setEditing(null); setSelected(null);
-      await loadData();
+      refresh();
     } catch (err) {
       setError(err.message || 'Could not add candidate.');
     } finally {
-      setSaving(false);
+      mutationRef.current=false;setSaving(false);
     }
   };
 
   const handleStageChange = async (cand, nextStage) => {
+    if(mutationRef.current || loading || loadError) return;
+    mutationRef.current=true; setSaving(true);
     setError('');
     setNotice('');
     try {
-      await apiRequest(`/candidates/${cand.id}/stage?stage=${encodeURIComponent(nextStage)}`, { method: 'PATCH' });
+      await apiRequest(`/candidates/${cand.id}/stage?stage=${encodeURIComponent(nextStage)}${versionQuery(cand,'&')}`, { method: 'PATCH' });
       setNotice(`Moved ${cand.full_name} to ${nextStage}.`);
-      await loadData();
+      refresh();
     } catch (err) {
-      setError(err.message || 'Could not update candidate stage.');
-    }
+      setError(err.message || 'Could not update candidate stage.'); refresh();
+    } finally { mutationRef.current=false; setSaving(false); }
   };
 
   const handleDelete = async (cand) => {
+    if (mutationRef.current || loading || loadError) return;
     if (!window.confirm(`Archive candidate ${cand.full_name}? You can restore this record.`)) return;
+    mutationRef.current=true; setSaving(true);
     try {
-      await apiRequest(`/candidates/${cand.id}`, { method: 'DELETE' });
+      await apiRequest(`/candidates/${cand.id}${versionQuery(cand)}`, { method: 'DELETE' });
       setNotice(`Archived ${cand.full_name}.`);
-      await loadData();
+      refresh();
     } catch (err) {
-      setError(err.message || 'Could not delete candidate.');
-    }
+      setError(err.message || 'Could not delete candidate.'); refresh();
+    } finally { mutationRef.current=false;setSaving(false); }
   };
 
   const handleCsvUpload = async (e) => {
@@ -169,22 +192,26 @@ export function RecruitmentPage() {
   };
 
   const confirmImport = async () => {
-    setSaving(true);
+    if(mutationRef.current) return;
+    mutationRef.current=true;setSaving(true);
     try {
       const res = await apiRequest('/candidates/import', { method: 'POST', body: csvRows });
       setCsvRows(null);
       setNotice(
         `Imported ${res.imported} candidate(s); ${res.failed} failed.${res.errors?.length ? ` First error: ${res.errors[0]}` : ''}`
       );
-      await loadData();
+      refresh();
     } catch (err) {
       setError(err.message || 'CSV import failed.');
-    } finally { setSaving(false); }
+    } finally { mutationRef.current=false;setSaving(false); }
   };
 
   const restore = async (c) => {
-    try { await apiRequest(`/candidates/${c.id}/restore`, {method:'POST'}); setSelected(null); await loadData(); setNotice('Candidate restored.'); }
-    catch (err) { setError(err.message); }
+    if(mutationRef.current || loading || loadError) return;
+    mutationRef.current=true;setSaving(true);
+    try { await apiRequest(`/candidates/${c.id}/restore${versionQuery(c)}`, {method:'POST'}); setSelected(null); refresh(); setNotice('Candidate restored.'); }
+    catch (err) { setError(err.message); refresh(); }
+    finally { mutationRef.current=false;setSaving(false); }
   };
   const edit = (c) => { setForm({...c, recruiter:c.recruiter || '', notes:c.notes || ''}); setEditing(c.id); setSelected(null); setModalOpen(true); };
   return (
@@ -223,10 +250,10 @@ export function RecruitmentPage() {
         </div>
       )}
 
-      {summary && (
+      {!loading && !loadError && summary && (
         <div className="app-kpi-grid">
           <div className="app-kpi-card">
-            <div className="kpi-tile-label">Total Candidates</div>
+            <div className="kpi-tile-label">Total active candidates (all filters)</div>
             <div className="kpi-tile-value">{summary.total_candidates}</div>
           </div>
           <div className="app-kpi-card">
@@ -248,7 +275,7 @@ export function RecruitmentPage() {
         className="app-toolbar"
         onSubmit={(e) => {
           e.preventDefault();
-          loadData();
+          refresh();
         }}
       >
         <input
@@ -290,7 +317,7 @@ export function RecruitmentPage() {
         </label>
         <small>Ordered by earliest recorded interview date, with unscheduled candidates last.</small>
       </section>}
-      {view === 'Analytics' && summary ? <div className="ats-analytics">
+      {!loading && loadError ? <div className="surface-card" role="alert"><p>{loadError}</p><button type="button" className="btn btn-secondary btn-sm" onClick={refresh}>Retry recruitment</button></div> : !loading && view === 'Analytics' && summary ? <div className="ats-analytics">
         { [['Stage distribution',summary.stage_breakdown],['Candidate sources',summary.source_breakdown],['Departments',summary.department_breakdown]].map(([label,values])=><section className="surface-card" key={label}><h3>{label}</h3>{Object.entries(values||{}).map(([name,n])=><div className="ats-metric" key={name}><span>{name}</span><progress max={Math.max(1,summary.total_candidates)} value={n}/><strong>{n}</strong></div>)}</section>)}
         <section className="surface-card"><h3>Average time to hire</h3><strong>{summary.average_time_to_hire_days ?? 'Not available'} {summary.average_time_to_hire_days != null ? 'days' : ''}</strong><p>Based on recorded application and hire dates.</p></section>
       </div> : loading ? (
@@ -304,7 +331,7 @@ export function RecruitmentPage() {
       ) : view === 'Pipeline' || view === 'Interviews' ? (
         <div className="ats-board">
           {(view==='Interviews'?['Interview']:STAGES).map(stage=><section key={stage} className="ats-column"><h3>{stage} <small>{candidates.filter(c=>c.stage===stage).length}</small></h3>
-            {candidates.filter(c=>c.stage===stage).map(c=><article className="ats-candidate" key={c.id}><button className="ats-name" onClick={()=>setSelected(c)}>{c.full_name}</button><span>{c.role}</span><small>{c.department} · {c.recruiter || 'Unassigned'}</small>{followUpActive&&<small>Last recorded update: {c.updated_at?String(c.updated_at).slice(0,10):'Not recorded'}</small>}{c.interview_date ? <small>Interview: {isInterviews ? String(c.interview_date).slice(0,10) : c.interview_date}</small> : isInterviews ? <small>Interview date not recorded</small> : null}<select aria-label={'Stage for '+c.full_name} className="form-select" value={c.stage} disabled={archived} onChange={e=>handleStageChange(c,e.target.value)}>{STAGES.map(s=><option key={s}>{s}</option>)}</select></article>)}
+            {candidates.filter(c=>c.stage===stage).map(c=><article className="ats-candidate" key={c.id}><button className="ats-name" onClick={()=>setSelected(c)}>{c.full_name}</button><span>{c.role}</span><small>{c.department} · {c.recruiter || 'Unassigned'}</small>{followUpActive&&<small>Last recorded update: {c.updated_at?String(c.updated_at).slice(0,10):'Not recorded'}</small>}{c.interview_date ? <small>Interview: {isInterviews ? String(c.interview_date).slice(0,10) : c.interview_date}</small> : isInterviews ? <small>Interview date not recorded</small> : null}<select aria-label={'Stage for '+c.full_name} className="form-select" value={c.stage} disabled={archived||saving} onChange={e=>handleStageChange(c,e.target.value)}>{STAGES.map(s=><option key={s}>{s}</option>)}</select></article>)}
           </section>)}
         </div>
       ) : (
@@ -337,7 +364,7 @@ export function RecruitmentPage() {
                       className="form-select"
                       style={{ padding: '0.35rem 0.5rem', fontSize: '0.82rem', width: 'auto' }}
                       value={c.stage}
-                      disabled={archived}
+                      disabled={archived||saving}
                       onChange={(e) => handleStageChange(c, e.target.value)}
                     >
                       {STAGES.map((s) => (
@@ -347,7 +374,7 @@ export function RecruitmentPage() {
                   </td>
                   <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.8rem' }}>{String(c.applied_date).slice(0, 10)}</td>
                   <td>
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => archived ? restore(c) : handleDelete(c)} title={archived ? "Restore" : "Archive"}>
+                    <button type="button" className="btn btn-ghost btn-sm" disabled={saving} onClick={() => archived ? restore(c) : handleDelete(c)} title={archived ? "Restore" : "Archive"}>
                       {archived ? "Restore" : <Trash2 size={14} color="var(--status-danger)" />}
                     </button>
                   </td>
@@ -358,8 +385,8 @@ export function RecruitmentPage() {
         </div>
       )}
 
-      {view !== 'Analytics' && <div className="ats-tabs"><button className="btn btn-secondary btn-sm" disabled={page===0 || loading} onClick={()=>setPage(p=>p-1)}>Previous</button><span>Page {page+1}</span><button className="btn btn-secondary btn-sm" disabled={(isInterviews ? !agendaHasMore : candidates.length<100) || loading} onClick={()=>setPage(p=>p+1)}>Next</button></div>}
-      {selected && <div className="modal-backdrop" onClick={()=>setSelected(null)}><section className="modal-panel ats-profile" role="dialog" aria-label="Candidate 360" onClick={e=>e.stopPropagation()}><h2>{selected.full_name}</h2><p>Candidate 360 · {selected.candidate_id}</p>{['email','role','department','source','stage','recruiter','applied_date','interview_date','offer_date','hired_date','notes'].map(k=><div className="ats-metric" key={k}><strong>{k.replaceAll('_',' ')}</strong><span>{selected[k] || 'Not recorded'}</span></div>)}{!archived && <InterviewScorecardsPanel key={selected.id} candidateId={selected.id} />}<div className="ats-tabs"><button className="btn btn-secondary" onClick={()=>setSelected(null)}>Close</button><button className="btn btn-primary" onClick={()=>archived?restore(selected):edit(selected)}>{archived?'Restore':'Edit candidate'}</button></div></section></div>}
+      {view !== 'Analytics' && <div className="ats-tabs"><button className="btn btn-secondary btn-sm" disabled={page===0 || loading} onClick={()=>setPage(p=>p-1)}>Previous</button><span>Page {page+1}</span><button className="btn btn-secondary btn-sm" disabled={!agendaHasMore || loading || Boolean(loadError)} onClick={()=>setPage(p=>p+1)}>Next</button></div>}
+      {!loading && !loadError && selected && <div className="modal-backdrop" onClick={()=>setSelected(null)}><section className="modal-panel ats-profile" role="dialog" aria-label="Candidate 360" onClick={e=>e.stopPropagation()}><h2>{selected.full_name}</h2><p>Candidate 360 · {selected.candidate_id}</p>{['email','role','department','source','stage','recruiter','applied_date','interview_date','offer_date','hired_date','notes'].map(k=><div className="ats-metric" key={k}><strong>{k.replaceAll('_',' ')}</strong><span>{selected[k] || 'Not recorded'}</span></div>)}{!archived && <InterviewScorecardsPanel key={selected.id} candidateId={selected.id} />}<div className="ats-tabs"><button className="btn btn-secondary" onClick={()=>setSelected(null)}>Close</button><button className="btn btn-primary" disabled={saving} onClick={()=>archived?restore(selected):edit(selected)}>{archived?'Restore':'Edit candidate'}</button></div></section></div>}
       {csvRows && <div className="modal-backdrop"><section className="modal-panel" role="dialog" aria-label="CSV import preview"><h2>Review CSV import</h2><p>{csvRows.length} candidate rows. Existing IDs and emails will be validated by the server.</p>{csvIgnored.length>0&&<p>Columns not imported: {csvIgnored.join(', ')}.</p>}<div className="ats-preview">{csvRows.slice(0,20).map((c,i)=><div key={i}>{i+1}. {c.full_name || 'Missing name'} · {c.email || 'Missing email'} · {c.role}</div>)}</div><div className="ats-tabs"><button className="btn btn-secondary" disabled={saving} onClick={()=>setCsvRows(null)}>Cancel</button><button className="btn btn-primary" disabled={saving} onClick={confirmImport}>Confirm import</button></div></section></div>}
       {modalOpen && (
         <div className="modal-backdrop" onClick={() => setModalOpen(false)}>
