@@ -4635,12 +4635,18 @@ def lifecycle_summary(request: Request, db: Session = Depends(get_db)):
     return _scoped_lifecycle_summary(db, query.order_by(Employee.id).all())
 
 
-def _scoped_lifecycle_summary(db: Session, employees):
+def _lifecycle_records(db: Session, employees):
     records = []
     for ids in _id_batches(employee.id for employee in employees):
         records.extend(db.query(EmployeeLifecycle).filter(EmployeeLifecycle.employee_id.in_(ids)).all())
+    return records
+
+
+def _scoped_lifecycle_summary(db: Session, employees, records=None):
+    if records is None:
+        records = _lifecycle_records(db, employees)
     record_by_employee = {record.employee_id: record for record in records}
-    today = date.today()
+    today = datetime.now(timezone.utc).date()
 
     status_breakdown = {status: 0 for status in LIFECYCLE_STATUSES}
     status_breakdown["Unrecorded"] = 0
@@ -4659,6 +4665,7 @@ def _scoped_lifecycle_summary(db: Session, employees):
         monthly_exit_counts[date(year, month, 1)] = 0
 
     recorded_exits = 0
+    future_exit_records = 0
     recent_exits_90_days = 0
     unrecorded_inactive = 0
     exit_tenures_months: list[int] = []
@@ -4672,16 +4679,19 @@ def _scoped_lifecycle_summary(db: Session, employees):
             lifecycle_status = record.lifecycle_status if record.lifecycle_status in LIFECYCLE_STATUSES else "Unrecorded"
             status_breakdown[lifecycle_status] = status_breakdown.get(lifecycle_status, 0) + 1
             if lifecycle_status == "Exited" and record.exit_date:
-                recorded_exits += 1
                 exit_date = record.exit_date.date() if isinstance(record.exit_date, datetime) else record.exit_date
+                if exit_date > today:
+                    future_exit_records += 1
+                    continue
+                recorded_exits += 1
                 days_ago = (today - exit_date).days
                 if 0 <= days_ago <= 90:
                     recent_exits_90_days += 1
                 joining_date = employee.date_of_joining.date() if isinstance(employee.date_of_joining, datetime) else employee.date_of_joining
-                tenure_months = (exit_date.year - joining_date.year) * 12 + (exit_date.month - joining_date.month)
-                if exit_date.day < joining_date.day:
-                    tenure_months -= 1
-                if tenure_months >= 0:
+                if joining_date and joining_date <= exit_date:
+                    tenure_months = (exit_date.year - joining_date.year) * 12 + (exit_date.month - joining_date.month)
+                    if exit_date.day < joining_date.day:
+                        tenure_months -= 1
                     exit_tenures_months.append(tenure_months)
 
                 reason = clean_dimension(record.exit_reason)
@@ -4811,6 +4821,7 @@ def _scoped_lifecycle_summary(db: Session, employees):
         "total_employees": len(employees),
         "recorded_lifecycle_records": len(records),
         "recorded_exits": recorded_exits,
+        "future_exit_records": future_exit_records,
         "recent_exits_90_days": recent_exits_90_days,
         "recent_joiners_90_days": recent_joiners_90_days,
         "status_breakdown": status_breakdown,
@@ -5361,8 +5372,12 @@ def get_analytics_summary(
         "Below 60": 0,
     }
 
-    today = date.today()
+    today = datetime.now(timezone.utc).date()
+    lifecycle_records = _lifecycle_records(db, employees)
+    lifecycle_by_employee = {record.employee_id: record for record in lifecycle_records}
     tenure_months: list[float] = []
+    future_joiners = 0
+    planning_active_headcount = 0
     missing_fields = {
         "email": 0,
         "department": 0,
@@ -5407,9 +5422,21 @@ def get_analytics_summary(
             if isinstance(employee.date_of_joining, datetime)
             else employee.date_of_joining
         )
-        if joining_date:
-            tenure = max((today - joining_date).days / 30.44, 0)
-            tenure_months.append(tenure)
+        if employee.is_active and joining_date and joining_date <= today:
+            lifecycle = lifecycle_by_employee.get(employee.id)
+            if not lifecycle or lifecycle.lifecycle_status != 'Exited':
+                planning_active_headcount += 1
+        if joining_date and joining_date > today:
+            future_joiners += 1
+        elif joining_date:
+            record = lifecycle_by_employee.get(employee.id)
+            end_date = None
+            if record and record.lifecycle_status == 'Exited':
+                end_date = record.exit_date.date() if isinstance(record.exit_date, datetime) else record.exit_date
+            elif employee.is_active:
+                end_date = today
+            if end_date and joining_date <= end_date <= today:
+                tenure_months.append((end_date - joining_date).days / 30.44)
 
         for field in missing_fields:
             if field == "performance_score":
@@ -5462,10 +5489,9 @@ def get_analytics_summary(
             if isinstance(employee.date_of_joining, datetime)
             else employee.date_of_joining
         )
-        if not joining_date:
+        if not joining_date or joining_date > today:
             continue
-        if joining_date <= today:
-            valid_joining_dates.append(joining_date)
+        valid_joining_dates.append(joining_date)
         for index, month_start in enumerate(month_starts):
             next_month = (
                 date(month_start.year + 1, 1, 1)
@@ -5492,8 +5518,7 @@ def get_analytics_summary(
         "1–2 yr": 0,
         "2+ yr": 0,
     }
-    for joining_date in valid_joining_dates:
-        months = max((today - joining_date).days / 30.44, 0)
+    for months in tenure_months:
         if months < 3:
             tenure_distribution["< 3 mo"] += 1
         elif months < 6:
@@ -5559,7 +5584,7 @@ def get_analytics_summary(
             insights.append({
                 "type": "info",
                 "title": "Average tenure",
-                "message": f"The average recorded tenure is {average_tenure_months} months based on date of joining.",
+                "message": f"The average recorded tenure is {average_tenure_months} months across {len(tenure_months)} records with valid joining and current or exit dates.",
             })
 
         if invalid_dimension_records:
@@ -5580,6 +5605,12 @@ def get_analytics_summary(
         "performance_scored_count": len(valid_performance_scores),
         "performance_coverage": performance_coverage,
         "average_tenure_months": average_tenure_months,
+        "tenure_sample_count": len(tenure_months),
+        "tenure_excluded_count": total_employees - len(tenure_months),
+        "future_joiners": future_joiners,
+        "planning_active_headcount": planning_active_headcount,
+        "planning_active_exclusions": active_employees - planning_active_headcount,
+        "tenure_basis": "Active records through today and completed exits through their recorded exit dates; future starts and unverifiable tenure excluded.",
         "recent_joiners_90_days": recent_joiners_90_days,
         "monthly_hiring_trend": monthly_hiring_trend,
         "tenure_distribution": tenure_distribution,
@@ -5590,5 +5621,5 @@ def get_analytics_summary(
         "data_quality": missing_fields,
         "insights": insights,
         "recruitment": None if request.state.user["role"] == "manager" else recruitment_summary(db),
-        "lifecycle": _scoped_lifecycle_summary(db, employees),
+        "lifecycle": _scoped_lifecycle_summary(db, employees, lifecycle_records),
     }

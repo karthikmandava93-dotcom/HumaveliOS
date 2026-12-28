@@ -33,6 +33,7 @@ export function WorkforcePlanningPanel({ analytics, role }) {
       ) : (
         <>
           <p style={{ fontSize:'0.9rem' }}>Current active headcount: <strong>{formatCount(baseline)}</strong></p>
+          {Number.isSafeInteger(analytics?.planning_active_headcount)&&<p>Started, marked-active records without a recorded exit. {analytics.planning_active_exclusions} marked-active record(s) excluded from the planning baseline.</p>}
           <div className="workspace-fluid-grid">
             <div>
               <label className="form-label" htmlFor="planning-horizon">Planning horizon</label>

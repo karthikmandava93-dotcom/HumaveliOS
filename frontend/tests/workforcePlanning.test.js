@@ -43,3 +43,9 @@ test('twelve-month horizon and positive target gap preserve exact totals', () =>
   assert.equal(result.targetDifference,4);
   assert.equal(result.totalHires,36);
 });
+
+test('verified planning baseline excludes marked-active future starts and rejects inconsistent values',()=>{
+  assert.equal(activePlanningBaseline({total_employees:5,active_employees:2,planning_active_headcount:1},'hr'),1);
+  assert.equal(activePlanningBaseline({total_employees:5,active_employees:2,planning_active_headcount:3},'hr'),null);
+  assert.equal(activePlanningBaseline({total_employees:5,active_employees:2,planning_active_headcount:null},'hr'),null);
+});

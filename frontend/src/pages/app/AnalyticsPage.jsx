@@ -42,8 +42,8 @@ function AnalyticsWorkspace({user}) {
     const controller=new AbortController();
     const {signal}=controller;
     apiRequest('/analytics/summary',{signal})
-      .then(data=>{if(!signal.aborted)setAnalytics(data);})
-      .catch(err=>{if(!signal.aborted)setError(err.message || 'Could not load analytics.');})
+      .then(data=>{if(!signal.aborted){if(!Number.isSafeInteger(data?.total_employees)||data.total_employees<0)throw Error('Unable to verify workforce analytics.');setAnalytics(data);}})
+      .catch(err=>{if(!signal.aborted){if(err.status===401||err.status===403)setAnalytics(null);setError(err.message || 'Could not load analytics.');}})
       .finally(()=>{if(!signal.aborted)setLoading(false);});
     return()=>controller.abort();
   }, [revision]);
@@ -74,7 +74,7 @@ function AnalyticsWorkspace({user}) {
         <p style={{ fontSize: '0.9rem' }}>Add employee records in Employees 360 to generate analytics.</p>
         {refreshControl}
       </div>
-      {analytics && <WorkforcePlanningPanel key={'planning-' + user?.role} analytics={analytics} role={user?.role} />}
+      {analytics && <WorkforcePlanningPanel key={'planning-' + user?.role} analytics={loading||error?null:analytics} role={user?.role} />}
       </>
     );
   }
@@ -97,13 +97,14 @@ function AnalyticsWorkspace({user}) {
         <div className="app-kpi-card">
           <div className="kpi-tile-label">Total Employees</div>
           <div className="kpi-tile-value">{analytics.total_employees}</div>
-          <div className="kpi-tile-sub">{analytics.active_rate}% active</div>
+          <div className="kpi-tile-sub">{analytics.active_rate}% marked active</div>
         </div>
         <div className="app-kpi-card">
           <div className="kpi-tile-label">Average Tenure</div>
           <div className="kpi-tile-value">
-            {analytics.average_tenure_months !== null ? `${analytics.average_tenure_months} mo` : 'Not enough data'}
+            {Number.isFinite(analytics.average_tenure_months) ? `${analytics.average_tenure_months} mo` : 'Not enough data'}
           </div>
+          {Number.isSafeInteger(analytics.tenure_sample_count)&&<div className="kpi-tile-sub">{analytics.tenure_sample_count} verified records · {analytics.tenure_excluded_count} excluded</div>}
         </div>
         <div className="app-kpi-card">
           <div className="kpi-tile-label">Recent Joiners (90d)</div>
@@ -111,13 +112,14 @@ function AnalyticsWorkspace({user}) {
         </div>
         <div className="app-kpi-card">
           <div className="kpi-tile-label">Recorded Exits</div>
-          <div className="kpi-tile-value">{analytics.lifecycle?.recorded_exits ?? 0}</div>
+          <div className="kpi-tile-value">{analytics.lifecycle?.recorded_exits ?? '—'}</div>
         </div>
       </div>
 
-      <WorkforceReportPanel key={String(user?.sub ?? user?.id) + ":" + user?.role} userId={user?.sub ?? user?.id} analytics={analytics} role={user?.role} />
+      {analytics.tenure_basis&&<p>{analytics.tenure_basis} {analytics.future_joiners>0?`${analytics.future_joiners} future start(s) excluded from actual joining activity.`:''} {analytics.lifecycle?.future_exit_records>0?`${analytics.lifecycle.future_exit_records} future exit record(s) excluded from completed exits.`:''}</p>}
+      <WorkforceReportPanel key={String(user?.sub ?? user?.id) + ":" + user?.role} userId={user?.sub ?? user?.id} analytics={analytics} role={user?.role} stale={loading||Boolean(error)} />
 
-      <WorkforcePlanningPanel key={'planning-' + user?.role} analytics={analytics} role={user?.role} />
+      <WorkforcePlanningPanel key={'planning-' + user?.role} analytics={loading||error?null:analytics} role={user?.role} />
 
       <div className="workspace-fluid-grid">
         <BreakdownBars title="Department Breakdown" data={analytics.department_breakdown} />

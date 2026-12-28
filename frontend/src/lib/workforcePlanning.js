@@ -11,10 +11,11 @@ function parseCount(value, maximum) {
 // No estimates from rounded percentages or total employee records.
 export function activePlanningBaseline(analytics, role) {
   if (!['admin', 'hr', 'manager'].includes(role)) return null;
-  const active = analytics?.active_employees;
+  const hasVerified = analytics && Object.hasOwn(analytics, 'planning_active_headcount');
+  const active = hasVerified ? analytics.planning_active_headcount : analytics?.active_employees;
   const total = analytics?.total_employees;
   return Number.isSafeInteger(active) && active >= 0 &&
-    Number.isSafeInteger(total) && total >= active ? active : null;
+    Number.isSafeInteger(total) && total >= active && (!hasVerified || (Number.isSafeInteger(analytics.active_employees) && analytics.active_employees >= active && analytics.active_employees <= total)) ? active : null;
 }
 
 export function projectHeadcount({ baseline, months, hires, exits, target = '' }) {

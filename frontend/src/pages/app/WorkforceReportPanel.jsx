@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Download } from 'lucide-react';
 import { reportSections, reportRows, reportCsv, reportTemplateStorageKey, loadReportTemplates, normalizeReportTemplates, MAX_REPORT_TEMPLATES } from '../../lib/workforceReport';
 
-export function WorkforceReportPanel({ analytics, role, userId }) {
+export function WorkforceReportPanel({ analytics, role, userId, stale = false }) {
   const available = reportSections(analytics, role);
   const [selected, setSelected] = useState(['workforce']);
   const [error, setError] = useState('');
@@ -53,7 +53,7 @@ export function WorkforceReportPanel({ analytics, role, userId }) {
   }
 
   function download() {
-    if (!rows.length) return;
+    if (stale || !rows.length) return;
     setError('');
     let url;
     let link;
@@ -81,6 +81,7 @@ export function WorkforceReportPanel({ analytics, role, userId }) {
           Choose aggregate metrics from the current analytics snapshot. {role === 'manager' ? 'Direct reports only.' : 'Uses your existing analytics access.'} No individual employee records are included.
         </p>
       </div>
+      {stale&&<p>Export unavailable until analytics refresh succeeds. Your report selection is preserved.</p>}
       <fieldset style={{ margin: 0, minWidth: 0, border: 0, padding: 0 }}>
         <legend style={{ fontWeight: 600, marginBottom: '0.5rem' }}>Report sections</legend>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.65rem 1.3rem' }}>
@@ -98,7 +99,7 @@ export function WorkforceReportPanel({ analytics, role, userId }) {
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelected(available.map(section => section.key))}>Select all</button>
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelected([])}>Clear selection</button>
-        <button type="button" className="btn btn-primary btn-sm" onClick={download} disabled={!rows.length}><Download size={16} aria-hidden="true" /> Download CSV</button>
+        <button type="button" className="btn btn-primary btn-sm" onClick={download} disabled={stale||!rows.length}><Download size={16} aria-hidden="true" /> Download CSV</button>
       </div>
       {storageKey && <section aria-label="Saved report templates" style={{display:'grid',gap:'0.65rem',minWidth:0}}>
         <h3 style={{fontSize:'0.95rem'}}>Saved report templates</h3>

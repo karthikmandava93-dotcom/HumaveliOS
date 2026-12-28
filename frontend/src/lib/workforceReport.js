@@ -3,7 +3,13 @@ const sections = [
   ['workforce', 'Workforce overview', a => [
     ['Total employees', a.total_employees, 'employees'],
     ['Active rate', a.active_rate, '%'],
+    ['Verified active planning baseline', a.planning_active_headcount, 'employees'],
+    ['Marked-active planning exclusions', a.planning_active_exclusions, 'employees'],
     ['Average tenure', a.average_tenure_months, 'months'],
+    ['Tenure sample size', a.tenure_sample_count, 'employees'],
+    ['Tenure exclusions', a.tenure_excluded_count, 'employees'],
+    ['Future joining dates (not actual joins)', a.future_joiners, 'employees'],
+    ['Future exit dates (not completed exits)', a.lifecycle?.future_exit_records, 'employees'],
     ['Recent joiners (90 days)', a.recent_joiners_90_days, 'employees'],
     ['Recorded exits', a.lifecycle?.recorded_exits, 'employees'],
   ]],

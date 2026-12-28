@@ -2880,3 +2880,32 @@ test('V55 compliance distinguishes late receipts and uses exact lookahead pagina
   await expect(tracking.getByRole('button',{name:'Previous employees'})).toBeDisabled();
   await expect(tracking.getByText('Synthetic receipt 0',{exact:true})).toHaveCount(0);
 });
+
+
+test('V56 workforce analytics excludes unverified tenure and blocks stale exports without losing selection',async({page})=>{
+  await loginFixture(page,'hr');
+  let mode='ready';
+  await page.route('**/api/analytics/summary',route=>mode==='forbidden'
+    ?route.fulfill({status:403,json:{detail:'Analytics access revoked'}})
+    :mode==='error'?route.fulfill({status:503,json:{detail:'Synthetic refresh unavailable'}})
+    :route.fulfill({json:{...v16Analytics,total_employees:5,active_employees:2,planning_active_headcount:1,planning_active_exclusions:1,tenure_sample_count:2,tenure_excluded_count:3,future_joiners:1,tenure_basis:'Verified elapsed tenure only.',lifecycle:{recorded_exits:1,future_exit_records:1,status_breakdown:{Active:3}}}}));
+  await page.goto(base+'/app/analytics');
+  await expect(page.getByText('2 verified records · 3 excluded')).toBeVisible();
+  await expect(page.getByText(/1 future start\(s\) excluded from actual joining activity/)).toBeVisible();
+  await expect(page.getByRole('region',{name:'Workforce scenario planning'}).getByText('Current active headcount:',{exact:false})).toContainText('1');
+  const report=page.getByRole('region',{name:'Workforce report builder'});
+  await report.getByRole('button',{name:'Clear selection'}).click();
+  await report.getByRole('checkbox',{name:'Department breakdown'}).check();
+  mode='error';
+  await page.getByRole('button',{name:'Refresh analytics',exact:true}).click();
+  await expect(report.getByRole('button',{name:'Download CSV'})).toBeDisabled();
+  await expect(report.getByRole('checkbox',{name:'Department breakdown'})).toBeChecked();
+  mode='ready';
+  await page.getByRole('button',{name:'Refresh analytics',exact:true}).click();
+  await expect(report.getByRole('button',{name:'Download CSV'})).toBeEnabled();
+  mode='forbidden';
+  await page.getByRole('button',{name:'Refresh analytics',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Retry analytics'})).toBeVisible();
+  await expect(report).toHaveCount(0);
+  await expect(page.getByText('Total Employees',{exact:true})).toHaveCount(0);
+});
