@@ -35,6 +35,11 @@ class LeaveTypeInput(Input):
     label: str = Field(min_length=1, max_length=100)
 
 
+class LeaveTypeState(Input):
+    active: bool = Field(strict=True)
+    expected_active: bool = Field(strict=True)
+
+
 class AllocationInput(Input):
     employee_id: int = Field(gt=0, strict=True)
     leave_type_id: int = Field(gt=0, strict=True)
@@ -311,8 +316,14 @@ def list_types(request: Request, response: Response, db: Session = Depends(get_d
     user = identity(request, db)
     q = db.query(LeaveType)
     if user.role != "hr":
-        q = q.filter(LeaveType.active.is_(True))
-    return [type_shape(row) for row in q.order_by(LeaveType.code).limit(100).all()]
+        # Keep historical labels for authorized records without making retired types selectable.
+        visible_request_types = scoped(db, user, LeaveRequest).with_entities(LeaveRequest.leave_type_id)
+        own = own_employee(db, user)
+        visible_balance_types = db.query(LeaveAllocation.leave_type_id).filter(
+            LeaveAllocation.employee_id == own) if own is not None else db.query(LeaveAllocation.leave_type_id).filter(False)
+        q = q.filter(LeaveType.active.is_(True) | LeaveType.id.in_(visible_request_types) |
+                     LeaveType.id.in_(visible_balance_types))
+    return [type_shape(row) for row in q.order_by(LeaveType.active.desc(), LeaveType.code).limit(100).all()]
 
 
 @router.post("/leave-types", status_code=201)
@@ -325,6 +336,25 @@ def create_type(payload: LeaveTypeInput, request: Request, response: Response, d
     db.add(row)
     flush(db)
     audit(db, user, "LEAVE_TYPE_CREATED", "LeaveType", row.id)
+    commit(db)
+    return type_shape(row)
+
+
+@router.patch("/leave-types/{type_id}")
+def set_type_state(type_id: int, payload: LeaveTypeState, request: Request, response: Response, db: Session = Depends(get_db)):
+    private(response)
+    serialize_write(db)
+    user = identity(request, db)
+    require_hr(user)
+    row = db.query(LeaveType).filter(LeaveType.id == type_id).first()
+    if row is None:
+        raise HTTPException(404, "Leave type unavailable")
+    if row.active != payload.expected_active:
+        raise HTTPException(409, "Leave type changed; refresh before retrying")
+    if row.active == payload.active:
+        return type_shape(row)
+    row.active = payload.active
+    audit(db, user, "LEAVE_TYPE_REACTIVATED" if row.active else "LEAVE_TYPE_RETIRED", "LeaveType", row.id)
     commit(db)
     return type_shape(row)
 

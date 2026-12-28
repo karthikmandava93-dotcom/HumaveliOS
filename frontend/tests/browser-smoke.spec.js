@@ -2938,3 +2938,29 @@ test('V58 admin can restore archived accounts and fails closed on account refres
   await expect(page.getByText(archived.email,{exact:true})).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Create User',exact:true})).toBeDisabled();
 });
+
+test('V59 HR retires and reactivates leave types without hiding existing requests',async({page})=>{
+  await attendanceFixture(page,'hr');
+  let active=true;
+  const day=new Date().toISOString().slice(0,10);
+  await page.route('**/api/attendance-leave/leave-types',route=>route.fulfill({json:[{id:1,code:'ANNUAL',label:'Annual leave',active}]}));
+  await page.route('**/api/attendance-leave/leave-types/1',route=>{
+    const body=route.request().postDataJSON();
+    expect(body.expected_active).toBe(active);
+    active=body.active;
+    return route.fulfill({json:{id:1,code:'ANNUAL',label:'Annual leave',active}});
+  });
+  await page.route('**/api/attendance-leave/requests?*',route=>route.fulfill({json:[{id:1,employee_id:20,leave_type_id:1,start_date:day,end_date:day,days:1,status:'Approved',version:2}]}));
+  await page.goto(base+'/app/attendance-leave');
+  await page.getByRole('button',{name:'HR setup',exact:true}).click();
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Retire ANNUAL'}).click();
+  await expect(page.getByRole('button',{name:'Reactivate ANNUAL'})).toBeVisible();
+  await page.getByRole('button',{name:'Leave requests',exact:true}).click();
+  await expect(page.getByLabel('Leave type',{exact:true})).toBeDisabled();
+  await expect(page.getByText('You · Annual leave',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'HR setup',exact:true}).click();
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Reactivate ANNUAL'}).click();
+  await expect(page.getByRole('button',{name:'Retire ANNUAL'})).toBeVisible();
+});

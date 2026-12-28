@@ -160,7 +160,31 @@ def test_attendance_leave_workflow(tmp_path):
     pending = emp.post(base + "/requests", json={**request_data, "start_date": extra.isoformat(), "end_date": extra.isoformat()})
     assert pending.status_code == 201, pending.text
     assert emp.get(balance_url).json()[0]["available_days"] == 0
+    type_url = base + f"/leave-types/{leave_type}"
+    retire = {"active":False,"expected_active":True}
+    for c in (emp, manager, admin):
+        assert c.patch(type_url,json=retire).status_code == 403
+    event.listen(AuditLog,"before_insert",fail_audit)
+    try:
+        with pytest.raises(RuntimeError,match="synthetic attendance audit failure"):
+            hr.patch(type_url,json=retire)
+    finally:
+        event.remove(AuditLog,"before_insert",fail_audit)
+    assert hr.get(base+"/leave-types").json()[0]["active"] is True
+    assert hr.patch(type_url,json=retire).status_code == 200
+    assert hr.patch(type_url,json=retire).status_code == 409
+    for c in (emp, manager, hr):
+        assert c.get(base+"/leave-types").json()[0]["active"] is False
+    assert other.get(base+"/leave-types").json() == []
+    assert unlinked.get(base+"/leave-types").json() == []
+    assert emp.get(preview_url,params=request_data).status_code == 404
+    assert emp.post(base+"/requests",json=request_data).status_code == 404
+    assert hr.put(base+"/allocations",json=allocation).status_code == 404
+    assert emp.get(balance_url).json()[0]["available_days"] == 0
     assert emp.patch(base + f"/requests/{pending.json()['id']}", json={"status": "Cancelled", "expected_version": 1}).status_code == 200
+    assert emp.get(balance_url).json()[0]["available_days"] == 1
+    assert hr.patch(type_url,json={"active":True,"expected_active":False}).status_code == 200
+    assert other.get(base+"/leave-types").json()[0]["active"] is True
     assert emp.get(balance_url).json()[0]["available_days"] == 1
     assert admin.get(base + "/summary").json()["scope"] == "aggregate"
     assert admin.get(base + "/requests").json() == []
