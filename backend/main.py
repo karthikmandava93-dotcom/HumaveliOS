@@ -3587,17 +3587,45 @@ def list_task_dependencies(prerequisite_id: int, request: Request, db: Session =
     return {"prerequisite_id": task.id, "tasks": [{"id": row.id, "title": row.title, "completed": row.is_completed, "linked": row.id in linked} for row in candidates]}
 
 
+def begin_dependency_write(db: Session):
+    # Serialize graph changes, including concurrent attempts to create a cycle.
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(77110460)"))
+    elif db.get_bind().dialect.name == "sqlite":
+        db.execute(text("BEGIN IMMEDIATE"))
+    else:
+        raise HTTPException(503, "Unsupported dependency write database")
+
+
+def commit_dependency_write(db: Session, request: Request, action: str, a: int, b: int):
+    actor = request.state.user
+    db.add(AuditLog(actor_user_id=int(actor["sub"]), actor_email=actor.get("email") or "unknown",
+                    actor_role=actor.get("role"), action=action, module="Friction Radar",
+                    target_type="FrictionTaskDependency", target_id=f"{a}:{b}",
+                    result="allowed", details="HR confirmed onboarding dependency change"))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Dependency changed; refresh before retrying")
+    except Exception:
+        db.rollback()
+        raise
+
+
 @app.put("/people-friction/dependencies")
 def confirm_task_dependency(payload: TaskDependencyInput, request: Request, db: Session = Depends(get_db)):
     if getattr(request.state, "user", {}).get("role") != "hr":
         raise HTTPException(status_code=403, detail="HR access required")
+    begin_dependency_write(db)
     a, b = payload.prerequisite_id, payload.dependent_id
     first, second = db.get(OnboardingTask, a), db.get(OnboardingTask, b)
     if not first or not second:
         raise HTTPException(status_code=404, detail="Task not found")
     if a == b or first.plan_id != second.plan_id:
         raise HTTPException(status_code=422, detail="Dependencies must link distinct tasks in the same plan")
-    edges = db.query(FrictionTaskDependency).all()
+    task_ids = db.query(OnboardingTask.id).filter(OnboardingTask.plan_id == first.plan_id)
+    edges = db.query(FrictionTaskDependency).filter(FrictionTaskDependency.prerequisite_id.in_(task_ids)).all()
     graph = {}
     for edge in edges:
         graph.setdefault(edge.prerequisite_id, set()).add(edge.dependent_id)
@@ -3611,7 +3639,7 @@ def confirm_task_dependency(payload: TaskDependencyInput, request: Request, db: 
             pending.extend(graph.get(node, ()))
     if b not in graph.get(a, set()):
         db.add(FrictionTaskDependency(prerequisite_id=a, dependent_id=b))
-        db.commit()
+        commit_dependency_write(db, request, "FRICTION_DEPENDENCY_CONFIRMED", a, b)
     return {"prerequisite_id": a, "dependent_id": b, "confirmed": True}
 
 
@@ -3619,9 +3647,11 @@ def confirm_task_dependency(payload: TaskDependencyInput, request: Request, db: 
 def remove_task_dependency(prerequisite_id: int, dependent_id: int, request: Request, db: Session = Depends(get_db)):
     if getattr(request.state, "user", {}).get("role") != "hr":
         raise HTTPException(status_code=403, detail="HR access required")
-    db.query(FrictionTaskDependency).filter_by(prerequisite_id=prerequisite_id, dependent_id=dependent_id).delete()
-    db.commit()
-    return {"removed": True}
+    begin_dependency_write(db)
+    removed = db.query(FrictionTaskDependency).filter_by(prerequisite_id=prerequisite_id, dependent_id=dependent_id).delete()
+    if removed:
+        commit_dependency_write(db, request, "FRICTION_DEPENDENCY_REMOVED", prerequisite_id, dependent_id)
+    return {"removed": bool(removed)}
 
 
 VALID_FRICTION_STATUSES = {"open", "in_progress", "resolved"}
@@ -3632,6 +3662,7 @@ class FrictionActionUpsert(BaseModel):
     owner: str | None = None
     due_date: str | None = None
     notes: str | None = None
+    expected_updated_at: str | None = Field(default=None, max_length=40)
 
 
 def _is_action_overdue(status: str | None, due_date_str: str | None, ref_today: date | None = None) -> bool:
@@ -3719,6 +3750,10 @@ def upsert_people_friction_action(
     if kind == "candidate_stage" and role != "hr":
         raise HTTPException(status_code=403, detail="HR recruitment access required")
 
+    # SQLite needs a write transaction before checking the current action. PostgreSQL
+    # serializes updates and first creation on the source record lock below.
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(text("BEGIN IMMEDIATE"))
     if role == "manager":
         direct_ids = get_manager_scope(request, db)["direct_report_ids"]
         if not _manager_owns_friction_finding(clean_finding_id, direct_ids, db):
@@ -3731,7 +3766,7 @@ def upsert_people_friction_action(
     source_query = db.query(source_model).filter(source_model.id == record_id)
     if hasattr(source_model, "deleted_at"):
         source_query = source_query.filter(source_model.deleted_at.is_(None))
-    if source_query.first() is None:
+    if source_query.with_for_update().first() is None:
         raise HTTPException(status_code=404, detail="Source record not found")
 
     normalized_status = (payload.status or "open").strip().lower()
@@ -3757,8 +3792,12 @@ def upsert_people_friction_action(
     row = (
         db.query(PeopleFrictionAction)
         .filter(PeopleFrictionAction.finding_id == clean_finding_id)
-        .first()
+        .with_for_update().first()
     )
+    if "expected_updated_at" in payload.model_fields_set:
+        current_version = (row.updated_at.isoformat() + "Z") if row and row.updated_at else None
+        if payload.expected_updated_at != current_version:
+            raise HTTPException(409, "Action changed; refresh and review the current record")
     now_dt = datetime.utcnow()
     before = {"status": row.status, "owner": row.owner} if row else {"status": "open", "owner": None}
 
@@ -3783,7 +3822,11 @@ def upsert_people_friction_action(
         row.updated_at = now_dt
 
     db.add(AuditLog(actor_email=str(actor), actor_role=role, action="FRICTION_ACTION_UPDATED", module="Friction Radar", target_type="PeopleFrictionAction", target_id=clean_finding_id, before_data=serialize_audit_json(before), after_data=serialize_audit_json({"status": normalized_status, "owner": clean_owner}), result="allowed"))
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Action record conflict; refresh before retrying")
     db.refresh(row)
     return _serialize_friction_action(row)
 

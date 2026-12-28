@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Radar, RefreshCw, Search, Users, Clock, AlertTriangle } from 'lucide-react';
 import '../../styles/friction-radar.css';
 import { apiRequest } from '../../lib/api';
@@ -100,6 +100,9 @@ function ManualSignalPanel() {
 
 export function FrictionRadarAppPage() {
   const { user } = useAuth();
+  return <FrictionRadarWorkspace key={JSON.stringify([user?.email,user?.role])} user={user}/>;
+}
+function FrictionRadarWorkspace({user}) {
   const isManager = user?.role === 'manager';
   const canViewRecruitment = user?.role === 'hr';
   const [payload, setPayload] = useState(null);
@@ -122,30 +125,40 @@ export function FrictionRadarAppPage() {
   const [draftDueDate, setDraftDueDate] = useState('');
   const [draftNotes, setDraftNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const scanRef=useRef(null);
+  const mutationRef=useRef(false);
 
   const loadFindings = async () => {
+    scanRef.current?.abort();
+    const controller=new AbortController();
+    scanRef.current=controller;
     setLoading(true);
     setScanFailed(false);
     setError('');
     try {
       const res = await apiRequest(
-        `/people-friction?recruitment_stale_days=${recruitmentDays}&goal_stale_days=${goalDays}`
+        `/people-friction?recruitment_stale_days=${recruitmentDays}&goal_stale_days=${goalDays}`,{signal:controller.signal}
       );
+      if(controller.signal.aborted)return;
       if (!Array.isArray(res?.findings) || !res.summary) throw new Error('Unexpected scan response. Please retry or check the connected API.');
       setPayload(res);
       if (res.findings.length > 0 && !res.findings.some((f) => f.id === selectedId)) {
         setSelectedId(res.findings[0].id);
       }
     } catch (err) {
-      setScanFailed(true);
-      setError(err.message || 'Could not load Friction Radar findings.');
+      if(!controller.signal.aborted){
+        if(err.status===401||err.status===403){setPayload(null);setSelectedId(null);}
+        setScanFailed(true);
+        setError(err.message || 'Could not load Friction Radar findings.');
+      }
     } finally {
-      setLoading(false);
+      if(!controller.signal.aborted)setLoading(false);
     }
   };
 
   useEffect(() => {
     loadFindings();
+    return ()=>scanRef.current?.abort();
   }, []);
 
   const filtered = useMemo(() => {
@@ -185,8 +198,8 @@ export function FrictionRadarAppPage() {
 
   const handleSaveAction = async (e) => {
     e.preventDefault();
-    if (!selected || saving || loading || scanFailed) return;
-    setSaving(true);
+    if (!selected || mutationRef.current || saving || loading || scanFailed) return;
+    mutationRef.current=true;setSaving(true);
     setSaveNotice('');
     setError('');
     try {
@@ -197,14 +210,17 @@ export function FrictionRadarAppPage() {
           owner: draftOwner || null,
           due_date: draftDueDate || null,
           notes: draftNotes || null,
+          expected_updated_at: selected.action?.updated_at ?? null,
         },
       });
       setSaveNotice('Action saved.');
       await loadFindings();
     } catch (err) {
       setError(err.message || 'Could not update friction action.');
+      setScanFailed(true);
+      if(err.status===401||err.status===403){setPayload(null);setSelectedId(null);}
     } finally {
-      setSaving(false);
+      mutationRef.current=false;setSaving(false);
     }
   };
 

@@ -2964,3 +2964,23 @@ test('V59 HR retires and reactivates leave types without hiding existing request
   await page.getByRole('button',{name:'Reactivate ANNUAL'}).click();
   await expect(page.getByRole('button',{name:'Retire ANNUAL'})).toBeVisible();
 });
+
+test('V60 action centre removes stale review after failed refresh and recovers',async({page})=>{
+  await loginFixture(page,'hr');
+  let failed=false;
+  const row={id:'performance_goal:1',title:'Synthetic stale review',department:'Test',deadline:'unscheduled',action:{status:'open',updated_at:null}};
+  await page.route('**/api/people-friction/action-centre',route=>failed
+    ?route.fulfill({status:503,json:{detail:'Action briefing unavailable'}})
+    :route.fulfill({json:{as_of:'2026-12-28',summary:{active:1,unassigned:1,overdue:0,due_soon:0,escalations:0},briefing:['Synthetic briefing'],actions:[row]}}));
+  await page.goto(base+'/app/action-centre');
+  await page.getByRole('button',{name:'Review action'}).click();
+  await expect(page.getByRole('region',{name:'Review intervention'})).toBeVisible();
+  failed=true;
+  await page.getByRole('button',{name:'Refresh briefing'}).click();
+  await expect(page.getByRole('alert')).toContainText('Action briefing unavailable');
+  await expect(page.getByRole('region',{name:'Review intervention'})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Review action'})).toHaveCount(0);
+  failed=false;
+  await page.getByRole('button',{name:'Refresh briefing'}).click();
+  await expect(page.getByRole('button',{name:'Review action'})).toBeVisible();
+});

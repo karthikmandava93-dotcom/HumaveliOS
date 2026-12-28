@@ -1,8 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useAuth } from '../../lib/auth';
 import { apiRequest } from '../../lib/api';
 
 export function ActionCentrePage() {
+  const {user}=useAuth();
+  return <ActionCentreWorkspace key={JSON.stringify([user?.email,user?.role])}/>;
+}
+function ActionCentreWorkspace() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -12,13 +17,24 @@ export function ActionCentrePage() {
   const [department, setDepartment] = useState('');
   const [draft, setDraft] = useState(null);
   const [saving, setSaving] = useState(false);
+  const requestRef=useRef(null);
+  const mutationRef=useRef(false);
   async function load() {
-    setLoading(true); setError('');
-    try { setData(await apiRequest('/people-friction/action-centre')); }
-    catch (err) { setError(err.message || 'Unable to load action centre'); }
-    finally { setLoading(false); }
+    requestRef.current?.abort();
+    const controller=new AbortController();
+    requestRef.current=controller;
+    setLoading(true); setError(''); setData(null); setDraft(null);
+    try {
+      const data=await apiRequest('/people-friction/action-centre',{signal:controller.signal});
+      if(!data?.summary||!Array.isArray(data.actions)||!Array.isArray(data.briefing)||data.actions.some(row=>typeof row?.id!=='string'||typeof row.title!=='string'||typeof row.deadline!=='string'||!row.action))throw Error('Unable to verify action centre data');
+      if(!controller.signal.aborted)setData(data);
+    } catch (err) {
+      if(!controller.signal.aborted)setError(err.message || 'Unable to load action centre');
+    } finally {
+      if(!controller.signal.aborted)setLoading(false);
+    }
   }
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); return ()=>requestRef.current?.abort(); }, []);
   const actions = data?.actions || [];
   const departments = [...new Set(actions.map(row => row.department).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const search = query.trim().toLowerCase();
@@ -30,17 +46,17 @@ export function ActionCentrePage() {
   });
   function review(row) {
     setNotice('');
-    setDraft({ id: row.id, title: row.title, owner: row.action.owner || '', due_date: row.action.due_date || '', notes: row.action.notes || '', status: row.action.status || 'open', recommendation: row.intervention });
+    setDraft({ id: row.id, title: row.title, owner: row.action.owner || '', due_date: row.action.due_date || '', notes: row.action.notes || '', status: row.action.status || 'open', recommendation: row.intervention, expected_updated_at: row.action.updated_at ?? null });
   }
   async function confirm(e) {
     e.preventDefault();
-    if (!draft || saving || loading) return;
-    setSaving(true); setError('');
+    if (!draft || !data || mutationRef.current || saving || loading) return;
+    mutationRef.current=true;setSaving(true); setError('');
     try {
-      await apiRequest('/people-friction/actions/' + encodeURIComponent(draft.id), {method:'PUT', body:{owner:draft.owner || null,due_date:draft.due_date || null,notes:draft.notes || null,status:draft.status}});
+      await apiRequest('/people-friction/actions/' + encodeURIComponent(draft.id), {method:'PUT', body:{owner:draft.owner || null,due_date:draft.due_date || null,notes:draft.notes || null,status:draft.status,expected_updated_at:draft.expected_updated_at}});
       setDraft(null); setNotice('Reviewed action saved.'); await load();
-    } catch(err) { setError(err.message || 'Unable to save action'); }
-    finally { setSaving(false); }
+    } catch(err) { const message=err.message || 'Unable to save action';await load();setError(message); }
+    finally { mutationRef.current=false;setSaving(false); }
   }
   return <>
     <div className="app-page-header"><div><div className="module-header-kicker">Human-supervised automation</div><h1 className="app-page-title">HR Action Centre</h1><p>Know what needs attention next. Review recommended interventions and monitor deadlines.</p></div><button type="button" className="btn btn-secondary" disabled={loading || saving} onClick={load}>Refresh briefing</button></div>
