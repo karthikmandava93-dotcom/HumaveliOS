@@ -2796,3 +2796,21 @@ test('V52 offboarding case refresh revokes stale actionable detail',async({page}
   await expect(page.getByRole('region',{name:'Exit case details'})).toHaveCount(0);
   await expect(panel.getByRole('button',{name:'Record feedback'})).toHaveCount(0);
 });
+
+test('V53 pulse rejects unverified aggregate data and retries without revealing small counts',async({page})=>{
+  const questions=await pulseFixture(page,'hr');
+  const day=new Date().toISOString().slice(0,10);
+  await page.route('**/api/pulse/surveys?**',route=>route.fulfill({json:[{id:8,title:'Closed synthetic pulse',deadline:day,status:'Closed',eligible:true,submitted:true,can_submit:false}]}));
+  let valid=false;
+  await page.route('**/api/pulse/surveys/8/results',route=>route.fulfill({json:{status:'available',minimum_responses:5,eligible_count:10,response_count:valid?5:4,response_rate:valid?50:40,questions:questions.map(q=>({...q,average:valid?4.2:5.5}))}}));
+  await page.goto(base+'/app/pulse');
+  await page.getByRole('button',{name:'Open Closed synthetic pulse'}).click();
+  const panel=page.getByRole('region',{name:'Aggregate results'});
+  await expect(panel.getByRole('alert')).toContainText('Survey report could not be verified.');
+  await expect(panel.getByText('Responses',{exact:true})).toHaveCount(0);
+  await expect(panel.locator('progress')).toHaveCount(0);
+  valid=true;
+  await panel.getByRole('button',{name:'Retry survey results'}).click();
+  await expect(panel.getByText('50%',{exact:true})).toBeVisible();
+  await expect(panel.getByText('4.20 / 5',{exact:true})).toHaveCount(5);
+});

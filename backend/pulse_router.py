@@ -4,7 +4,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
-from sqlalchemy import text
+from sqlalchemy import text, func, case
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -103,6 +103,22 @@ def commit(db):
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "Survey operation conflict")
+
+
+def verified_aggregates(db, row):
+    """Never accept or publish totals inconsistent with the immutable cohort."""
+    eligible, submitted = db.query(
+        func.count(PulseEligibility.id),
+        func.coalesce(func.sum(case((PulseEligibility.submitted.is_(True), 1), else_=0)), 0),
+    ).filter(PulseEligibility.survey_id == row.id).one()
+    aggregates = db.query(PulseAggregate).filter_by(survey_id=row.id).all()
+    keys = {key for key, _ in QUESTIONS}
+    if (row.question_set != 1 or eligible != row.eligible_count or submitted != row.response_count
+            or row.eligible_count < MIN_RESPONSES or not 0 <= row.response_count <= row.eligible_count
+            or len(aggregates) != len(keys) or {a.question_key for a in aggregates} != keys
+            or any(not row.response_count <= a.score_sum <= 5 * row.response_count for a in aggregates)):
+        raise HTTPException(409, "Survey aggregate state is unavailable")
+    return aggregates
 
 
 def shape(row, participant=None):
@@ -212,9 +228,7 @@ def respond(survey_id: int, payload: Answers, request: Request, response: Respon
         raise HTTPException(409, "A response has already been submitted")
     if set(payload.answers) != {key for key, _ in QUESTIONS} or any(not 1 <= score <= 5 for score in payload.answers.values()):
         raise HTTPException(422, "Complete all five questions with integer ratings from 1 to 5")
-    aggregates = db.query(PulseAggregate).filter_by(survey_id=row.id).all()
-    if {a.question_key for a in aggregates} != {key for key, _ in QUESTIONS}:
-        raise HTTPException(409, "Survey aggregate state is unavailable")
+    aggregates = verified_aggregates(db, row)
     for aggregate in aggregates:
         aggregate.score_sum += payload.answers[aggregate.question_key]
     row.response_count += 1
@@ -236,9 +250,7 @@ def results(survey_id: int, request: Request, response: Response, db: Session = 
     if row.response_count < MIN_RESPONSES:
         # Do not disclose the exact small cohort count, scores, or individual participation.
         return {"status": "suppressed", "minimum_responses": MIN_RESPONSES}
-    totals = {a.question_key: a.score_sum for a in db.query(PulseAggregate).filter_by(survey_id=row.id).all()}
-    if set(totals) != {key for key, _ in QUESTIONS}:
-        raise HTTPException(409, "Survey aggregate state is unavailable")
+    totals = {a.question_key: a.score_sum for a in verified_aggregates(db, row)}
     return {"status": "available", "minimum_responses": MIN_RESPONSES,
             "eligible_count": row.eligible_count, "response_count": row.response_count,
             "response_rate": round(100 * row.response_count / row.eligible_count, 1),

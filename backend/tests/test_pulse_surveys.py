@@ -97,6 +97,23 @@ def test_pulse_survey_lifecycle(tmp_path):
     with SessionLocal() as db:
         assert db.get(PulseSurvey,sid).response_count == 0
         assert all(a.score_sum == 0 for a in db.query(PulseAggregate).filter_by(survey_id=sid))
+    # Inconsistent synthetic counters or scores must not accept another response.
+    with SessionLocal() as db:
+        db.get(PulseSurvey,sid).response_count=1
+        db.commit()
+    bad=emp.post(url+"/respond",json=answers)
+    assert bad.status_code==409 and bad.json()=={"detail":"Survey aggregate state is unavailable"}
+    with SessionLocal() as db:
+        db.get(PulseSurvey,sid).response_count=0
+        first=db.query(PulseAggregate).filter_by(survey_id=sid).first()
+        first.score_sum=1
+        db.commit()
+    assert emp.post(url+"/respond",json=answers).status_code==409
+    with SessionLocal() as db:
+        first=db.query(PulseAggregate).filter_by(survey_id=sid).first()
+        first.score_sum=0
+        db.commit()
+    assert emp.get(base).json()[0]["submitted"] is False
     assert emp.post(url+"/respond",json=answers).status_code == 201
     assert emp.post(url+"/respond",json=answers).status_code == 409
     assert emp.get(base).json()[0]["submitted"] is True
@@ -131,3 +148,22 @@ def test_pulse_survey_lifecycle(tmp_path):
         assert all(a.score_sum == 15 for a in db.query(PulseAggregate).filter_by(survey_id=second))
         assert db.query(AuditLog).filter(AuditLog.module=="Pulse & Surveys").count() == 6
         assert db.query(AuditLog).filter(AuditLog.module=="Pulse & Surveys",AuditLog.actor_role!="hr").count() == 0
+
+    # A closed report must never publish contradictory counts or out-of-range ratings.
+    with SessionLocal() as db:
+        row=db.get(PulseSurvey,second)
+        row.response_count=6
+        db.commit()
+    bad=hr.get(second_url+"/results")
+    assert bad.status_code==409 and bad.json()=={"detail":"Survey aggregate state is unavailable"}
+    with SessionLocal() as db:
+        db.get(PulseSurvey,second).response_count=5
+        first=db.query(PulseAggregate).filter_by(survey_id=second).first()
+        first.score_sum=26
+        db.commit()
+    assert hr.get(second_url+"/results").status_code==409
+    with SessionLocal() as db:
+        first=db.query(PulseAggregate).filter_by(survey_id=second).first()
+        first.score_sum=15
+        db.commit()
+    assert hr.get(second_url+"/results").json()==results
