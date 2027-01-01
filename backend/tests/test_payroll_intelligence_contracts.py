@@ -1,0 +1,63 @@
+"""Offline adapter contracts and exact variance evidence; synthetic records only."""
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+
+def test_adapter_contracts():
+    import pytest
+    from payroll_connectors import GustoSnapshotConnector, ZohoPayrollSnapshotConnector, ConnectorError, money, connector_for
+    from payroll_intelligence import audit_run, compare_runs
+    common={"run_ref":"r1","complete":True,"period_start":"2026-12-01","period_end":"2026-12-31",
+            "currency":"USD","comparable_group":"synthetic-monthly","status":"calculated"}
+    raw={**common,"employee_compensations":[{"employee_uuid":"a","excluded":False,"gross_pay":"1000.50","net_pay":"900.25"},
+                                          {"employee_uuid":"b","excluded":True,"gross_pay":None,"net_pay":None}]}
+    snap=connector_for("gusto", loader=lambda _:raw).get_run("r1")
+    with pytest.raises(ConnectorError): connector_for("gusto")
+    assert snap.employees[0].net==Decimal("900.25")
+    assert snap.employees[0].deductions is None
+    assert audit_run(snap)["totals"]["net"]=="900.25"
+    assert audit_run(snap)["counts"]=={"calculated":1,"excluded":1}
+    assert audit_run(snap)["finding_count"]==0
+    for bad in (None,{**raw,"employee_compensations":[None]},{**raw,"complete":False},{**raw,"run_ref":"different"},
+                {**raw,"employee_compensations":raw["employee_compensations"]*2}):
+        with pytest.raises(ConnectorError):GustoSnapshotConnector(lambda _:bad).get_run("r1")
+    zoho={**common,"currency":"INR","employee_details":[{"code":0,"employee":{"employee_id":"z1","gross_pay":1000,
+                                                                              "net_pay":900,"total_deductions":50}}]}
+    z=ZohoPayrollSnapshotConnector(lambda _:zoho).get_run("r1")
+    assert z.employees[0].deductions==Decimal("50.00")
+    assert audit_run(z)["finding_count"]==0 # provider semantics not assumed
+    assert "not asserted" in audit_run(z)["reconciliation_basis"]
+    with pytest.raises(ConnectorError):compare_runs(snap,z)
+    for value in ("1.001","NaN","Infinity",True):
+        with pytest.raises(ConnectorError): money(value)
+
+
+def test_exact_native_audit_and_variance():
+    from payroll_connectors import PayrollLine, PayrollPerson, PayrollSnapshot, ConnectorError
+    from payroll_intelligence import audit_run, compare_runs
+    import pytest
+    def person(ref,gross,ded,net,block=False):
+        if block:return PayrollPerson(ref,"blocked",None,None,None,None,"gross_minus_deductions","MISSING_COMPENSATION")
+        gross,ded,net=map(Decimal,(gross,ded,net))
+        return PayrollPerson(ref,"calculated",gross,ded,Decimal("0"),net,"gross_minus_deductions",
+                             lines=(PayrollLine("BASIC","earning",gross),PayrollLine("TAX","deduction",ded)))
+    old=PayrollSnapshot("humavelios","1","INR",date(2026,11,1),date(2026,11,30),"Calculated",True,
+                        (person("1","10000","1000","9000"),person("2","1000","100","900")),"native:policy","1")
+    now=PayrollSnapshot("humavelios","2","INR",date(2026,12,1),date(2026,12,31),"Blocked",True,
+                        (person("1","12500","1000","11500"),person("3","0","0","0",True)),"native:policy","1")
+    report=audit_run(now)
+    assert report["totals"]["net"]=="11500.00"
+    assert report["counts"]["blocked"]==1
+    assert report["finding_count"]==1
+    change=compare_runs(now,old)
+    assert change["new_employee_refs"]==["3"] and change["missing_employee_refs"]==["2"]
+    assert change["review_count"]==1
+    assert change["changes"][0]["net_change"]=="2500.00"
+    assert change["changes"][0]["evidence"][0]["component"]=="gross"
+    bad=PayrollSnapshot("humavelios","3","INR",date(2026,12,1),date(2026,12,31),"Calculated",True,
+                        (person("1","12000","1000","10000"),),"native:policy","2")
+    assert any(x["code"]=="NET_RECONCILIATION" for x in audit_run(bad)["findings"])
+    with pytest.raises(ConnectorError):compare_runs(now,now)

@@ -3013,3 +3013,34 @@ test('PE1 employee check-ins preserve the official result and show recorded evid
   await panel.getByRole('button',{name:'Review check-ins for Cases resolved'}).click();
   await expect(panel.getByText('Synthetic evidence',{exact:true})).toBeVisible();
 });
+
+test('PI1 payroll intelligence uses explicit audit grants and selected run evidence',async({page})=>{
+  await loginFixture(page,'hr');
+  await page.route('**/api/payroll/**',route=>{
+    const p=new URL(route.request().url()).pathname;
+    const q=new URL(route.request().url()).searchParams;
+    if(p.endsWith('/release-availability'))return route.fulfill({json:{disbursements:false}});
+    if(p.endsWith('/access'))return route.fulfill({json:{capabilities:['period.read','compensation.read','audit.read'],own_employee_id:null}});
+    if(p.endsWith('/intelligence/runs'))return route.fulfill({json:{items:[{id:12,year:2026,month:12,revision:1,status:'Calculated',currency:'INR'},{id:11,year:2026,month:11,revision:1,status:'Calculated',currency:'INR'}],has_more:false}});
+    if(p.endsWith('/intelligence/runs/12/audit')){
+      expect(q.get('compare_run_id')).toBe('11');
+      return route.fulfill({json:{audit:{run_ref:'12',currency:'INR',period_start:'2026-12-01',period_end:'2026-12-31',reconciliation_basis:'native exact line and net reconciliation',totals:{net:'11500.00'},amount_coverage:{net:1},counts:{calculated:1},candidate_count:1,finding_count:0,findings:[],limitations:[],findings_has_more:false},variance:{comparison:'earlier_period',review_count:1,new_employee_refs_count:0,missing_employee_refs_count:0,total_changes:{net:'2500.00'},changes:[{employee_ref:'1',status:'review',reason:'Observed difference',net_change:'2500.00',evidence:[]}],limitations:[],changes_has_more:false}}});
+    }
+    if(p.endsWith('/intelligence/query')){
+      expect(route.request().postDataJSON()).toMatchObject({run_id:12,compare_run_id:11,question:'What is total net pay?'});
+      return route.fulfill({json:{answer:'Net: INR 11500.00 (1 calculated rows).',source:{run_ref:'12',period_start:'2026-12-01',period_end:'2026-12-31'},ai_enabled:false}});
+    }
+    if(p.endsWith('/governance/queue'))return route.fulfill({json:{available:[],approvals:[]}});
+    return route.fulfill({json:[]});
+  });
+  await page.goto(base+'/app/payroll');
+  await page.getByRole('button',{name:'Open payroll intelligence'}).click();
+  const panel=page.getByRole('region',{name:'Payroll Intelligence',exact:true});
+  await panel.getByLabel('Audit run').selectOption('12');
+  await panel.getByLabel('Compare with').selectOption('11');
+  await panel.getByRole('button',{name:'Audit selected run'}).click();
+  await expect(panel.getByText('Recorded net change: INR 2500.00')).toBeVisible();
+  await panel.getByLabel('Ask about this payroll run').fill('What is total net pay?');
+  await panel.getByRole('button',{name:'Ask payroll'}).click();
+  await expect(panel.getByText('Net: INR 11500.00 (1 calculated rows).')).toBeVisible();
+});
