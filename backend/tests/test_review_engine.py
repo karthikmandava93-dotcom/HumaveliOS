@@ -87,6 +87,8 @@ def test_review_engine(tmp_path):
     assert outsider.post(sub+"/draft",json={"expected_version":1}).status_code==403
     response=hr.post(sub+"/draft",json={"expected_version":1});assert response.status_code==201,response.text
     draft=response.json()["draft"];assert draft["ai_enabled"] is False
+    assert draft["mode"]=="rules_v2"
+    assert draft["evidence"]["synthesis"]["inference_reason"]=="provider_not_enabled"
     assert draft["evidence"]["check_ins_total"]==1
     assert draft["evidence"]["check_ins"][0]["official_actual"]==3
     assert "out-period" not in str(draft["evidence"])

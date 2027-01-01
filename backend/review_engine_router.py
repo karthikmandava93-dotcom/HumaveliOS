@@ -1,5 +1,4 @@
 """Explicitly assigned 360 reviews, evidence snapshots and human-only publication."""
-from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 import json
 from typing import Literal
@@ -10,6 +9,7 @@ from sqlalchemy.orm import Session
 from database import get_db
 from models import AuditLog, Employee, User, UserEmployeeLink, PerformanceCheckIn, PerformanceKeyResult, PerformanceGoal
 from review_models import ReviewCycle, ReviewSubject, ReviewAssignment, ReviewEvidenceDraft
+from review_synthesis import review_synthesis
 from performance_engine_router import private, serialize_write
 from security import extract_request_token, verify_session_token
 
@@ -358,31 +358,6 @@ def evidence_snapshot(db,s,c):
             "check_ins":checks,"assigned_reviewers":len(assignments),"submitted_feedback":feedback}
 
 
-def rules_draft(snapshot):
-    """Local, deterministic evidence draft. No rating, inference or external call."""
-    feedback=snapshot["submitted_feedback"]; checks=snapshot["check_ins"]
-    lines=[f"Review period {snapshot['period_start']} to {snapshot['period_end']}.",
-           f"{len(feedback)} of {snapshot['assigned_reviewers']} assigned feedback responses were submitted; "
-           f"{snapshot['check_ins_total']} check-ins recorded during the evidence period."]
-    if snapshot["check_ins_truncated"]:lines.append("Only the newest 100 check-ins are included; review remaining records separately.")
-    latest={}
-    for x in checks:latest.setdefault(x["key_result_id"],x)
-    for x in list(latest.values())[:15]:
-        lines.append(f"[{x['source']}] Key result {x['key_result_id']} on {x['date']}: official {x['official_actual']} / target {x['target']}; "
-                     f"reported {x['reported_actual']}; reported confidence {x['confidence']}.")
-    if len(latest)>15:lines.append("Additional key results are in the evidence panel.")
-    if not checks:lines.append("No OKR check-in evidence was captured in the configured period.")
-    if feedback:
-        counts=Counter(x["relationship"] for x in feedback)
-        lines.append("Feedback coverage: "+", ".join(f"{k}: {v}" for k,v in sorted(counts.items()))+".")
-        # Source references guide the human author; raw confidential text is not copied into a release draft.
-        lines.append("Strengths and growth: review submitted observations from "+", ".join("["+x["source"]+"]" for x in feedback)+
-                     ". Verify examples, resolve conflicting observations and write a privacy-reviewed summary.")
-    else:lines.append("No submitted review feedback; do not infer performance conclusions.")
-    lines.append("Human review required. This draft is evidence inventory, not a performance rating or recommendation.")
-    return "\n".join(lines)
-
-
 @router.post("/subjects/{subject_id}/draft",status_code=201)
 def generate(subject_id:int,payload:Version,request:Request,response:Response,db:Session=Depends(get_db)):
     user=principal(request,response,db,hr=True,write=True);s=subject_row(db,subject_id);independent_subject(db,user,s);c=cycle_row(db,s.cycle_id)
@@ -393,9 +368,11 @@ def generate(subject_id:int,payload:Version,request:Request,response:Response,db
     if calibration and calibration.status in ("Proposed","Approved"):
         raise HTTPException(409,"Return pending calibration before generating a new evidence draft; approved calibration is immutable")
     snapshot=evidence_snapshot(db,s,c)
+    synthesis=review_synthesis(snapshot)
+    snapshot["synthesis"]={k:v for k,v in synthesis.items() if k!="text"}
     revision=(db.query(func.max(ReviewEvidenceDraft.revision)).filter_by(subject_id=s.id).scalar() or 0)+1
-    row=ReviewEvidenceDraft(subject_id=s.id,revision=revision,mode="rules_v1",evidence_json=json.dumps(snapshot,ensure_ascii=False),
-                            draft_text=rules_draft(snapshot),created_by=user.id)
+    row=ReviewEvidenceDraft(subject_id=s.id,revision=revision,mode=synthesis["mode"],evidence_json=json.dumps(snapshot,ensure_ascii=False),
+                            draft_text=synthesis["text"],created_by=user.id)
     db.add(row);db.flush();s.version+=1
     audit(db,user,"REVIEW_EVIDENCE_DRAFT_CREATED","ReviewEvidenceDraft",row.id);commit(db)
     return {"draft":draft_shape(row),"subject_version":s.version}

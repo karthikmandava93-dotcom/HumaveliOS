@@ -3073,7 +3073,7 @@ test('PE2 HR must review and explicitly confirm before releasing an evidence dra
   const cycle={id:7,title:'Synthetic closed cycle',period_start:'2026-10-01',period_end:'2026-12-31',deadline:'2027-01-10',version:4,status:'Closed'};
   let generated=false,released=false;
   const subject=()=>({id:8,employee_id:40,employee_name:'Synthetic subject',version:released?3:generated?2:1,released_at:released?'2027-01-01':null,released_summary:released?'Human reviewed summary':null});
-  const draft={revision:1,mode:'rules_v1',draft_text:'[check-in:1] official 3 / target 10. Human review required.',evidence:{check_ins_total:1,check_ins:[{source:'check-in:1',date:'2026-12-01',official_actual:3,target:10,reported_actual:4,note:'Synthetic note'}]}};
+  const draft={revision:1,mode:'rules_v2',draft_text:'[check-in:1] official 3 / target 10. Human review required.',evidence:{check_ins_total:1,check_ins:[{source:'check-in:1',date:'2026-12-01',official_actual:3,target:10,reported_actual:4,note:'Synthetic note'}]}};
   await page.route('**/api/review-engine/**',route=>{
     const p=new URL(route.request().url()).pathname;
     if(p.endsWith('/mine'))return route.fulfill({json:{assignments:[],released:[],assignments_has_more:false,released_has_more:false}});
@@ -3089,6 +3089,7 @@ test('PE2 HR must review and explicitly confirm before releasing an evidence dra
   await panel.getByRole('button',{name:'Manage cycle'}).click();
   await panel.getByRole('button',{name:'Review evidence'}).click();
   await panel.getByRole('button',{name:'Generate evidence draft'}).click();
+  await expect(panel.getByText('Source-cited rules-based synthesis. External AI is not enabled; no automatic rating is generated.')).toBeVisible();
   const release=panel.getByRole('button',{name:'Release reviewed summary'});
   await expect(release).toBeDisabled();
   await panel.getByLabel('Human-reviewed release summary').fill('Human reviewed summary');
