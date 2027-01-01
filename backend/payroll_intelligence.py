@@ -1,17 +1,23 @@
 """Deterministic, explainable payroll evidence layer; no statutory advice."""
 from decimal import Decimal
 from collections import Counter, defaultdict
+from evidence_attention import attention_summary
 from payroll_connectors import PayrollSnapshot, PayrollPerson, ZERO, amount_text, ConnectorError
 
 
 def total_people(rows):
-    metrics = {}
-    coverage = {}
-    for field in ("gross", "deductions", "employer", "net"):
-        known = [getattr(r, field) for r in rows if r.status == "calculated" and getattr(r, field) is not None]
-        metrics[field] = amount_text(sum(known, ZERO)) if known else None
-        coverage[field] = len(known)
-    return metrics, coverage
+    fields=("gross","deductions","employer","net")
+    totals={k:ZERO for k in fields}
+    coverage={k:0 for k in fields}
+    for row in rows:
+        if row.status!="calculated":
+            continue
+        for field in fields:
+            value=getattr(row,field)
+            if value is not None:
+                totals[field]+=value
+                coverage[field]+=1
+    return {k:amount_text(totals[k]) if coverage[k] else None for k in fields}, coverage
 
 
 def line_totals(row):
@@ -51,7 +57,16 @@ def audit_run(snapshot: PayrollSnapshot):
                 if getattr(row,field) is not None and amounts[kind] != getattr(row,field):
                     findings.append({"employee_ref":row.employee_ref,"code":"LINE_TOTAL_"+field.upper(),"severity":"critical",
                                      "detail":"Recorded component lines do not sum to the recorded total"})
-    return {"run_ref":snapshot.run_ref,"provider":snapshot.provider,"currency":snapshot.currency,
+    groups=Counter()
+    for finding in findings:
+        code=finding["code"]
+        category=("reconciliation" if code=="NET_RECONCILIATION" or code.startswith("LINE_TOTAL_")
+                  else "blocked" if code=="PAYROLL_REVIEW_REQUIRED"
+                  else "missing" if code.startswith("MISSING_")
+                  else "negative_amount" if code.startswith("NEGATIVE_")
+                  else "other")
+        groups[category]+=1
+    return {"attention":attention_summary("payroll_audit",dict(groups)), "run_ref":snapshot.run_ref,"provider":snapshot.provider,"currency":snapshot.currency,
             "period_start":snapshot.period_start.isoformat(),"period_end":snapshot.period_end.isoformat(),
             "status":snapshot.status,"complete":snapshot.complete,"counts":dict(counts),
             "totals":metrics,"amount_coverage":coverage,

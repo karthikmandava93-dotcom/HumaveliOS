@@ -84,7 +84,20 @@ def test_performance_engine_check_ins(tmp_path):
     assert monitored["latest_check_in"]["reported_actual"]==5
     assert monitored["health"]["status"]=="At risk"
     assert any("differs" in r for r in monitored["health"]["reasons"])
-    assert employee.get(root).json()["ai_enabled"] is False
+    page=employee.get(root).json()
+    assert page["ai_enabled"] is False
+    attention=page["attention"]
+    assert attention["scope"]=="visible_page" and attention["ai_enabled"] is False
+    assert {r["category"] for r in attention["items"]}=={"blocked_or_at_risk","overdue","reported_gap"}
+    assert all(r["count"]==1 for r in attention["items"])
+    assert "Synthetic evidence" not in str(attention) and "Awaiting test input" not in str(attention)
+    assert "blocked_or_at_risk" not in {r["category"] for r in other.get(root).json()["attention"]["items"]}
+    with SessionLocal() as db:
+        db.get(PerformanceKeyResult,keys["employee"]).target=20
+        db.commit()
+    changed=employee.get(root).json()
+    assert "target_changed" in changed["items"][0]["health"]["signals"]
+    assert "target_changed" in {r["category"] for r in changed["attention"]["items"]}
     with SessionLocal() as db:
         assert db.query(PerformanceCheckIn).count()==1
         assert db.query(AuditLog).filter_by(action="PERFORMANCE_CHECK_IN_RECORDED").count()==1
@@ -94,3 +107,33 @@ def test_performance_engine_check_ins(tmp_path):
         db.commit()
     assert employee.get(own).status_code==404
     assert employee.post(own,json={**data,"request_key":"synthetic-002"}).status_code==404
+
+    # The 100-row page must remain bounded with no per-key database query.
+    from database import engine
+    with SessionLocal() as db:
+        other_key=db.get(PerformanceKeyResult,keys["other"])
+        other_goal=db.get(PerformanceGoal,other_key.goal_id)
+        goals=[PerformanceGoal(employee_id=other_goal.employee_id,title="Synthetic scale "+str(i),cycle="2027-Q1",
+                   due_date=other_goal.due_date,progress=10,status="In Progress") for i in range(100)]
+        db.add_all(goals);db.flush()
+        db.add_all(PerformanceKeyResult(objective_id=other_key.objective_id,goal_id=goal.id,
+                   metric="Synthetic scale",target=10,actual=2) for goal in goals)
+        db.commit()
+    statements=[]
+    def count_queries(conn,cursor,statement,parameters,context,executemany):
+        if statement.lstrip().upper().startswith("SELECT"):
+            statements.append(statement)
+    event.listen(engine,"before_cursor_execute",count_queries)
+    try:
+        single=hr.get(root,params={"limit":1})
+        first=len(statements);statements.clear()
+        large=hr.get(root,params={"limit":100})
+        second=len(statements)
+    finally:
+        event.remove(engine,"before_cursor_execute",count_queries)
+    assert single.status_code==large.status_code==200
+    assert len(large.json()["items"])==100 and large.json()["has_more"]
+    assert second==first and second<=12,(first,second)
+    assert len(hr.get(root,params={"offset":100,"limit":100}).json()["items"])==1
+    assert employee.get(root).json()["attention"]["items"]==[]
+    assert manager.get(root).json()["attention"]["items"]==[]

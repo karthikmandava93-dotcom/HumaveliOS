@@ -2989,7 +2989,7 @@ test('PE1 employee check-ins preserve the official result and show recorded evid
   await goalsFixture(page,'employee');
   let checkIn=null;
   const row={id:33,goal_id:1,goal_title:'Synthetic quarterly goal',employee_name:'Synthetic employee',objective_title:'Synthetic objective',cycle:'2027-Q1',metric:'Cases resolved',target:10,official_actual:2,can_check_in:true,health:{status:'Needs check-in',reasons:['No check-in recorded']}};
-  await page.route('**/api/performance-engine/key-results?*',route=>route.fulfill({json:{items:[{...row,latest_check_in:checkIn,health:checkIn?{status:'At risk',reasons:['Reported progress differs from the official result; review before updating']}:row.health}],has_more:false}}));
+  await page.route('**/api/performance-engine/key-results?*',route=>route.fulfill({json:{items:[{...row,latest_check_in:checkIn,health:checkIn?{status:'At risk',reasons:['Reported progress differs from the official result; review before updating']}:row.health}],attention:{scope:'visible_page',items:[checkIn?{category:'reported_gap',label:'Reported and official progress differ',count:1}:{category:'missing_check_in',label:'Missing or stale check-in',count:1}]},has_more:false}}));
   await page.route('**/api/performance-engine/key-results/33/check-ins?*',route=>route.fulfill({json:{items:checkIn?[checkIn]:[],has_more:false}}));
   await page.route('**/api/performance-engine/key-results/33/check-ins',route=>{
     const body=route.request().postDataJSON();
@@ -3003,6 +3003,7 @@ test('PE1 employee check-ins preserve the official result and show recorded evid
   await page.getByRole('button',{name:'Check-ins',exact:true}).click();
   const panel=page.getByRole('region',{name:'Continuous OKR check-ins'});
   await expect(panel.getByText('Cases resolved: official 2 / 10')).toBeVisible();
+  await expect(panel.getByText('Missing or stale check-in: 1')).toBeVisible();
   await panel.getByRole('button',{name:'Review check-ins for Cases resolved'}).click();
   await panel.getByLabel('Reported actual').fill('5');
   await panel.getByLabel('Confidence').selectOption('At risk');
@@ -3010,6 +3011,7 @@ test('PE1 employee check-ins preserve the official result and show recorded evid
   await panel.getByRole('button',{name:'Record check-in'}).click();
   await expect(panel.getByText('Check-in recorded. Official result unchanged.')).toBeVisible();
   await expect(panel.getByText('Cases resolved: official 2 / 10 · Reported 5')).toBeVisible();
+  await expect(panel.getByText('Reported and official progress differ: 1')).toBeVisible();
   await panel.getByRole('button',{name:'Review check-ins for Cases resolved'}).click();
   await expect(panel.getByText('Synthetic evidence',{exact:true})).toBeVisible();
 });
@@ -3024,7 +3026,7 @@ test('PI1 payroll intelligence uses explicit audit grants and selected run evide
     if(p.endsWith('/intelligence/runs'))return route.fulfill({json:{items:[{id:12,year:2026,month:12,revision:1,status:'Calculated',currency:'INR'},{id:11,year:2026,month:11,revision:1,status:'Calculated',currency:'INR'}],has_more:false}});
     if(p.endsWith('/intelligence/runs/12/audit')){
       expect(q.get('compare_run_id')).toBe('11');
-      return route.fulfill({json:{audit:{run_ref:'12',currency:'INR',period_start:'2026-12-01',period_end:'2026-12-31',reconciliation_basis:'native exact line and net reconciliation',totals:{net:'11500.00'},amount_coverage:{net:1},counts:{calculated:1},candidate_count:1,finding_count:0,findings:[],limitations:[],findings_has_more:false},variance:{comparison:'earlier_period',review_count:1,new_employee_refs_count:0,missing_employee_refs_count:0,total_changes:{net:'2500.00'},changes:[{employee_ref:'1',status:'review',reason:'Observed difference',net_change:'2500.00',evidence:[]}],limitations:[],changes_has_more:false}}});
+      return route.fulfill({json:{audit:{run_ref:'12',currency:'INR',period_start:'2026-12-01',period_end:'2026-12-31',reconciliation_basis:'native exact line and net reconciliation',totals:{net:'11500.00'},amount_coverage:{net:1},counts:{calculated:1},candidate_count:1,finding_count:1,attention:{scope:'selected_run',items:[{category:'reconciliation',label:'Reconciliation findings',count:1}]},findings:[{employee_ref:'1',code:'NET_RECONCILIATION',severity:'critical',detail:'Synthetic finding'}],limitations:[],findings_has_more:false},variance:{comparison:'earlier_period',review_count:1,new_employee_refs_count:0,missing_employee_refs_count:0,total_changes:{net:'2500.00'},changes:[{employee_ref:'1',status:'review',reason:'Observed difference',net_change:'2500.00',evidence:[]}],limitations:[],changes_has_more:false}}});
     }
     if(p.endsWith('/intelligence/query')){
       const body=route.request().postDataJSON();
@@ -3042,6 +3044,7 @@ test('PI1 payroll intelligence uses explicit audit grants and selected run evide
   await panel.getByLabel('Compare with').selectOption('11');
   await panel.getByRole('button',{name:'Audit selected run'}).click();
   await expect(panel.getByText('Recorded net change: INR 2500.00')).toBeVisible();
+  await expect(panel.getByText('Reconciliation findings: 1')).toBeVisible();
   await panel.getByLabel('Ask about this payroll run').fill('What is total net pay?');
   await panel.getByRole('button',{name:'Ask payroll'}).click();
   await expect(panel.getByText('Net: INR 11500.00 (1 calculated rows).')).toBeVisible();

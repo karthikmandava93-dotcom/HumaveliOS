@@ -65,6 +65,7 @@ def test_payroll_intelligence_api(tmp_path):
     data=report.json()
     assert data["audit"]["totals"]["net"]=="11500.00"
     assert data["audit"]["finding_count"]==0
+    assert data["audit"]["attention"]["items"]==[] and data["audit"]["attention"]["ai_enabled"] is False
     assert data["variance"]["total_changes"]["net"]=="2500.00"
     assert data["variance"]["review_count"]==1
     assert c.get(path,params={"compare_run_id":current}).status_code==422

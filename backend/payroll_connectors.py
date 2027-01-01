@@ -12,6 +12,7 @@ from typing import Literal, Protocol, Sequence, Mapping, Any
 Status = Literal["calculated", "blocked", "excluded", "unknown"]
 Basis = Literal["gross_minus_deductions", "provider_reported"]
 ZERO = Decimal("0.00")
+MAX_EXTERNAL_SNAPSHOT_EMPLOYEES = 5000
 
 
 class ConnectorError(ValueError):
@@ -193,8 +194,11 @@ def external_envelope(raw, provider, run_ref):
             raise ValueError
     except (ValueError, TypeError, KeyError):
         raise ConnectorError("Invalid capture timestamp") from None
+    expected_count = raw.get("expected_employee_count")
+    if type(expected_count) is not int or not 0 <= expected_count <= MAX_EXTERNAL_SNAPSHOT_EMPLOYEES:
+        raise ConnectorError("External snapshot exceeds validated employee capacity or count is invalid")
     provenance = SnapshotProvenance(identity(raw.get("tenant_ref")), provider + "_v2",
-        captured.astimezone(timezone.utc), raw.get("expected_employee_count"),
+        captured.astimezone(timezone.utc), expected_count,
         raw.get("pages_expected"), raw.get("pages_retrieved"))
     return start, end, currency, f"{provider}:{group}", provenance
 
@@ -221,8 +225,8 @@ class GustoSnapshotConnector:
         if currency != "USD":
             raise ConnectorError("Gusto adapter requires explicit USD currency")
         rows = raw.get("employee_compensations")
-        if not isinstance(rows, list):
-            raise ConnectorError("Missing Gusto employee compensations")
+        if not isinstance(rows, list) or len(rows) != provenance.expected_employee_count:
+            raise ConnectorError("Missing or incomplete Gusto employee compensations")
         employees = []
         for r in rows:
             if not isinstance(r, Mapping):
@@ -252,8 +256,8 @@ class ZohoPayrollSnapshotConnector:
         raw = load_external(self.loader, run_ref)
         start, end, currency, group, provenance = external_envelope(raw, self.provider, run_ref)
         rows = raw.get("employee_details")
-        if not isinstance(rows, list):
-            raise ConnectorError("Missing Zoho employee details")
+        if not isinstance(rows, list) or len(rows) != provenance.expected_employee_count:
+            raise ConnectorError("Missing or incomplete Zoho employee details")
         employees = []
         for response in rows:
             if not isinstance(response, Mapping) or type(response.get("code")) is not int or response.get("code") != 0 or not isinstance(response.get("employee"), Mapping):

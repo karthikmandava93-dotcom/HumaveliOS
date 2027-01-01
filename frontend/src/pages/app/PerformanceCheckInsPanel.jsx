@@ -9,20 +9,21 @@ const stamp = value => value ? new Date(value.endsWith('Z') || /[+-]\d\d:\d\d$/.
 export function PerformanceCheckInsPanel({ cycle }) {
   const [rows,setRows]=useState(null),[offset,setOffset]=useState(0),[more,setMore]=useState(false);
   const [loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState('');
+  const [attention,setAttention]=useState(null);
   const [selectedId,setSelectedId]=useState(null),[history,setHistory]=useState(null),[historyMore,setHistoryMore]=useState(false),[historyError,setHistoryError]=useState('');
   const [draft,setDraft]=useState(empty),[busy,setBusy]=useState(false);
   const requestKey=useRef(key()),listRequest=useRef(null),historyRequest=useRef(null);
   const load=useCallback(async(next=0)=>{
     listRequest.current?.abort();historyRequest.current?.abort();
     const controller=new AbortController();listRequest.current=controller;
-    setSelectedId(null);setHistory(null);setRows(null);setLoading(true);setError('');
+    setSelectedId(null);setHistory(null);setRows(null);setAttention(null);setLoading(true);setError('');
     try {
       const params=new URLSearchParams({offset:String(next),limit:String(PAGE_SIZE)});
       if(cycle)params.set('cycle',cycle);
       const data=await apiRequest('/performance-engine/key-results?'+params,{signal:controller.signal});
       if(controller.signal.aborted)return;
       if(!Array.isArray(data.items))throw Error('Unexpected check-in response.');
-      setRows(data.items);setOffset(next);setMore(data.has_more===true);
+      setRows(data.items);setAttention(data.attention||null);setOffset(next);setMore(data.has_more===true);
     }catch(e){if(!controller.signal.aborted)setError(e.message||'Unable to load check-ins.');}
     finally{if(!controller.signal.aborted)setLoading(false)}
   },[cycle]);
@@ -56,6 +57,7 @@ export function PerformanceCheckInsPanel({ cycle }) {
     {error&&<div role="alert" className="app-alert app-alert--error">{error}</div>}
     {loading&&<p role="status">Loading authorized key results…</p>}
     {rows?.length===0&&<p>No aligned key results in this scope. HR can connect goals to objectives in Alignment.</p>}
+    {attention?.items?.length>0&&<section aria-label="Evidence attention for this page"><h3>Evidence to review on this page</h3><ul>{attention.items.map(item=><li key={item.category}>{item.label}: {item.count}</li>)}</ul><small>One key result can appear in several categories.</small></section>}
     {rows?.map(row=><article key={row.id} className="surface-card" style={{padding:16}}>
       <div className="goals-toolbar"><div><strong>{row.goal_title}</strong><p>{row.objective_title} · {row.employee_name} · {row.cycle}</p></div><span className="status-pill status-pill--neutral">{row.health.status}</span></div>
       <p>{row.metric}: official {row.official_actual} / {row.target}{row.latest_check_in? ' · Reported '+row.latest_check_in.reported_actual : ''}</p>

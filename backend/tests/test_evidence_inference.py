@@ -64,3 +64,31 @@ def test_review_synthesis_keeps_sources_and_privacy():
     assert empty["inference_reason"]=="no_evidence" and "No OKR" in empty["text"]
     truncated=review_synthesis({**snapshot,"check_ins_truncated":True,"check_ins_total":105})
     assert "only the newest 100" in truncated["text"]
+
+
+def test_aggregate_attention_provider_cannot_modify_counts_or_omit_categories():
+    import pytest
+    from evidence_attention import attention_summary
+    class SyntheticProvider:
+        def __init__(self, output): self.output=output; self.calls=[]
+        def select(self, request): self.calls.append(request); return self.output
+    counts={"reconciliation":19,"blocked":43,"missing":2}
+    provider=SyntheticProvider({"selected_aliases":["E3","E1","E2"]})
+    before=attention_summary("payroll_audit",counts,provider=provider)
+    assert not before["ai_enabled"] and not provider.calls
+    result=attention_summary("payroll_audit",counts,provider=provider,approved=True)
+    assert result["ai_enabled"] and [r["count"] for r in result["items"]]==[2,19,43]
+    assert provider.calls==[{"schema_version":1,"purpose":"payroll_audit","items":[
+        {"alias":"E1","signal":"reconciliation","needs_review":True},
+        {"alias":"E2","signal":"blocked","needs_review":True},
+        {"alias":"E3","signal":"missing","needs_review":True}]}]
+    for bad in ({"selected_aliases":["E1"]},{"selected_aliases":["E1","E2","E3"],"counts":[0]},
+                {"selected_aliases":["E1","E2","E"+("9"*1000)]}):
+        assert attention_summary("payroll_audit",counts,provider=SyntheticProvider(bad),approved=True)["items"]==before["items"]
+    okr=SyntheticProvider({"selected_aliases":["E2","E1"]})
+    result=attention_summary("okr_health",{"reported_gap":10,"target_changed":4},provider=okr,approved=True)
+    assert result["scope"]=="visible_page" and result["unit"]=="key_results"
+    assert [r["count"] for r in result["items"]]==[4,10]
+    assert "10" not in str(okr.calls) and "4" not in str(okr.calls)
+    with pytest.raises(ValueError):attention_summary("okr_health",{"confidential_note":1})
+    with pytest.raises(ValueError):attention_summary("payroll_audit",{"blocked":True})

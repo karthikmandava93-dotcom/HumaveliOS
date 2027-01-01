@@ -21,6 +21,19 @@ revision where applicable; calibration history records the exact linked review
 draft revision, not merely the latest draft. Racing independent calibration
 decisions must yield one approved result and one version conflict.
 
+## Aggregate inference readiness and bounded scale
+
+The OKR page and payroll audit expose deterministic attention summaries of fixed
+categories and local counts. OKR counts cover the returned page only; categories
+can overlap. Payroll counts cover the selected complete snapshot, not only the
+current finding page. A synthetic provider can reorder the existing nonempty
+categories by opaque aliases only; counts, identities, free text, dates and
+money never enter the provider request. Invalid or partial results fall back to
+deterministic order. Production supplies no provider and remains rules-only.
+The synthetic suite exercises 5,000 payroll rows (the native calculation cap)
+and asserts constant SELECT count for 1 versus 100 OKR results. External offline
+adapters reject an oversized or incomplete manifest before normalizing rows.
+
 ## Authorized authenticated acceptance (pending human sign-off)
 
 Use a dedicated authorized non-production test workspace with synthetic records
