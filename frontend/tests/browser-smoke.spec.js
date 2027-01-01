@@ -3044,3 +3044,56 @@ test('PI1 payroll intelligence uses explicit audit grants and selected run evide
   await panel.getByRole('button',{name:'Ask payroll'}).click();
   await expect(panel.getByText('Net: INR 11500.00 (1 calculated rows).')).toBeVisible();
 });
+
+test('PE2 assigned reviewer submits private feedback and sees only their released summary',async({page})=>{
+  await goalsFixture(page,'employee');
+  let submitted=false;
+  const assignment={id:31,subject_name:'Synthetic colleague',relationship:'Peer',cycle_title:'Quarterly cycle',deadline:'2027-01-15',can_submit:true,submitted_at:null};
+  await page.route('**/api/review-engine/mine?*',route=>route.fulfill({json:{assignments:[submitted?{...assignment,can_submit:false,submitted_at:'2027-01-01',strengths:'Synthetic strengths',growth:'Synthetic growth',evidence:'Synthetic example'}:assignment],released:[{id:2,cycle_title:'Previous cycle',summary:'My approved summary',released_at:'2026-12-01'}],assignments_has_more:false,released_has_more:false}}));
+  await page.route('**/api/review-engine/assignments/31/submit',route=>{
+    expect(route.request().postDataJSON()).toEqual({strengths:'Synthetic strengths',growth:'Synthetic growth',evidence:'Synthetic example'});
+    submitted=true;return route.fulfill({json:{id:31,submitted_at:'2027-01-01'}});
+  });
+  await page.goto(base+'/app/goals');await page.getByRole('button',{name:'360 Reviews',exact:true}).click();
+  const my=page.getByRole('region',{name:'My reviews'});
+  await expect(page.getByRole('region',{name:'HR review administration'})).toHaveCount(0);
+  await expect(my.getByText('My approved summary')).toBeVisible();
+  await my.getByRole('button',{name:'Write feedback'}).click();
+  await my.getByLabel('Strengths',{exact:true}).fill('Synthetic strengths');
+  await my.getByLabel('Growth opportunities').fill('Synthetic growth');
+  await my.getByLabel('Specific evidence and examples').fill('Synthetic example');
+  await my.getByRole('button',{name:'Submit final feedback'}).click();
+  await expect(my.getByText('Feedback submitted. Submitted responses cannot be changed.')).toBeVisible();
+  await my.getByRole('button',{name:'View my response'}).click();
+  await expect(my.getByLabel('Strengths',{exact:true})).toBeDisabled();
+});
+
+test('PE2 HR must review and explicitly confirm before releasing an evidence draft',async({page})=>{
+  await goalsFixture(page,'hr');
+  const cycle={id:7,title:'Synthetic closed cycle',period_start:'2026-10-01',period_end:'2026-12-31',deadline:'2027-01-10',version:4,status:'Closed'};
+  let generated=false,released=false;
+  const subject=()=>({id:8,employee_id:40,employee_name:'Synthetic subject',version:released?3:generated?2:1,released_at:released?'2027-01-01':null,released_summary:released?'Human reviewed summary':null});
+  const draft={revision:1,mode:'rules_v1',draft_text:'[check-in:1] official 3 / target 10. Human review required.',evidence:{check_ins_total:1,check_ins:[{source:'check-in:1',date:'2026-12-01',official_actual:3,target:10,reported_actual:4,note:'Synthetic note'}]}};
+  await page.route('**/api/review-engine/**',route=>{
+    const p=new URL(route.request().url()).pathname;
+    if(p.endsWith('/mine'))return route.fulfill({json:{assignments:[],released:[],assignments_has_more:false,released_has_more:false}});
+    if(p.endsWith('/cycles'))return route.fulfill({json:{items:[cycle],has_more:false}});
+    if(p.endsWith('/cycles/7/subjects'))return route.fulfill({json:{cycle,items:[{...subject(),assigned:1,submitted:1}],has_more:false}});
+    if(p.endsWith('/subjects/8'))return route.fulfill({json:{cycle,subject:subject(),assignments:[{id:1,reviewer_name:'Synthetic reviewer',relationship:'Peer',submitted_at:'2027-01-01',strengths:'Confidential evidence',growth:'Growth',evidence:'Example'}],draft:generated?draft:null}});
+    if(p.endsWith('/draft')){expect(route.request().postDataJSON()).toEqual({expected_version:1});generated=true;return route.fulfill({status:201,json:{draft,subject_version:2}})}
+    if(p.endsWith('/release')){expect(route.request().postDataJSON()).toEqual({expected_version:2,draft_revision:1,summary:'Human reviewed summary',privacy_confirmed:true});released=true;return route.fulfill({json:subject()})}
+    return route.fulfill({status:404,json:{detail:'Unexpected fixture request'}});
+  });
+  await page.goto(base+'/app/goals');await page.getByRole('button',{name:'360 Reviews',exact:true}).click();
+  const panel=page.getByRole('region',{name:'HR review administration'});
+  await panel.getByRole('button',{name:'Manage cycle'}).click();
+  await panel.getByRole('button',{name:'Review evidence'}).click();
+  await panel.getByRole('button',{name:'Generate evidence draft'}).click();
+  const release=panel.getByRole('button',{name:'Release reviewed summary'});
+  await expect(release).toBeDisabled();
+  await panel.getByLabel('Human-reviewed release summary').fill('Human reviewed summary');
+  await expect(release).toBeDisabled();
+  await panel.getByRole('checkbox',{name:/I verified evidence/}).check();
+  await release.click();await expect(panel.getByText('Human reviewed summary',{exact:true})).toBeVisible();
+  await expect(release).toHaveCount(0);
+});

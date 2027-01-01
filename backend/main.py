@@ -407,6 +407,7 @@ app.add_middleware(
 # ============================================================
 # Creates missing tables without deleting existing data.
 
+import review_models  # register additive review schema before migration
 Base.metadata.create_all(bind=engine)
 ensure_admin_user()
 with SessionLocal() as db:
@@ -451,6 +452,8 @@ from performance_engine_router import router as performance_engine_router
 app.include_router(performance_engine_router)
 from payroll_intelligence_router import router as payroll_intelligence_router
 app.include_router(payroll_intelligence_router)
+from review_engine_router import router as review_engine_router
+app.include_router(review_engine_router)
 
 
 # ============================================================
