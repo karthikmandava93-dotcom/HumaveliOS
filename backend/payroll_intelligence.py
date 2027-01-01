@@ -22,6 +22,8 @@ def line_totals(row):
 
 
 def audit_run(snapshot: PayrollSnapshot):
+    if not snapshot.complete:
+        raise ConnectorError("Complete snapshot required for audit")
     findings = []
     counts = Counter(r.status for r in snapshot.employees)
     metrics, coverage = total_people(snapshot.employees)
@@ -52,7 +54,9 @@ def audit_run(snapshot: PayrollSnapshot):
     return {"run_ref":snapshot.run_ref,"provider":snapshot.provider,"currency":snapshot.currency,
             "period_start":snapshot.period_start.isoformat(),"period_end":snapshot.period_end.isoformat(),
             "status":snapshot.status,"complete":snapshot.complete,"counts":dict(counts),
-            "totals":metrics,"amount_coverage":coverage,"candidate_count":len(snapshot.employees),
+            "totals":metrics,"amount_coverage":coverage,
+            "coverage_complete":{k: v > 0 and v == counts["calculated"] and not counts["blocked"] and not counts["unknown"] for k,v in coverage.items()},
+            "provenance":snapshot.provenance.public() if snapshot.provenance else None,"candidate_count":len(snapshot.employees),
             "reconciliation_basis":"native exact line and net reconciliation" if all(
                 r.basis=="gross_minus_deductions" for r in snapshot.employees) and snapshot.provider=="humavelios"
                 else "provider-reported amounts; full component/net reconciliation not asserted",
@@ -64,6 +68,16 @@ def audit_run(snapshot: PayrollSnapshot):
 def compare_runs(current: PayrollSnapshot, previous: PayrollSnapshot, *, percent=Decimal("10"), absolute=Decimal("1000")):
     if not current.complete or not previous.complete:
         raise ConnectorError("Complete snapshots required for variance comparison")
+    if current.run_ref == previous.run_ref:
+        raise ConnectorError("Select a different run")
+    if any(not isinstance(v, Decimal) or not v.is_finite() or v < ZERO or v > limit
+           for v,limit in ((percent,Decimal("1000")),(absolute,Decimal("10000000")))):
+        raise ConnectorError("Invalid variance threshold")
+    if (current.provenance is None) != (previous.provenance is None):
+        raise ConnectorError("Snapshot provenance differs")
+    if current.provenance and (current.provenance.tenant_ref, current.provenance.normalization_version) != (
+            previous.provenance.tenant_ref, previous.provenance.normalization_version):
+        raise ConnectorError("Snapshot provenance differs")
     if (current.provider,current.currency,current.comparable_group) != (previous.provider,previous.currency,previous.comparable_group):
         raise ConnectorError("Runs are not comparable: provider, currency or calculation policy differs")
     same = (current.period_start,current.period_end)==(previous.period_start,previous.period_end)
@@ -76,7 +90,7 @@ def compare_runs(current: PayrollSnapshot, previous: PayrollSnapshot, *, percent
             current_revision, previous_revision = int(current.source_revision), int(previous.source_revision)
         except ValueError:
             raise ConnectorError("Revision ordering unavailable") from None
-        if current_revision <= previous_revision:
+        if previous_revision < 1 or current_revision <= previous_revision:
             raise ConnectorError("Select an earlier revision")
     elif previous.period_end >= current.period_start:
         raise ConnectorError("Select an earlier non-overlapping period")
@@ -85,12 +99,16 @@ def compare_runs(current: PayrollSnapshot, previous: PayrollSnapshot, *, percent
     added = sorted(c.keys()-p.keys())
     removed = sorted(p.keys()-c.keys())
     changes=[]
+    matched_count=0
+    matched_delta=ZERO
     for ref in sorted(c.keys()&p.keys()):
         a,b=c[ref],p[ref]
         if a.status!="calculated" or b.status!="calculated" or a.net is None or b.net is None:
             changes.append({"employee_ref":ref,"status":"not_comparable","reason":"Calculated net unavailable in one or both snapshots"})
             continue
         delta=a.net-b.net
+        matched_count+=1
+        matched_delta+=delta
         pct=None if b.net==ZERO else (delta/abs(b.net))*Decimal(100)
         flag=abs(delta)>=absolute and (pct is None or abs(pct)>=percent)
         components=[]
@@ -118,7 +136,10 @@ def compare_runs(current: PayrollSnapshot, previous: PayrollSnapshot, *, percent
     return {"comparison":"same_period_revision" if same else "earlier_period","compare_run_ref":previous.run_ref,
             "currency":current.currency,"net_review_threshold":{"percent":str(percent),"absolute":amount_text(absolute)},
             "new_employee_refs":added,"missing_employee_refs":removed,"total_changes":delta_totals,
+            "matched_net_change":amount_text(matched_delta) if matched_count else None,
+            "matched_net_count":matched_count,
+            "period_gap_days":0 if same else (current.period_start-previous.period_end).days-1,
             "current_coverage":now_cov,"previous_coverage":then_cov,
             "changes":changes,"review_count":sum(r["status"]=="review" for r in changes),
-            "limitations":["Comparison is between explicitly selected snapshots; coverage and employee composition may differ.",
+            "limitations":["Comparison is between explicitly selected snapshots; coverage, period lengths and employee composition may differ.",
                            "Amount changes are observed evidence, not inferred causes. Thresholds are configurable review signals."]}

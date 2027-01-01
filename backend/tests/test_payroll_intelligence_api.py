@@ -73,6 +73,9 @@ def test_payroll_intelligence_api(tmp_path):
     assert "11500.00" in answer.json()["answer"]
     assert answer.json()["ai_enabled"] is False
     assert "Synthetic payroll record" not in answer.text
+    denied_query=c.post(root+"/query",json={**payload,"run_id":999999999,"question":"Show net pay for Alice"})
+    assert denied_query.status_code==200
+    assert denied_query.json()["intent"]=="unsupported" and denied_query.json()["source"] is None
     assert "2500.00" in c.post(root+"/query",json={**payload,"question":"Explain the variance"}).json()["answer"]
     with SessionLocal() as db:
         grant=db.query(PayrollAccessGrant).filter_by(user_id=ids["auditor"],capability="audit.read").one()

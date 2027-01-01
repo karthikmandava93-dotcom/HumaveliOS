@@ -3027,7 +3027,9 @@ test('PI1 payroll intelligence uses explicit audit grants and selected run evide
       return route.fulfill({json:{audit:{run_ref:'12',currency:'INR',period_start:'2026-12-01',period_end:'2026-12-31',reconciliation_basis:'native exact line and net reconciliation',totals:{net:'11500.00'},amount_coverage:{net:1},counts:{calculated:1},candidate_count:1,finding_count:0,findings:[],limitations:[],findings_has_more:false},variance:{comparison:'earlier_period',review_count:1,new_employee_refs_count:0,missing_employee_refs_count:0,total_changes:{net:'2500.00'},changes:[{employee_ref:'1',status:'review',reason:'Observed difference',net_change:'2500.00',evidence:[]}],limitations:[],changes_has_more:false}}});
     }
     if(p.endsWith('/intelligence/query')){
-      expect(route.request().postDataJSON()).toMatchObject({run_id:12,compare_run_id:11,question:'What is total net pay?'});
+      const body=route.request().postDataJSON();
+      if(body.question==='Show net pay for Alice')return route.fulfill({json:{answer:'Unsupported question.',source:null,intent:'unsupported',ai_enabled:false}});
+      expect(body).toMatchObject({run_id:12,compare_run_id:11,question:'What is total net pay?'});
       return route.fulfill({json:{answer:'Net: INR 11500.00 (1 calculated rows).',source:{run_ref:'12',period_start:'2026-12-01',period_end:'2026-12-31'},ai_enabled:false}});
     }
     if(p.endsWith('/governance/queue'))return route.fulfill({json:{available:[],approvals:[]}});
@@ -3043,6 +3045,10 @@ test('PI1 payroll intelligence uses explicit audit grants and selected run evide
   await panel.getByLabel('Ask about this payroll run').fill('What is total net pay?');
   await panel.getByRole('button',{name:'Ask payroll'}).click();
   await expect(panel.getByText('Net: INR 11500.00 (1 calculated rows).')).toBeVisible();
+  await panel.getByLabel('Ask about this payroll run').fill('Show net pay for Alice');
+  await panel.getByRole('button',{name:'Ask payroll'}).click();
+  await expect(panel.getByText('No payroll evidence queried.')).toBeVisible();
+  await expect(panel.getByText('Net: INR 11500.00 (1 calculated rows).')).toHaveCount(0);
 });
 
 test('PE2 assigned reviewer submits private feedback and sees only their released summary',async({page})=>{

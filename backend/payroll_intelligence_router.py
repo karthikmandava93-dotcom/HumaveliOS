@@ -8,6 +8,7 @@ from models import PayrollRun, PayrollPeriod
 from payroll_router import identity, require, private
 from payroll_connectors import ConnectorError, native_connector
 from payroll_intelligence import audit_run, compare_runs
+from payroll_question import payroll_intent
 
 router = APIRouter(prefix="/payroll/intelligence", tags=["Payroll intelligence"])
 
@@ -87,32 +88,35 @@ class PayrollQuestion(BaseModel):
 @router.post("/query")
 def answer(payload: PayrollQuestion, request: Request, response: Response, db: Session = Depends(get_db)):
     auth(request,response,db)
-    current,previous=snapshots(db,payload.run_id,payload.compare_run_id)
+    intent=payroll_intent(payload.question)
+    if intent=="unsupported":
+        return {"answer":"Supported questions cover calculated payroll totals, candidate counts, blocked or excluded rows, reconciliation findings, and selected-run variances. No payroll evidence was queried.",
+                "source":None,"intent":intent,"mode":"rules_v1","ai_enabled":False}
+    current,previous=snapshots(db,payload.run_id,payload.compare_run_id if intent=="variance" else None)
     report=audit_run(current)
-    q=payload.question.casefold()
     currency=report["currency"]
     source={"run_ref":report["run_ref"],"period_start":report["period_start"],"period_end":report["period_end"]}
     # Allowlisted aggregate intents only. No SQL generation, free-form record search,
     # external AI call, inference of statutory amounts, or employee-level disclosure.
-    if any(word in q for word in ("variance","change","difference","compare","previous")):
+    if intent=="variance":
         result=comparison(current,previous,payload.percent,payload.absolute)
         if not result:
             text="Select an earlier comparable payroll run to explain recorded changes."
         else:
             value=result["total_changes"]["net"]
-            text=(f"Recorded net-pay change: {currency} {value}. " if value is not None else "Net-pay change is unavailable. ")+(
+            text=(f"Recorded snapshot net-pay change: {currency} {value}. " if value is not None else "Net-pay change is unavailable. ")+(
                   f"{result['review_count']} matched employees meet the selected variance review threshold; "
                   f"{len(result['new_employee_refs'])} appear only in the current snapshot and {len(result['missing_employee_refs'])} only in the earlier snapshot. Review coverage and recorded component changes; business causes are not inferred.")
             source["compare_run_ref"]=result["compare_run_ref"]
-    elif any(word in q for word in ("blocked","excluded","missing","anomaly","anomalies","exception","audit","reconcile","reconciliation")):
+    elif intent=="audit":
         text=(f"{report['counts'].get('blocked',0)} blocked rows, {report['counts'].get('unknown',0)} unknown rows, "
               f"{report['counts'].get('excluded',0)} excluded rows and {report['finding_count']} review findings. "
               "Findings may overlap on the same employee. These are review signals, not payment or statutory conclusions.")
-    elif any(word in q for word in ("net","gross","deduction","employer","total","payroll cost")):
-        fields=[f for f in ("gross","net","deductions","employer") if f.rstrip("s") in q] or ["gross","deductions","employer","net"]
-        text="; ".join(f"{f.capitalize()}: {currency} {report['totals'][f]} ({report['amount_coverage'][f]} calculated rows)" if report["totals"][f] is not None else f"{f.capitalize()}: unavailable" for f in fields)+". Totals are calculated snapshot amounts, not confirmation of payment."
-    elif any(word in q for word in ("count","employees","people","headcount","how many")):
+    elif intent in {"net","gross","deductions","employer","totals","gross_net"}:
+        fields=["gross","deductions","employer","net"] if intent=="totals" else (["gross","net"] if intent=="gross_net" else [intent])
+        text="; ".join(f"{f.capitalize()}: {currency} {report['totals'][f]} ({report['amount_coverage'][f]} calculated rows)" if report["totals"][f] is not None else f"{f.capitalize()}: unavailable" for f in fields)+". Totals include supplied amounts from calculated rows only; blocked, unknown or missing amounts may make coverage partial. They do not confirm payment."
+    elif intent=="count":
         text=f"{report['candidate_count']} candidate rows; {report['counts'].get('calculated',0)} calculated. Candidate rows are not necessarily paid employees."
     else:
         text="Supported questions cover calculated payroll totals, candidate counts, blocked or excluded rows, reconciliation findings, and selected-run variances."
-    return {"answer":text,"source":source,"mode":"rules_v1","ai_enabled":False}
+    return {"answer":text,"source":source,"intent":intent,"mode":"rules_v1","ai_enabled":False}

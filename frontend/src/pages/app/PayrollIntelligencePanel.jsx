@@ -41,7 +41,7 @@ function PayrollIntelligenceWorkspace(){
     const c=new AbortController();
     apiRequest('/payroll/intelligence/query',{method:'POST',signal:c.signal,body:{run_id:Number(applied.current),compare_run_id:applied.prior?Number(applied.prior):null,question:question.trim(),percent:applied.percent,absolute:applied.absolute}}).then(data=>{
       if(c.signal.aborted)return;
-      if(typeof data?.answer!=='string'||String(data.source?.run_ref)!==applied.current)throw Error('Unexpected answer.');
+      if(typeof data?.answer!=='string'||(data.intent==='unsupported'?data.source!==null:String(data.source?.run_ref)!==applied.current))throw Error('Unexpected answer.');
       setAnswer(data);
     }).catch(e=>{if(!c.signal.aborted)setQueryError(e.message||'Unable to answer question.')}).finally(()=>{if(!c.signal.aborted)setAsking(false)});
     return()=>c.abort();
@@ -65,18 +65,18 @@ function PayrollIntelligenceWorkspace(){
     {applied&&!report&&!reportError&&<p role="status">Calculating evidence from selected snapshots…</p>}
     {reportError&&<p role="alert">{reportError}</p>}
     {audit&&<div className="surface-card payroll-panel" aria-label="Run audit result">
-      <h3>Run {audit.run_ref} · {audit.period_start} – {audit.period_end}</h3><p>{audit.reconciliation_basis}</p>
-      <div className="app-kpi-grid">{Object.entries(audit.totals).map(([k,v])=><div className="app-kpi-card" key={k}><div className="kpi-tile-label">{k}</div><strong>{amount(v,audit.currency)}</strong><small>{audit.amount_coverage[k]} calculated rows</small></div>)}</div>
+      <h3>Run {audit.run_ref} · {audit.period_start} – {audit.period_end}</h3><p>{audit.reconciliation_basis}</p>{audit.provenance&&<small>Snapshot captured {audit.provenance.captured_at} · {audit.provenance.normalization_version}</small>}
+      <div className="app-kpi-grid">{Object.entries(audit.totals).map(([k,v])=><div className="app-kpi-card" key={k}><div className="kpi-tile-label">{k}</div><strong>{amount(v,audit.currency)}</strong><small>{audit.amount_coverage[k]} calculated rows{audit.coverage_complete?.[k]===false?" · partial coverage":""}</small></div>)}</div>
       <p>{audit.candidate_count} candidates · {audit.counts.calculated||0} calculated · {audit.counts.blocked||0} blocked · {audit.finding_count} findings</p>
       {audit.limitations.map(v=><p key={v}>{v}</p>)}
       <h3>Audit findings</h3>
       {!audit.findings.length?<p>No findings on this page.</p>:<ul className="payroll-list">{audit.findings.map((f,i)=><li key={f.employee_ref+':'+f.code+':'+i}><div><strong>{f.code.replaceAll('_',' ')}</strong><small>Employee record {f.employee_ref} · {f.detail}</small></div><span>{f.severity}</span></li>)}</ul>}
-      {variance&&<><h3>Variance evidence</h3><p>{variance.comparison.replaceAll('_',' ')} · {variance.review_count} threshold flags · {variance.new_employee_refs_count} new / {variance.missing_employee_refs_count} missing records</p><p>Recorded net change: {amount(variance.total_changes.net,audit.currency)}</p>{variance.limitations.map(v=><p key={v}>{v}</p>)}<ul className="payroll-list">{variance.changes.map(r=><li key={r.employee_ref}><div><strong>Employee record {r.employee_ref} · {r.status}</strong><small>{r.reason}</small>{r.evidence?.map(e=><small key={e.component}>{e.component}: {amount(e.change,audit.currency)}</small>)}</div><span>{amount(r.net_change,audit.currency)}</span></li>)}</ul></>}
+      {variance&&<><h3>Variance evidence</h3><p>{variance.comparison.replaceAll('_',' ')} · {variance.review_count} threshold flags · {variance.new_employee_refs_count} new / {variance.missing_employee_refs_count} missing records</p><p>Recorded net change: {amount(variance.total_changes.net,audit.currency)}</p>{variance.matched_net_count!==undefined&&<p>Matched calculated net change: {amount(variance.matched_net_change,audit.currency)} ({variance.matched_net_count} records)</p>}{variance.limitations.map(v=><p key={v}>{v}</p>)}<ul className="payroll-list">{variance.changes.map(r=><li key={r.employee_ref}><div><strong>Employee record {r.employee_ref} · {r.status}</strong><small>{r.reason}</small>{r.evidence?.map(e=><small key={e.component}>{e.component}: {amount(e.change,audit.currency)}</small>)}</div><span>{amount(r.net_change,audit.currency)}</span></li>)}</ul></>}
       <div className="payroll-heading"><button className="btn btn-secondary btn-sm" disabled={!offset||asking} onClick={()=>{setReport(null);setOffset(v=>Math.max(0,v-50))}}>Previous findings</button><button className="btn btn-secondary btn-sm" disabled={asking||(!audit.findings_has_more&&!variance?.changes_has_more)} onClick={()=>{setReport(null);setOffset(v=>v+50)}}>Next findings</button></div>
       <form className="payroll-form" onSubmit={e=>{e.preventDefault();setAnswer(null);setQueryError('');setAsking(true);setQueryGeneration(v=>v+1)}}>
         <label>Ask about this payroll run<input className="form-input" required maxLength={300} disabled={asking} value={question} onChange={e=>{setQuestion(e.target.value);setAnswer(null)}} placeholder="What is total net pay?"/></label><button className="btn btn-secondary" disabled={asking||!question.trim()}>{asking?'Checking evidence…':'Ask payroll'}</button>
       </form>
-      {queryError&&<p role="alert">{queryError}</p>}{answer&&<div role="status"><strong>Evidence-based answer</strong><p>{answer.answer}</p><small>Source: run {answer.source.run_ref} · {answer.source.period_start} – {answer.source.period_end}</small></div>}
+      {queryError&&<p role="alert">{queryError}</p>}{answer&&<div role="status"><strong>{answer.intent==='unsupported'?'Question not supported':'Evidence-based answer'}</strong><p>{answer.answer}</p>{answer.source?<small>Source: run {answer.source.run_ref} · {answer.source.period_start} – {answer.source.period_end}</small>:<small>No payroll evidence queried.</small>}</div>}
     </div>}
   </section>;
 }

@@ -85,7 +85,20 @@ def test_review_engine(tmp_path):
     assert subject.post(path+"/assignments/"+str(own)+"/submit",json=f).status_code==409
     sub=path+"/subjects/"+str(s)
     assert outsider.post(sub+"/draft",json={"expected_version":1}).status_code==403
-    response=hr.post(sub+"/draft",json={"expected_version":1});assert response.status_code==201,response.text
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    competing=TestClient(app,raise_server_exceptions=False)
+    assert competing.post("/auth/login",json={"email":"hr-review@example.com","password":password}).status_code==200
+    barrier=Barrier(2)
+    def attempt(client):
+        barrier.wait(timeout=5)
+        return client.post(sub+"/draft",json={"expected_version":1})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results=list(pool.map(attempt,(hr,competing)))
+    assert sorted(r.status_code for r in results)==[201,409], [r.text for r in results]
+    response=next(r for r in results if r.status_code==201)
+    with SessionLocal() as db:
+        assert db.query(ReviewEvidenceDraft).filter_by(subject_id=s).count()==1
     draft=response.json()["draft"];assert draft["ai_enabled"] is False
     assert draft["mode"]=="rules_v2"
     assert draft["evidence"]["synthesis"]["inference_reason"]=="provider_not_enabled"
