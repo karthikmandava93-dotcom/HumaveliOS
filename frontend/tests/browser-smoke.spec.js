@@ -2984,3 +2984,32 @@ test('V60 action centre removes stale review after failed refresh and recovers',
   await page.getByRole('button',{name:'Refresh briefing'}).click();
   await expect(page.getByRole('button',{name:'Review action'})).toBeVisible();
 });
+
+test('PE1 employee check-ins preserve the official result and show recorded evidence',async({page})=>{
+  await goalsFixture(page,'employee');
+  let checkIn=null;
+  const row={id:33,goal_id:1,goal_title:'Synthetic quarterly goal',employee_name:'Synthetic employee',objective_title:'Synthetic objective',cycle:'2027-Q1',metric:'Cases resolved',target:10,official_actual:2,can_check_in:true,health:{status:'Needs check-in',reasons:['No check-in recorded']}};
+  await page.route('**/api/performance-engine/key-results?*',route=>route.fulfill({json:{items:[{...row,latest_check_in:checkIn,health:checkIn?{status:'At risk',reasons:['Reported progress differs from the official result; review before updating']}:row.health}],has_more:false}}));
+  await page.route('**/api/performance-engine/key-results/33/check-ins?*',route=>route.fulfill({json:{items:checkIn?[checkIn]:[],has_more:false}}));
+  await page.route('**/api/performance-engine/key-results/33/check-ins',route=>{
+    const body=route.request().postDataJSON();
+    expect(body.reported_actual).toBe(5);
+    expect(body.note).toBe('Synthetic evidence');
+    expect(body.request_key).toBeTruthy();
+    checkIn={id:1,...body,submitter_role:'employee',official_actual_at_submission:2,target_at_submission:10,created_at:'2027-01-01T00:00:00'};
+    return route.fulfill({status:201,json:checkIn});
+  });
+  await page.goto(base+'/app/goals');
+  await page.getByRole('button',{name:'Check-ins',exact:true}).click();
+  const panel=page.getByRole('region',{name:'Continuous OKR check-ins'});
+  await expect(panel.getByText('Cases resolved: official 2 / 10')).toBeVisible();
+  await panel.getByRole('button',{name:'Review check-ins for Cases resolved'}).click();
+  await panel.getByLabel('Reported actual').fill('5');
+  await panel.getByLabel('Confidence').selectOption('At risk');
+  await panel.getByLabel('Evidence / progress note').fill('Synthetic evidence');
+  await panel.getByRole('button',{name:'Record check-in'}).click();
+  await expect(panel.getByText('Check-in recorded. Official result unchanged.')).toBeVisible();
+  await expect(panel.getByText('Cases resolved: official 2 / 10 · Reported 5')).toBeVisible();
+  await panel.getByRole('button',{name:'Review check-ins for Cases resolved'}).click();
+  await expect(panel.getByText('Synthetic evidence',{exact:true})).toBeVisible();
+});

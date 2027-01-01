@@ -1145,3 +1145,24 @@ class InterviewScorecard(Base):
     practical_demonstration: Mapped[int] = mapped_column(Integer)
     evidence: Mapped[str] = mapped_column(String(2000))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+# Performance Engine: append-only self/manager check-ins, separate from approved KR values.
+class PerformanceCheckIn(Base):
+    __tablename__ = "performance_check_ins"
+    __table_args__ = (
+        CheckConstraint("reported_actual >= 0 AND reported_actual <= 1000000000", name="ck_performance_check_in_actual"),
+        CheckConstraint("confidence IN ('On track','At risk','Blocked')", name="ck_performance_check_in_confidence"),
+        UniqueConstraint("key_result_id", "submitted_by", "request_key", name="uq_performance_check_in_request"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key_result_id: Mapped[int] = mapped_column(ForeignKey("performance_key_results.id"), index=True)
+    submitted_by: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    submitter_role: Mapped[str] = mapped_column(String(16))
+    request_key: Mapped[str] = mapped_column(String(64))
+    reported_actual: Mapped[int] = mapped_column(Integer)
+    official_actual_at_submission: Mapped[int] = mapped_column(Integer)
+    target_at_submission: Mapped[int] = mapped_column(Integer)
+    confidence: Mapped[str] = mapped_column(String(16))
+    note: Mapped[str] = mapped_column(Text)
+    blocker: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)

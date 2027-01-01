@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { PerformanceCheckInsPanel } from './PerformanceCheckInsPanel';
 import { DEADLINE_FILTERS, goalDeadlineReview, deadlineLabel } from '../../lib/goalDeadlines';
 import '../../styles/goals-v7.css';
 
@@ -461,7 +462,7 @@ function GoalsWorkspace({user}) {
         </div>
       )}
 
-      <div className="goals-tabs" aria-label="Performance views">{['Overview','Goals','Board','Alignment','Timeline','Analytics'].map(t=><button type="button" key={t} className={`btn btn-sm ${view===t?'btn-primary':'btn-secondary'}`} aria-pressed={view===t} onClick={()=>setView(t)}>{t}</button>)}{canCreate && <button type="button" className="btn btn-secondary btn-sm" onClick={()=>{setArchived(!archived);setSelectedGoal(null);}}>{archived?'Active goals':'Archived goals'}</button>}</div>
+      <div className="goals-tabs" aria-label="Performance views">{['Overview','Goals','Board','Alignment','Check-ins','Timeline','Analytics'].map(t=><button type="button" key={t} className={`btn btn-sm ${view===t?'btn-primary':'btn-secondary'}`} aria-pressed={view===t} onClick={()=>setView(t)}>{t}</button>)}{canCreate && <button type="button" className="btn btn-secondary btn-sm" onClick={()=>{setArchived(!archived);setSelectedGoal(null);}}>{archived?'Active goals':'Archived goals'}</button>}</div>
       <div className="app-toolbar">
         <input className="form-input" aria-label="Search goals" placeholder="Search goal title" value={search} onChange={e=>setSearch(e.target.value)}/>
         <input className="form-input" aria-label="Filter by cycle" placeholder="Cycle" value={cycle} onChange={e=>setCycle(e.target.value)}/>
@@ -512,6 +513,7 @@ function GoalsWorkspace({user}) {
       </section>}
       {!archived && ['Overview','Analytics','Alignment'].includes(view) && okrError && <div role="alert" className="app-alert app-alert--error">{okrError}</div>}
       {!archived && ['Overview','Analytics'].includes(view) && intelligence && <section className="goals-insights surface-card"><h2>Department intelligence</h2><small>Authorized active goals matching the current filters. Not employee ratings.</small>{intelligence.departments.map(d=><div className="goals-department" key={d.department}><div><strong>{d.department}</strong><small>{d.completed}/{d.total} completed · {d.overdue} overdue · {d.due_soon} due soon</small></div><div><strong>{d.average_progress}%</strong><progress aria-label={d.department+' average progress'} max="100" value={d.average_progress}/></div></div>)}</section>}
+      {!archived && view==='Check-ins' && <PerformanceCheckInsPanel key={cycle} cycle={cycle}/>}
       {!archived && view==='Alignment' && <section className="goals-insights surface-card"><h2>Objective alignment</h2><small>Measured outcomes are independent of manually recorded goal progress.</small>
       {alignment?.objectives.map(o=><div key={o.id} className="surface-card" style={{padding:12,marginLeft:o.parent_id?12:0}}><strong>{o.title}</strong><p>{o.department || 'Company'} · {o.cycle}{o.parent_id?' · Parent: '+(alignment.objectives.find(p=>p.id===o.parent_id)?.title || 'Objective'):''}</p>{alignment.key_results.filter(k=>k.objective_id===o.id).map(k=><div key={k.id} className="goals-metric"><span>{k.goal_title} · {k.metric}</span><progress max={k.target} value={Math.min(k.actual,k.target)}/><span>{k.actual} / {k.target}</span>{canEditGoal && <><input type="number" min="0" max="1000000000" aria-label={'Actual for '+k.metric} className="form-input" value={okrDraft[k.id]??k.actual} onChange={e=>setOkrDraft(p=>({...p,[k.id]:e.target.value}))}/><button disabled={okrBusy} className="btn btn-secondary btn-sm" onClick={()=>saveOkr('key-results/'+k.id,{actual:Number(okrDraft[k.id]??k.actual),expected_updated_at:k.updated_at},'PATCH')}>Save result</button></>}</div>)}</div>)}
       {alignment && !alignment.objectives.length && <p>No aligned objectives in this scope.</p>}

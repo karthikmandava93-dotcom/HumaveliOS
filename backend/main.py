@@ -447,6 +447,8 @@ from pulse_router import router as pulse_router
 app.include_router(pulse_router)
 from interview_scorecard_router import router as interview_scorecard_router
 app.include_router(interview_scorecard_router)
+from performance_engine_router import router as performance_engine_router
+app.include_router(performance_engine_router)
 
 
 # ============================================================
