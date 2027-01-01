@@ -22,7 +22,7 @@ function Pager({offset,setOffset,more,busy=false,label,size=30}){
   return <div className="payroll-heading"><button type="button" className="btn btn-secondary btn-sm" disabled={!offset||busy} onClick={()=>setOffset(v=>Math.max(0,v-size))}>Previous {label}</button><button type="button" className="btn btn-secondary btn-sm" disabled={!more||busy} onClick={()=>setOffset(v=>v+size)}>Next {label}</button></div>
 }
 function TextFields({values,setValues,disabled}){
-  return <>{['strengths','growth','evidence'].map(k=><label key={k}>{k==='growth'?'Growth opportunities':k==='evidence'?'Specific evidence and examples':'Strengths'}<textarea className="form-input" required maxLength={2000} rows={3} disabled={disabled} value={values[k]} onChange={e=>setValues(v=>({...v,[k]:e.target.value}))}/></label>)}</>
+  return <>{['strengths','growth','evidence'].map(k=><label key={k}>{k==='growth'?'Growth opportunities':k==='evidence'?'Specific evidence and examples':'Strengths'}<textarea aria-label={k==='growth'?'Growth opportunities':k==='evidence'?'Specific evidence and examples':'Strengths'} className="form-input" required maxLength={2000} rows={3} disabled={disabled} value={values[k]} onChange={e=>setValues(v=>({...v,[k]:e.target.value}))}/></label>)}</>
 }
 function MyReviews(){
   const [offset,setOffset]=useState(0),[revision,setRevision]=useState(0),[selected,setSelected]=useState(null);
