@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../../lib/api';
 import '../../styles/payroll.css';
+import { CalibrationPanel } from './CalibrationPanel';
 
 const base='/review-engine';
 const emptyCycle={title:'',period_start:'',period_end:'',deadline:''};
@@ -94,6 +95,7 @@ function HRReviews(){
         <label>Human-reviewed release summary<textarea className="form-input" rows={6} required maxLength={8000} disabled={busy} value={summary} onChange={e=>setSummary(e.target.value)}/></label>
         <label><input type="checkbox" style={{width:"auto"}} required checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> I verified evidence and removed confidential reviewer details. This release is final.</label>
         <button className="btn btn-primary" disabled={busy||!confirmed||!summary.trim()}>Release reviewed summary</button></form>}
+      {cycle?.status==='Closed'&&<CalibrationPanel key={subject.id} subjectId={subject.id} onChange={()=>{setRev(v=>v+1);setSummary('');setConfirmed(false);setNotice('Calibration updated. Review evidence refreshed.')}}/>}
       {subject.released_at&&<><h4>Released summary</h4><p style={{whiteSpace:'pre-wrap'}}>{subject.released_summary}</p><small>Released {date(subject.released_at)}</small></>}
     </div>}
   </section>

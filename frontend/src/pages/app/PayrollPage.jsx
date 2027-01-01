@@ -6,6 +6,7 @@ import { PayrollApprovalPanel } from './PayrollApprovalPanel';
 import { PayrollProcessingPanel } from './PayrollProcessingPanel';
 import { CompensationPanel } from './CompensationPanel';
 import { PayrollIntelligencePanel } from './PayrollIntelligencePanel';
+import { CompensationPlanningPanel } from './CompensationPlanningPanel';
 import { useAuth } from '../../lib/auth';
 import '../../styles/payroll.css';
 
@@ -118,6 +119,7 @@ export function PayrollPage() {
     {!busy&&["period.read","compensation.read","run.prepare"].every(c=>access?.capabilities.includes(c))&&<PayrollProcessingPanel key={'processing:'+(user?.email||'')+':'+processingRevision} canAdjust={access.capabilities.includes("compensation.manage")}/>}
     {!busy&&["period.read","compensation.read"].every(c=>access?.capabilities.includes(c))&&["run.prepare","run.approve","run.finalize","audit.read"].some(c=>access?.capabilities.includes(c))&&<PayrollApprovalPanel key={'governance:'+(user?.email||'')} canAudit={access.capabilities.includes("audit.read")} onChanged={result=>{setProcessingRevision(v=>v+1);if(result?.status==="Finalized")setPeriods(rows=>rows.map(p=>p.id===result.run.period_id?{...p,status:"Locked",version:p.version+1}:p));}}/>}
     {!busy&&["period.read","compensation.read","audit.read"].every(c=>access?.capabilities.includes(c))&&<PayrollIntelligencePanel key={'intelligence:'+(user?.email||'')+':'+processingRevision}/>}
+    {!busy&&["period.read","compensation.read"].every(c=>access?.capabilities.includes(c))&&["compensation.manage","run.approve","audit.read"].some(c=>access?.capabilities.includes(c))&&<CompensationPlanningPanel key={'planning:'+(user?.email||'')}/>}
     {!busy&&access?.capabilities.includes("compensation.read")&&<CompensationPanel key={'compensation:'+(user?.email||'')} canManage={access.capabilities.includes("compensation.manage")}/>}
     {!busy&&(personalPayslips||staffPayslips)&&<PayslipPanel key={'payslips:'+(user?.role||'')+':'+(user?.email||'')+':'+(access?.own_employee_id??'staff')} employee={personalPayslips} canGenerate={staffPayslips&&access.capabilities.includes('run.prepare')} canAudit={staffPayslips&&access.capabilities.includes('audit.read')} sourceRevision={processingRevision}/>}
     {!busy&&paymentReleased&&personalPayslips&&<MyPayments key={'my-payments:'+user.email+':'+access.own_employee_id+':'+revision}/>}

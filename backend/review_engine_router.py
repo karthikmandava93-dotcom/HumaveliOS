@@ -388,6 +388,10 @@ def generate(subject_id:int,payload:Version,request:Request,response:Response,db
     user=principal(request,response,db,hr=True,write=True);s=subject_row(db,subject_id);independent_subject(db,user,s);c=cycle_row(db,s.cycle_id)
     expected(s,payload.expected_version)
     if c.status!="Closed" or s.released_at:raise HTTPException(409,"Close the review cycle before drafting; released summaries are immutable")
+    from calibration_models import CalibrationDecision
+    calibration=db.query(CalibrationDecision).filter_by(subject_id=s.id).order_by(CalibrationDecision.revision.desc()).first()
+    if calibration and calibration.status in ("Proposed","Approved"):
+        raise HTTPException(409,"Return pending calibration before generating a new evidence draft; approved calibration is immutable")
     snapshot=evidence_snapshot(db,s,c)
     revision=(db.query(func.max(ReviewEvidenceDraft.revision)).filter_by(subject_id=s.id).scalar() or 0)+1
     row=ReviewEvidenceDraft(subject_id=s.id,revision=revision,mode="rules_v1",evidence_json=json.dumps(snapshot,ensure_ascii=False),

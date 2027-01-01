@@ -3097,3 +3097,69 @@ test('PE2 HR must review and explicitly confirm before releasing an evidence dra
   await release.click();await expect(panel.getByText('Human reviewed summary',{exact:true})).toBeVisible();
   await expect(release).toHaveCount(0);
 });
+
+
+test('PE3 HR calibration requires an explicit human rating and independent approval',async({page})=>{
+  await goalsFixture(page,'hr');
+  const c={id:7,title:'Synthetic closed cycle',period_start:'2026-10-01',period_end:'2026-12-31',deadline:'2027-01-10',version:4,status:'Closed'};
+  let proposed=false;
+  const subject=()=>({id:8,employee_id:40,employee_name:'Synthetic subject',version:proposed?3:2,released_at:null,released_summary:null});
+  const draft={revision:1,mode:'rules_v1',draft_text:'Synthetic evidence inventory',evidence:{check_ins_total:0,check_ins:[]}};
+  await page.route('**/api/review-engine/**',route=>{
+    const p=new URL(route.request().url()).pathname;
+    if(p.endsWith('/mine'))return route.fulfill({json:{assignments:[],released:[],assignments_has_more:false,released_has_more:false}});
+    if(p.endsWith('/cycles'))return route.fulfill({json:{items:[c],has_more:false}});
+    if(p.endsWith('/cycles/7/subjects'))return route.fulfill({json:{cycle:c,items:[{...subject(),assigned:1,submitted:1}],has_more:false}});
+    if(p.endsWith('/subjects/8'))return route.fulfill({json:{cycle:c,subject:subject(),assignments:[],draft}});
+    return route.fulfill({status:404,json:{detail:'Unexpected fixture request'}});
+  });
+  await page.route('**/api/calibration/subjects/8*',route=>{
+    if(route.request().method()==='POST'){
+      expect(route.request().postDataJSON()).toEqual({expected_version:2,draft_revision:1,rating:'Meets expectations',rationale:'Human evidence rationale'});
+      proposed=true;return route.fulfill({status:201,json:{id:1}});
+    }
+    return route.fulfill({json:{items:proposed?[{id:1,revision:1,rating:'Meets expectations',status:'Proposed',rationale:'Human evidence rationale',created_by:11,version:1}]:[],has_more:false,subject_version:proposed?3:2,draft_revision:1,cycle_status:'Closed',actor_id:11}});
+  });
+  await page.goto(base+'/app/goals');await page.getByRole('button',{name:'360 Reviews',exact:true}).click();
+  const panel=page.getByRole('region',{name:'HR review administration'});
+  await panel.getByRole('button',{name:'Manage cycle'}).click();await panel.getByRole('button',{name:'Review evidence'}).click();
+  await panel.getByRole('button',{name:'Open calibration'}).click();
+  const cal=panel.getByRole('region',{name:'Calibration decisions'});
+  await expect(cal.getByRole('button',{name:'Propose calibration'})).toBeDisabled();
+  await cal.getByLabel('Human-selected rating').selectOption('Meets expectations');
+  await cal.getByLabel('Calibration rationale and evidence references').fill('Human evidence rationale');
+  await cal.getByRole('button',{name:'Propose calibration'}).click();
+  await expect(panel.getByText('Calibration updated. Review evidence refreshed.')).toBeVisible();
+  await panel.getByRole('button',{name:'Open calibration'}).click();
+  await expect(cal.getByText('Awaiting a different authorized HR reviewer.')).toBeVisible();
+  await expect(cal.getByRole('button',{name:'Approve calibration'})).toHaveCount(0);
+});
+
+test('PE3 compensation planning shows planning-only approval and existing grant boundary',async({page})=>{
+  await loginFixture(page,'hr');
+  let approved=false;
+  const plan=()=>({id:9,title:'Synthetic plan',cycle_id:7,effective_date:'2027-02-01',currency:'INR',monthly_budget:'1000.00',planned_monthly_increase:'1000.00',remaining_monthly_budget:'0.00',proposal_count:1,status:approved?'Approved':'Submitted',version:approved?5:4,created_by:3,submitted_by:3,applied_to_payroll:false});
+  await page.route('**/api/payroll/**',route=>{
+    const p=new URL(route.request().url()).pathname;
+    if(p.endsWith('/release-availability'))return route.fulfill({json:{disbursements:false}});
+    if(p.endsWith('/access'))return route.fulfill({json:{capabilities:['period.read','compensation.read','run.approve'],own_employee_id:null}});
+    if(p.endsWith('/compensation-planning/plans'))return route.fulfill({json:{items:[plan()],has_more:false,actor_id:5,can_manage:false,can_approve:true}});
+    if(p.endsWith('/compensation-planning/plans/9'))return route.fulfill({json:{plan:plan(),items:[{id:1,employee_name:'Synthetic employee',revision:1,baseline_gross:'10000.00',proposed_gross:'11000.00',monthly_increase:'1000.00',rationale:'Synthetic business reason'}],events:[],has_more:false,actor_id:5,can_manage:false,can_approve:true,independent_approver:true}});
+    if(p.endsWith('/compensation-planning/plans/9/decision')){
+      expect(route.request().postDataJSON()).toEqual({expected_version:4,action:'Approved',note:'Independent review'});
+      approved=true;return route.fulfill({json:plan()});
+    }
+    if(p.endsWith('/governance/queue'))return route.fulfill({json:{available:[],approvals:[]}});
+    return route.fulfill({json:[]});
+  });
+  await page.goto(base+'/app/payroll');await page.getByRole('button',{name:'Open compensation planning'}).click();
+  const panel=page.getByRole('region',{name:'Compensation planning workspace'});
+  await panel.getByRole('button',{name:'View compensation plan'}).click();
+  await expect(panel.getByText('Proposed effective date 2027-02-01 · Not applied to payroll')).toBeVisible();
+  await expect(panel.getByRole('button',{name:'Approve planning only'})).toBeDisabled();
+  await panel.getByLabel('Independent approval note').fill('Independent review');
+  await panel.getByRole('button',{name:'Approve planning only'}).click();
+  await expect(panel.getByText('Planning-only approval recorded. No salary changed.')).toBeVisible();
+  await expect(panel.getByRole('heading',{name:'Synthetic plan · Approved'})).toBeVisible();
+  await expect(panel.getByRole('button',{name:'Approve planning only'})).toHaveCount(0);
+});
