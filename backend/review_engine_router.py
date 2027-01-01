@@ -11,6 +11,7 @@ from models import AuditLog, Employee, User, UserEmployeeLink, PerformanceCheckI
 from review_models import ReviewCycle, ReviewSubject, ReviewAssignment, ReviewEvidenceDraft
 from review_synthesis import review_synthesis
 from performance_engine_router import private, serialize_write
+from read_snapshot import begin_consistent_read
 from security import extract_request_token, verify_session_token
 
 router = APIRouter(prefix="/review-engine", tags=["360 reviews"])
@@ -24,6 +25,8 @@ def principal(request, response, db, *, hr=False, write=False):
     private(response)
     if write:
         serialize_write(db)
+    else:
+        begin_consistent_read(db)
     verified = verify_session_token(db, extract_request_token(request), touch=False)
     if not verified:
         raise HTTPException(401, "Session no longer valid")

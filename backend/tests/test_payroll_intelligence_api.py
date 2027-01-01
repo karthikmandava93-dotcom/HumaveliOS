@@ -72,11 +72,16 @@ def test_payroll_intelligence_api(tmp_path):
     assert answer.status_code==200,answer.text
     assert "11500.00" in answer.json()["answer"]
     assert answer.json()["ai_enabled"] is False
+    assert answer.json()["source"]["source_revision"]=="1"
+    assert answer.json()["source"]["captured_at"] and answer.json()["source"]["currency"]=="INR"
+    assert answer.headers["cache-control"]=="no-store"
     assert "Synthetic payroll record" not in answer.text
     denied_query=c.post(root+"/query",json={**payload,"run_id":999999999,"question":"Show net pay for Alice"})
     assert denied_query.status_code==200
     assert denied_query.json()["intent"]=="unsupported" and denied_query.json()["source"] is None
-    assert "2500.00" in c.post(root+"/query",json={**payload,"question":"Explain the variance"}).json()["answer"]
+    variance=c.post(root+"/query",json={**payload,"question":"Explain the variance"}).json()
+    assert "2500.00" in variance["answer"] and "Matched calculated net change" in variance["answer"]
+    assert variance["source"]["compare_source_revision"]=="1"
     with SessionLocal() as db:
         grant=db.query(PayrollAccessGrant).filter_by(user_id=ids["auditor"],capability="audit.read").one()
         grant.revoked_at=datetime.utcnow();db.commit()

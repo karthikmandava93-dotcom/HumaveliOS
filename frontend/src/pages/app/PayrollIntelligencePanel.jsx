@@ -76,7 +76,7 @@ function PayrollIntelligenceWorkspace(){
       <form className="payroll-form" onSubmit={e=>{e.preventDefault();setAnswer(null);setQueryError('');setAsking(true);setQueryGeneration(v=>v+1)}}>
         <label>Ask about this payroll run<input className="form-input" required maxLength={300} disabled={asking} value={question} onChange={e=>{setQuestion(e.target.value);setAnswer(null)}} placeholder="What is total net pay?"/></label><button className="btn btn-secondary" disabled={asking||!question.trim()}>{asking?'Checking evidence…':'Ask payroll'}</button>
       </form>
-      {queryError&&<p role="alert">{queryError}</p>}{answer&&<div role="status"><strong>{answer.intent==='unsupported'?'Question not supported':'Evidence-based answer'}</strong><p>{answer.answer}</p>{answer.source?<small>Source: run {answer.source.run_ref} · {answer.source.period_start} – {answer.source.period_end}</small>:<small>No payroll evidence queried.</small>}</div>}
+      {queryError&&<p role="alert">{queryError}</p>}{answer&&<div role="status"><strong>{answer.intent==='unsupported'?'Question not supported':'Evidence-based answer'}</strong><p>{answer.answer}</p>{answer.source?<small>Source: run {answer.source.run_ref}{answer.source.source_revision!=null?' · revision '+answer.source.source_revision:''} · {answer.source.period_start} – {answer.source.period_end}</small>:<small>No payroll evidence queried.</small>}</div>}
     </div>}
   </section>;
 }

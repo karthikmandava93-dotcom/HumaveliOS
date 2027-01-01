@@ -5,7 +5,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 from database import get_db
 from models import PayrollRun, PayrollPeriod
-from payroll_router import identity, require, private
+from payroll_router import identity, capabilities, private
+from read_snapshot import begin_consistent_read
+from security import extract_request_token, verify_session_token
 from payroll_connectors import ConnectorError, native_connector
 from payroll_intelligence import audit_run, compare_runs
 from payroll_question import payroll_intent
@@ -15,9 +17,15 @@ router = APIRouter(prefix="/payroll/intelligence", tags=["Payroll intelligence"]
 
 def auth(request, response, db):
     private(response)
+    begin_consistent_read(db)
+    verified = verify_session_token(db, extract_request_token(request), touch=False)
+    if not verified:
+        raise HTTPException(401, "Session no longer valid")
     user = identity(request, db)
-    for capability in ("period.read", "compensation.read", "audit.read"):
-        require(db, user, capability)
+    if verified[0].id != user.id or user.role != request.state.user.get("role"):
+        raise HTTPException(403, "Access changed; sign in again")
+    if not {"period.read", "compensation.read", "audit.read"}.issubset(capabilities(db, user)):
+        raise HTTPException(403, "Payroll capability required")
     return user
 
 
@@ -95,7 +103,9 @@ def answer(payload: PayrollQuestion, request: Request, response: Response, db: S
     current,previous=snapshots(db,payload.run_id,payload.compare_run_id if intent=="variance" else None)
     report=audit_run(current)
     currency=report["currency"]
-    source={"run_ref":report["run_ref"],"period_start":report["period_start"],"period_end":report["period_end"]}
+    source={"run_ref":report["run_ref"],"period_start":report["period_start"],"period_end":report["period_end"],
+            "source_revision":current.source_revision,"captured_at":report["provenance"]["captured_at"] if report["provenance"] else None,
+            "currency":currency}
     # Allowlisted aggregate intents only. No SQL generation, free-form record search,
     # external AI call, inference of statutory amounts, or employee-level disclosure.
     if intent=="variance":
@@ -105,9 +115,11 @@ def answer(payload: PayrollQuestion, request: Request, response: Response, db: S
         else:
             value=result["total_changes"]["net"]
             text=(f"Recorded snapshot net-pay change: {currency} {value}. " if value is not None else "Net-pay change is unavailable. ")+(
+                  f"Matched calculated net change: {currency} {result['matched_net_change']} across {result['matched_net_count']} records. " if result["matched_net_change"] is not None else "No matched calculated net amounts. ")+(
                   f"{result['review_count']} matched employees meet the selected variance review threshold; "
                   f"{len(result['new_employee_refs'])} appear only in the current snapshot and {len(result['missing_employee_refs'])} only in the earlier snapshot. Review coverage and recorded component changes; business causes are not inferred.")
             source["compare_run_ref"]=result["compare_run_ref"]
+            source["compare_source_revision"]=previous.source_revision
     elif intent=="audit":
         text=(f"{report['counts'].get('blocked',0)} blocked rows, {report['counts'].get('unknown',0)} unknown rows, "
               f"{report['counts'].get('excluded',0)} excluded rows and {report['finding_count']} review findings. "

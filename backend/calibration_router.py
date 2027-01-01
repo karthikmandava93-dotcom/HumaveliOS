@@ -10,6 +10,7 @@ from database import get_db
 from models import AuditLog, Employee, EmployeeCompensation, SalaryComponent, SalaryStructureLine
 from review_models import ReviewCycle,ReviewSubject,ReviewEvidenceDraft
 from calibration_models import CalibrationDecision,CompensationPlan,CompensationPlanProposal,CompensationPlanEvent
+from read_snapshot import begin_consistent_read
 from review_engine_router import principal,Strict,Version,subject_row,cycle_row,expected,clean,now,commit,active_employee,serialize_write,independent_subject,linked_employee
 from payroll_router import require,capabilities,serialize_payroll_write,private,identity
 from security import extract_request_token,verify_session_token
@@ -44,9 +45,10 @@ class ProposalInput(Version):
     rationale:str=Field(min_length=1,max_length=2000)
 
 
-def calibration_shape(row):
-    return {k:getattr(row,k) for k in ("id","subject_id","revision","rating","rationale","status","version","created_by",
-                                      "decided_by","decision_note","created_at","decided_at")}
+def calibration_shape(row, draft_revision):
+    return {**{k:getattr(row,k) for k in ("id","subject_id","revision","rating","rationale","status","version","created_by",
+                                      "decided_by","decision_note","created_at","decided_at")},
+            "draft_revision":draft_revision}
 
 
 def audit(db,user,action,restricted=False):
@@ -69,9 +71,12 @@ def latest_calibration(db,s):
 def calibrations(subject_id:int,request:Request,response:Response,offset:int=Query(0,ge=0),limit:int=Query(20,ge=1,le=100),db:Session=Depends(get_db)):
     user=principal(request,response,db,hr=True)
     s=subject_row(db,subject_id);independent_subject(db,user,s);cycle=cycle_row(db,s.cycle_id)
-    rows=db.query(CalibrationDecision).filter_by(subject_id=s.id).order_by(CalibrationDecision.revision.desc()).offset(offset).limit(limit+1).all()
+    rows=db.query(CalibrationDecision, ReviewEvidenceDraft.revision).join(
+        ReviewEvidenceDraft, ReviewEvidenceDraft.id==CalibrationDecision.draft_id).filter(
+        CalibrationDecision.subject_id==s.id, ReviewEvidenceDraft.subject_id==s.id).order_by(
+        CalibrationDecision.revision.desc()).offset(offset).limit(limit+1).all()
     draft=latest_draft(db,s)
-    return {"items":[calibration_shape(r) for r in rows[:limit]],"has_more":len(rows)>limit,
+    return {"items":[calibration_shape(r,revision) for r,revision in rows[:limit]],"has_more":len(rows)>limit,
             "subject_version":s.version,"draft_revision":draft.revision if draft else None,
             "cycle_status":cycle.status,"actor_id":user.id,"rating_source":"human_only"}
 
@@ -89,7 +94,7 @@ def propose(subject_id:int,payload:CalibrationInput,request:Request,response:Res
                             rating=payload.rating,rationale=clean(payload.rationale),created_by=user.id)
     db.add(row);db.flush();s.version+=1
     audit(db,user,"CALIBRATION_PROPOSED");commit(db)
-    return calibration_shape(row)
+    return calibration_shape(row,d.revision)
 
 
 @router.post("/decisions/{decision_id}")
@@ -105,7 +110,7 @@ def decide(decision_id:int,payload:Decision,request:Request,response:Response,db
         raise HTTPException(409,"Evidence draft changed; return and create a new calibration")
     row.status=payload.action;row.decision_note=clean(payload.note);row.decided_by=user.id;row.decided_at=now();row.version+=1;s.version+=1
     audit(db,user,"CALIBRATION_"+payload.action.upper());commit(db)
-    return calibration_shape(row)
+    return calibration_shape(row,db.get(ReviewEvidenceDraft,row.draft_id).revision)
 
 
 def plan_auth(request,response,db,*,write=False,capability=None):
@@ -113,6 +118,8 @@ def plan_auth(request,response,db,*,write=False,capability=None):
     if write:
         serialize_payroll_write(db)
         if db.get_bind().dialect.name=="postgresql":serialize_write(db)
+    else:
+        begin_consistent_read(db)
     verified=verify_session_token(db,extract_request_token(request),touch=False)
     if not verified:raise HTTPException(401,"Session no longer valid")
     user=identity(request,db)

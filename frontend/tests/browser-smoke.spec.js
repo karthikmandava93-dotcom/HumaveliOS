@@ -3030,7 +3030,7 @@ test('PI1 payroll intelligence uses explicit audit grants and selected run evide
       const body=route.request().postDataJSON();
       if(body.question==='Show net pay for Alice')return route.fulfill({json:{answer:'Unsupported question.',source:null,intent:'unsupported',ai_enabled:false}});
       expect(body).toMatchObject({run_id:12,compare_run_id:11,question:'What is total net pay?'});
-      return route.fulfill({json:{answer:'Net: INR 11500.00 (1 calculated rows).',source:{run_ref:'12',period_start:'2026-12-01',period_end:'2026-12-31'},ai_enabled:false}});
+      return route.fulfill({json:{answer:'Net: INR 11500.00 (1 calculated rows).',source:{run_ref:'12',source_revision:'1',period_start:'2026-12-01',period_end:'2026-12-31'},ai_enabled:false}});
     }
     if(p.endsWith('/governance/queue'))return route.fulfill({json:{available:[],approvals:[]}});
     return route.fulfill({json:[]});
@@ -3045,6 +3045,7 @@ test('PI1 payroll intelligence uses explicit audit grants and selected run evide
   await panel.getByLabel('Ask about this payroll run').fill('What is total net pay?');
   await panel.getByRole('button',{name:'Ask payroll'}).click();
   await expect(panel.getByText('Net: INR 11500.00 (1 calculated rows).')).toBeVisible();
+  await expect(panel.getByText('Source: run 12 · revision 1', {exact:false})).toBeVisible();
   await panel.getByLabel('Ask about this payroll run').fill('Show net pay for Alice');
   await panel.getByRole('button',{name:'Ask payroll'}).click();
   await expect(panel.getByText('No payroll evidence queried.')).toBeVisible();
@@ -3125,7 +3126,7 @@ test('PE3 HR calibration requires an explicit human rating and independent appro
       expect(route.request().postDataJSON()).toEqual({expected_version:2,draft_revision:1,rating:'Meets expectations',rationale:'Human evidence rationale'});
       proposed=true;return route.fulfill({status:201,json:{id:1}});
     }
-    return route.fulfill({json:{items:proposed?[{id:1,revision:1,rating:'Meets expectations',status:'Proposed',rationale:'Human evidence rationale',created_by:11,version:1}]:[],has_more:false,subject_version:proposed?3:2,draft_revision:1,cycle_status:'Closed',actor_id:11}});
+    return route.fulfill({json:{items:proposed?[{id:1,revision:1,draft_revision:1,rating:'Meets expectations',status:'Proposed',rationale:'Human evidence rationale',created_by:11,version:1}]:[],has_more:false,subject_version:proposed?3:2,draft_revision:1,cycle_status:'Closed',actor_id:11}});
   });
   await page.goto(base+'/app/goals');await page.getByRole('button',{name:'360 Reviews',exact:true}).click();
   const panel=page.getByRole('region',{name:'HR review administration'});
@@ -3139,6 +3140,7 @@ test('PE3 HR calibration requires an explicit human rating and independent appro
   await expect(panel.getByText('Calibration updated. Review evidence refreshed.')).toBeVisible();
   await panel.getByRole('button',{name:'Open calibration'}).click();
   await expect(cal.getByText('Awaiting a different authorized HR reviewer.')).toBeVisible();
+  await expect(cal.getByText('Evidence draft revision 1')).toBeVisible();
   await expect(cal.getByRole('button',{name:'Approve calibration'})).toHaveCount(0);
 });
 

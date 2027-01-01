@@ -56,11 +56,23 @@ def test_calibration_planning(tmp_path):
     payload={"expected_version":1,"draft_revision":1,"rating":"Meets expectations","rationale":"Human reviewed synthetic evidence"}
     assert planner.post(cal,json={**payload,"rating":"Auto generated"}).status_code==422
     p=planner.post(cal,json=payload);assert p.status_code==201,p.text
+    assert p.json()["draft_revision"]==1
+    assert planner.get(cal).json()["items"][0]["draft_revision"]==1
     d="/calibration/decisions/"+str(p.json()["id"])
     decision={"expected_version":1,"action":"Approved","note":"Independent human review"}
     assert planner.post(d,json=decision).status_code==403
     assert employee.post(d,json=decision).status_code==403
-    assert approver.post(d,json=decision).status_code==200
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    barrier=Barrier(2)
+    def attempt(client):
+        barrier.wait(timeout=5)
+        return client.post(d,json=decision)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        decisions=list(pool.map(attempt,(approver,ungranted)))
+    assert sorted(r.status_code for r in decisions)==[200,409],[r.text for r in decisions]
+    result=next(r for r in decisions if r.status_code==200)
+    assert result.json()["draft_revision"]==1
     assert planner.post("/review-engine/subjects/"+str(sid)+"/draft",json={"expected_version":3}).status_code==409
     plan={"title":"Synthetic plan","cycle_id":cid,"effective_date":str(today+timedelta(days=1)),"currency":"INR","monthly_budget":"1000.00"}
     assert approver.post(base+"/plans",json=plan).status_code==403

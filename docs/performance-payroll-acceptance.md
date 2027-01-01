@@ -9,6 +9,18 @@ production homepage and health, protected endpoints returning 401 for unauthenti
 access, and recent error logs. Record commit, deployment identifiers, and results
 in issues #11 and #12. Synthetic CI is not live authenticated acceptance.
 
+## Consistent source snapshots
+
+Payroll intelligence, 360 evidence reads and calibration/planning reads capture
+one transaction-scoped view (PostgreSQL repeatable-read/read-only; explicit
+SQLite read transaction) before the authorization and domain queries. New
+requests see newer commits. Tests use independent concurrent writers on isolated
+SQLite and disposable PostgreSQL 16/18 CI databases; no production write is
+performed. Payroll answers identify the current source revision and comparison
+revision where applicable; calibration history records the exact linked review
+draft revision, not merely the latest draft. Racing independent calibration
+decisions must yield one approved result and one version conflict.
+
 ## Authorized authenticated acceptance (pending human sign-off)
 
 Use a dedicated authorized non-production test workspace with synthetic records
