@@ -63,3 +63,67 @@ External AI remains disabled; only a synthetic provider contract is exercised.
 No production confidential evidence is transmitted; deterministic source-cited
 synthesis and bounded aggregate payroll answers remain available. No autonomous
 employment, compensation or payment decision is made.
+
+## PE7/PI7 provider readiness and live read-only acceptance (2027-01-01)
+
+### Live acceptance on PE6/PI6
+
+A previously authorized HR account signed in successfully. The production
+Performance & Goals workspace opened; check-ins and 360 review administration
+loaded their empty states. Payroll & Compensation and compensation planning
+also opened, with no plans in scope. The payroll intelligence API correctly
+returned "Payroll capability required" for this HR role. No grant was changed,
+no demo records were created, and no real payroll or review was submitted.
+Existing-record calibration, employee/manager review isolation and payroll
+auditor acceptance still require the appropriate authorized scopes and records.
+This is a read-only navigation and access-boundary check, not full lifecycle UAT.
+
+### Disabled provider contracts
+
+- `provider_transport.OpenAISelectionProvider` is an explicitly approved,
+  fixed-destination, no-redirect Responses API transport. It sends enumerated
+  aliases and categories only, uses structured output, sets `store:false`,
+  limits output tokens and response size, and rejects incomplete/refused or
+  invalid permutations. There is no application route, environment activation,
+  default model, automatic retry or paid call. `store:false` is not a guarantee
+  of zero retention; provider terms and privacy settings must be approved.
+- `payroll_provider_pages.assemble_provider_pages` accepts only trusted page
+  receipts with the same tenant, run, immutable revision, page sequence and
+  totals. It strips unrelated fields, rejects duplicates and incomplete or
+  oversized runs, and forwards only the existing normalized adapter fields.
+  This is a fixture-tested contract, not a live Gusto/Zoho API client.
+  Upstream identity, immutable revision and exact counts must be confirmed by
+  the authorized loader; no provider revision is inferred from a mutable run.
+  Never replace absent Zoho gross pay with total earnings.
+- The Render service-level environment key inventory showed no live AI or
+  payroll-provider keys; this inventory did not include linked env groups.
+  No secret values were read. Neither provider is enabled by these changes.
+
+### Activation checklist (owner authorization required)
+
+1. AI: approve model, dedicated project and hard spending/request ceiling,
+   data-retention/privacy terms and aggregate-only scope. Store key in the
+   hosting secret manager, not source control or chat. Add a server-side
+   quota/kill-switch and monitor request counts before wiring the transport.
+2. Payroll: authorize one sandbox tenant/provider at a time and grant only
+   payroll read scope. Verify OAuth lifecycle and tenant mapping, region,
+   API version and finalized run status/revision with actual sandbox responses.
+   Gusto: `payrolls:read`, documented single-payroll employee compensation
+   pagination, reconcile explicit expected counts and all pages.
+   Zoho: `ZohoPayroll.payrollrun.READ`, confirm region-specific organization
+   ID, pay-run pagination and employee detail gross/net/deduction semantics.
+   Reject unsupported scopes, missing totals and mutable/split snapshots.
+   Never enable settlement, write or disbursement scopes.
+3. Full role-specific UAT requires authorized dedicated employee, manager,
+   HR reviewer and payroll auditor identities with synthetic non-production
+   records. Production only read-only acceptance without changes to permissions.
+4. Qualified payroll owner must validate India-specific statutory calculations
+   and reconciliation; provider transport and fixture checks are not statutory
+   certification. Production load testing requires agreed traffic ceiling,
+   window, monitoring, abort criteria and hosting budget. Use isolated load
+   validation first.
+
+Provider documentation:
+- https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=responses
+- https://docs.gusto.com/embedded-payroll/reference/get-v1-companies-company_id-payrolls-payroll_id
+- https://www.zoho.com/payroll/api/v1/payruns/
