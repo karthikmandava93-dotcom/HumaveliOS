@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { PolicyKnowledgePanel } from './PolicyKnowledgePanel';
 import '../../styles/hr-operations.css';
 
 const BASE='/compliance';
@@ -84,8 +85,9 @@ function Workspace({role}){
     <header className="app-page-header"><div><h1 className="app-page-title">Compliance &amp; Policies</h1><p>Published employee policies, versioned acknowledgements and HR follow-up.</p></div><button className="btn btn-secondary" type="button" disabled={saving} onClick={refresh}>Refresh</button></header>
     {notice&&<p role="status">{notice}</p>}{error&&<div role="alert" className="app-alert app-alert--error">{error}</div>}
     {result?.key!==key?<p role="status">Loading policies…</p>:result.error?<div role="alert" className="app-alert app-alert--error">{result.error}<button type="button" className="btn btn-secondary" onClick={refresh}>Retry</button></div>:data&&<>
-      <nav className="hr-ops-actions" aria-label="Compliance sections">{['Policies',...(hr?['Create policy']:[])].map(item=><button key={item} type="button" className={'btn '+(tab===item?'btn-primary':'btn-secondary')} aria-pressed={tab===item} disabled={saving} onClick={()=>setTab(item)}>{item}</button>)}</nav>
+      <nav className="hr-ops-actions" aria-label="Compliance sections">{['Policies',...(data.access.can_acknowledge||hr?['Policy knowledge base']:[]),...(hr?['Create policy']:[])].map(item=><button key={item} type="button" className={'btn '+(tab===item?'btn-primary':'btn-secondary')} aria-pressed={tab===item} disabled={saving} onClick={()=>setTab(item)}>{item}</button>)}</nav>
       {!data.access.can_acknowledge&&<p className="hr-ops-scope">{hr?'Your HR policy management access is available. To acknowledge policies personally, ask an administrator to link your account to an active employee record.':'No active linked employee profile. Contact HR for personal policy access.'}</p>}
+      {tab==='Policy knowledge base'&&(data.access.can_acknowledge||hr)&&<PolicyKnowledgePanel key={revision} onOpenSource={source=>{setPolicyStatus('Published');setPolicyCode(source.code);setPolicyCodeInput(source.code);setOffset(0);open(source.policy_id);setTab('Policies');}}/>}
       {tab==='Policies'&&<>
         <Panel title="Policy library">
           <p>{hr?'Draft, publish and archive immutable revisions. Select a published policy to track acknowledgement deadlines.':'Read current policies and your previous acknowledged revisions.'}</p>

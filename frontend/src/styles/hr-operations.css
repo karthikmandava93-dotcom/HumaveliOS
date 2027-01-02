@@ -20,3 +20,7 @@
 .hcm-exit-workflow{min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
 .hcm-exit-workflow :where(div,article,p){min-width:0;max-width:100%;box-sizing:border-box}
 .hcm-exit-workflow .btn{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center}
+
+.hcm-policy-knowledge{min-width:0;max-width:100%;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+.hcm-policy-knowledge :where(form,article,blockquote,label){min-width:0;max-width:100%;box-sizing:border-box}
+.hcm-policy-knowledge .btn{max-width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere}

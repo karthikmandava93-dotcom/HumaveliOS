@@ -3382,3 +3382,43 @@ test('HCM exit workflow queue and routing require explicit confirmation and clea
   await expect(queue).toHaveCount(0);
   await expect(routing).toHaveCount(0);
 });
+
+
+test('HCM policy knowledge returns cited current passages, removes stale evidence and opens the source',async({page})=>{
+  await page.setViewportSize({width:375,height:900});
+  await policyFixture(page,'employee');
+  let denied=false,requests=0;
+  await page.route('**/api/compliance/knowledge/v1/search',route=>{
+    requests++;
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().postDataJSON()).toEqual({question:denied?'workplace conduct again':'workplace conduct'});
+    if(denied)return route.fulfill({status:403,json:{detail:'Policy knowledge access unavailable'}});
+    return route.fulfill({json:{schema_version:'1.0',mode:'extractive_rules_v1',scope:'current_published_only',status:'matches',
+      items:[{policy_id:1,code:'WORKPLACE',revision:1,title:'Workplace conduct',category:'Conduct',excerpt:'Read the synthetic conduct policy.',excerpt_start:0,excerpt_end:34,match_type:'passage_match'}]}});
+  });
+  await page.goto(base+'/app/compliance');
+  await page.getByRole('button',{name:'Policy knowledge base',exact:true}).click();
+  let panel=page.getByRole('region',{name:'Policy knowledge base'});
+  await panel.getByLabel('Policy question').fill('workplace conduct');
+  expect(requests).toBe(0);
+  await panel.getByRole('button',{name:'Search policy evidence'}).click();
+  await expect(panel.getByText('Read the synthetic conduct policy.')).toBeVisible();
+  await expect(panel.getByText('WORKPLACE · Revision 1')).toBeVisible();
+  denied=true;
+  await panel.getByLabel('Policy question').fill('workplace conduct again');
+  await expect(panel.getByText('Read the synthetic conduct policy.')).toHaveCount(0);
+  await panel.getByRole('button',{name:'Search policy evidence'}).click();
+  await expect(panel.getByRole('alert')).toHaveText('Policy knowledge access unavailable');
+  await expect(panel.getByRole('button',{name:'Open source WORKPLACE r1'})).toHaveCount(0);
+  denied=false;
+  await panel.getByLabel('Policy question').fill('workplace conduct');
+  await panel.getByRole('button',{name:'Search policy evidence'}).click();
+  await panel.getByRole('button',{name:'Open source WORKPLACE r1'}).click();
+  const details=page.getByRole('region',{name:'Policy details'});
+  await expect(details.getByText('Read the synthetic conduct policy.')).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  await page.route('**/api/compliance/access',route=>route.fulfill({json:{role:'employee',can_manage:false,can_acknowledge:false}}));
+  await page.reload();
+  await expect(page.getByText('No active linked employee profile.',{exact:false})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Policy knowledge base',exact:true})).toHaveCount(0);
+});

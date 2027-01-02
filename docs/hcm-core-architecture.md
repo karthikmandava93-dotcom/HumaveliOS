@@ -172,3 +172,24 @@ event and does not complete clearances, issue documents, change employment
 status, revoke access, or move money. External IT and payroll actions remain
 integration handoffs requiring independently verified evidence. Existing
 independent completion and letter version checks continue to govern the case.
+
+
+## HCM5 current-policy knowledge contract
+
+`POST /compliance/knowledge/v1/search` accepts a bounded natural-language
+question and returns the `extractive_rules_v1` result contract. HR policy
+managers and active explicitly-linked accounts can retrieve only current
+Published revisions. No draft, archived receipt, employee-specific data,
+or external model context is searched. A bounded parameterized database
+prefilter and exact token comparison rank overlapping verbatim body spans
+and matching headings. Each result cites the stable policy ID, code,
+revision, title and exact source character offsets. Broad queries require
+refinement; no matching evidence returns no-match rather than invented advice.
+The database prefilter's non-ASCII case behavior varies by dialect, and
+this is lexical retrieval rather than semantic or multilingual inference.
+
+The policy client renders plain text evidence, opens the cited currently
+published source by code, and clears results on question edits/failed reads.
+No query history, embeddings or third-party AI calls are created by this feature.
+The future model integration must be explicitly enabled, independently budgeted,
+data-minimized, and restricted to this authorized published-policy evidence.

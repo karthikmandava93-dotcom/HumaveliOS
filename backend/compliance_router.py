@@ -1,10 +1,11 @@
 """HR-authored policies and employee receipt acknowledgements, not legal certification."""
 from datetime import date, datetime, timezone
+import re
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import and_, case, false, func, text
+from sqlalchemy import and_, case, false, func, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -285,3 +286,75 @@ def coverage(policy_id: int, request: Request, response: Response, db: Session =
     return {"scope": "current_active_linked", "eligible": eligible, "acknowledged": acknowledged,
             "on_time": timely, "late": delayed, "pending": pending,
             "overdue": pending if row.due_date < now().date() else 0, "records": records}
+
+
+# HCM5: bounded extractive policy knowledge retrieval, without external inference.
+class KnowledgeQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
+    question: str = Field(min_length=2, max_length=300)
+
+
+WORD_PATTERN = re.compile(r"[^\W_]+", re.UNICODE)
+QUESTION_WORDS = {"a","an","and","are","as","at","be","by","can","could","do","does","for","from","how","i","in",
+                  "is","it","many","me","my","of","on","or","our","please","policy","policies","should","the","their",
+                  "this","to","was","we","what","when","where","which","who","will","with","would","you","your"}
+KNOWLEDGE_CANDIDATE_LIMIT = 150
+
+
+def knowledge_words(value):
+    return {word.casefold() for word in WORD_PATTERN.findall(value) if len(word)>=2}
+
+
+def knowledge_windows(body):
+    # Overlapping source spans, not generated sentences. Adjust to nearby word boundaries.
+    for start in range(0,len(body),320):
+        end=min(len(body),start+480)
+        if start:
+            # Bound backward adjustment to avoid unbounded long-token scanning.
+            lower=max(0,start-40)
+            while start>lower and not body[start-1].isspace():start-=1
+        upper=min(len(body),end+40)
+        while end<upper and end<len(body) and not body[end-1].isspace():end+=1
+        while start<end and body[start].isspace():start+=1
+        while end>start and body[end-1].isspace():end-=1
+        if start<end:yield start,end,body[start:end]
+        if end==len(body):break
+
+
+def knowledge_result(*,status,items=None):
+    return {"schema_version":"1.0","mode":"extractive_rules_v1","scope":"current_published_only",
+            "status":status,"items":items or []}
+
+
+@router.post("/knowledge/v1/search")
+def policy_knowledge(payload:KnowledgeQuery,request:Request,response:Response,db:Session=Depends(get_db)):
+    user=identity(request,response,db)
+    own=own_employee(db,user)
+    if user.role!="hr" and own is None:raise HTTPException(403,"An active linked employee profile is required")
+    terms=knowledge_words(payload.question)-QUESTION_WORDS
+    if not terms or len(terms)>12:return knowledge_result(status="refine_query")
+    # Parameterized literal substring prefilter; exact Unicode token matching below.
+    columns=(CompliancePolicy.code,CompliancePolicy.title,CompliancePolicy.category,CompliancePolicy.body)
+    filters=[func.lower(column).contains(term.lower(),autoescape=True) for term in sorted(terms) for column in columns]
+    candidates=visible_policies(db,user,own).filter(CompliancePolicy.status=="Published",or_(*filters)).order_by(
+        CompliancePolicy.id.desc()).limit(KNOWLEDGE_CANDIDATE_LIMIT+1).all()
+    if len(candidates)>KNOWLEDGE_CANDIDATE_LIMIT:return knowledge_result(status="refine_query")
+    minimum=min(2,len(terms))
+    ranked=[]
+    for row in candidates:
+        heading=knowledge_words(" ".join((row.code,row.title,row.category))) & terms
+        best=None
+        for start,end,excerpt in knowledge_windows(row.body):
+            hits=knowledge_words(excerpt)&terms
+            coverage=len(hits|heading)
+            if coverage<minimum or (not hits and len(heading)<minimum):continue
+            score=(coverage,len(hits),len(heading),-start)
+            if best is None or score>best[0]:best=(score,start,end,excerpt,hits)
+        if best is None:continue
+        score,start,end,excerpt,hits=best
+        item={"policy_id":row.id,"code":row.code,"revision":row.revision,"title":row.title,"category":row.category,
+              "published_at":stamp(row.published_at),"excerpt":excerpt,"excerpt_start":start,"excerpt_end":end,
+              "match_type":"passage_match" if hits else "heading_match"}
+        ranked.append((score,row.id,item))
+    ranked.sort(key=lambda value:(value[0],value[1]),reverse=True)
+    return knowledge_result(status="matches" if ranked else "no_match",items=[item for _,_,item in ranked[:5]])
