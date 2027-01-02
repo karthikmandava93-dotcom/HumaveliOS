@@ -1297,3 +1297,67 @@ class ITAssetEvent(Base):
     action: Mapped[str] = mapped_column(String(30))
     version: Mapped[int] = mapped_column(Integer)
     occurred_at: Mapped[datetime] = mapped_column(DateTime,default=datetime.utcnow)
+
+
+# HCM7: benefits plan revisions and approval-only enrollment records.
+class BenefitPlan(Base):
+    __tablename__ = "hcm_benefit_plans"
+    __table_args__ = (
+        UniqueConstraint("code","plan_year","revision",name="uq_hcm_benefit_revision"),
+        UniqueConstraint("code","plan_year","published_slot",name="uq_hcm_benefit_published"),
+        CheckConstraint("revision >= 1",name="ck_hcm_benefit_revision"),
+        CheckConstraint("(status = 'Published' AND published_slot = 1 AND published_slot IS NOT NULL) OR (status IN ('Draft','Archived') AND published_slot IS NULL)",name="ck_hcm_benefit_plan_state"),
+        CheckConstraint("enrollment_start <= enrollment_end AND effective_start <= effective_end AND enrollment_end <= effective_end",name="ck_hcm_benefit_dates"),
+    )
+    id: Mapped[int] = mapped_column(Integer,primary_key=True)
+    code: Mapped[str] = mapped_column(String(40),index=True)
+    plan_year: Mapped[int] = mapped_column(Integer,index=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String(150))
+    category: Mapped[str] = mapped_column(String(40))
+    description: Mapped[str] = mapped_column(Text)
+    department: Mapped[str | None] = mapped_column(String(100),nullable=True)
+    job: Mapped[str | None] = mapped_column(String(150),nullable=True)
+    employment_type: Mapped[str | None] = mapped_column(String(50),nullable=True)
+    enrollment_start: Mapped[date] = mapped_column(Date)
+    enrollment_end: Mapped[date] = mapped_column(Date)
+    effective_start: Mapped[date] = mapped_column(Date)
+    effective_end: Mapped[date] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(16),default="Draft",index=True)
+    published_slot: Mapped[int | None] = mapped_column(Integer,nullable=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime,default=datetime.utcnow)
+
+
+class BenefitEnrollment(Base):
+    __tablename__ = "hcm_benefit_enrollments"
+    __table_args__ = (
+        UniqueConstraint("employee_id","code","plan_year","active_slot",name="uq_hcm_benefit_active_enrollment"),
+        CheckConstraint("(status IN ('Pending','Approved') AND active_slot = 1 AND active_slot IS NOT NULL) OR (status IN ('Rejected','Withdrawn','Cancelled') AND active_slot IS NULL)",name="ck_hcm_benefit_enrollment_state"),
+        CheckConstraint("version >= 1",name="ck_hcm_benefit_enrollment_version"),
+    )
+    id: Mapped[int] = mapped_column(Integer,primary_key=True)
+    plan_id: Mapped[int] = mapped_column(ForeignKey("hcm_benefit_plans.id"),index=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"),index=True)
+    code: Mapped[str] = mapped_column(String(40))
+    plan_year: Mapped[int] = mapped_column(Integer)
+    active_slot: Mapped[int | None] = mapped_column(Integer,nullable=True)
+    status: Mapped[str] = mapped_column(String(16),default="Pending",index=True)
+    version: Mapped[int] = mapped_column(Integer,default=1)
+    requested_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    requested_at: Mapped[datetime] = mapped_column(DateTime,default=datetime.utcnow)
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"),nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime,nullable=True)
+    decision_reason: Mapped[str | None] = mapped_column(String(500),nullable=True)
+
+
+class BenefitEnrollmentEvent(Base):
+    __tablename__ = "hcm_benefit_enrollment_events"
+    __table_args__ = (UniqueConstraint("enrollment_id","version",name="uq_hcm_benefit_event_version"),)
+    id: Mapped[int] = mapped_column(Integer,primary_key=True)
+    enrollment_id: Mapped[int] = mapped_column(ForeignKey("hcm_benefit_enrollments.id"),index=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    version: Mapped[int] = mapped_column(Integer)
+    action: Mapped[str] = mapped_column(String(20))
+    reason: Mapped[str | None] = mapped_column(String(500),nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime,default=datetime.utcnow)

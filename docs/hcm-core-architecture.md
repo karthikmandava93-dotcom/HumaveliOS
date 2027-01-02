@@ -215,3 +215,9 @@ record to Maintenance, not Available. Retirement retains history. No device
 remote control, access revocation, automatic offboarding clearance, or
 financial deductions are performed. HR may query inventory by employee for
 separation handoff; physical clearance must remain independently confirmed.
+
+## HCM7 — Benefits administration (v1)
+
+HR Operations → Benefits provides versioned internal benefit plans, exact recorded department/job/employment-type eligibility, annual enrollment and effective date windows, and a paginated enrollment review queue. Management requires the shared `profile.write.hr` capability; employee requests require an explicit active linked employee profile and `profile.read.own`. Only a published current revision can be requested. Published or archived revisions remain historical, and changing a plan creates a new revision rather than changing an existing enrollment's terms. One pending or approved enrollment per employee, plan code and year is permitted. HR decisions require independent review, expected row version, and a recorded reason; approvals recheck active employee status and current eligibility. Employees can withdraw only their own pending requests. Archived plans preserve historical enrollments. State changes and review evidence are stored append-only in enrollment events.
+
+The v1 benefits integration boundary records internal intent and HR decisions; it does not activate insurance coverage, submit provider enrollment, apply payroll deductions, collect medical/dependent data, or execute external inference. Provider credentials, approved benefits terms and data-processing authorization are separate prerequisites for such integration. Tests use synthetic employee profiles and do not modify production employees or grants.

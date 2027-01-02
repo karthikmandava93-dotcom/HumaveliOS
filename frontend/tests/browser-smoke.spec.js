@@ -3488,3 +3488,69 @@ test('HCM IT assets explicit issue and own receipt controls preserve custody bou
   await expect(workspace.getByText('Receipt acknowledged',{exact:true})).toBeVisible();
   expect(acknowledged).toBe(1);
 });
+
+test('HCM benefits plan publication and employee enrollment require explicit decisions',async({page})=>{
+  await page.setViewportSize({width:375,height:900});
+  let role='hr',plan=null,requested=0,decision=0,enrollment=null;
+  const register=()=>page.route('**/api/hcm-core/v1/benefits/**',route=>{
+    const path=new URL(route.request().url()).pathname,method=route.request().method();
+    const list=items=>route.fulfill({json:{schema_version:'1.0',items,has_more:false}});
+    if(path.endsWith('/access'))return route.fulfill({json:{schema_version:'1.0',can_manage:role==='hr',can_enroll:role==='employee'}});
+    if(path.endsWith('/plans')){
+      if(method==='POST'){
+        const body=route.request().postDataJSON();expect(body.code).toBe('SYN-WELL');expect(body.name).toBe('Synthetic wellbeing');expect(body.expected_previous_revision).toBe(0);
+        plan={id:4,...body,revision:1,status:'Draft',window:'Open'};
+        return route.fulfill({status:201,json:plan});
+      }
+      return list(plan?[plan]:[]);
+    }
+    if(path.endsWith('/transition')){
+      expect(route.request().postDataJSON()).toEqual({expected_revision:1,action:'publish'});
+      plan={...plan,status:'Published'};return route.fulfill({json:plan});
+    }
+    if(path.endsWith('/eligible'))return list(plan?[{...plan,can_request:!requested,active_enrollment:enrollment?.status||null}]:[]);
+    if(path.endsWith('/request')){
+      expect(route.request().postDataJSON()).toEqual({expected_revision:1,confirmed:true});requested++;
+      enrollment={id:21,plan_name:plan.name,code:plan.code,plan_year:plan.plan_year,plan_revision:1,version:1,status:'Pending',effective_start:plan.effective_start,effective_end:plan.effective_end,employee_id:42,employee_name:'Synthetic joiner',can_decide:true,can_approve:true};
+      return route.fulfill({status:201,json:enrollment});
+    }
+    if(path.endsWith('/mine')||path.endsWith('/enrollments'))return list(enrollment?[enrollment]:[]);
+    if(path.endsWith('/decision')){
+      expect(route.request().postDataJSON()).toEqual({expected_version:1,action:'Approve',reason:'Eligibility verified'});
+      decision++;enrollment={...enrollment,version:2,status:'Approved',can_decide:true,can_approve:false,decision_reason:'Eligibility verified'};
+      return route.fulfill({json:enrollment});
+    }
+    return route.fulfill({status:404,json:{detail:'Unavailable'}});
+  });
+  const hrFixture=async()=>{await loginFixture(page,role);await page.route('**/api/hr-operations/**',route=>route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/summary')?{total:0,by_status:{},scope:role==='hr'?'all':'own'}:[]}));await register();};
+  await hrFixture();await page.goto(base+'/app/hr-operations');
+  await page.getByRole('button',{name:'Benefits',exact:true}).click();
+  const panel=page.getByRole('region',{name:'Benefits workspace'}),form=panel.getByRole('region',{name:'Create benefit plan'});
+  await form.getByLabel('Plan code').fill('SYN-WELL');
+  await form.getByLabel('Plan name').fill('Synthetic wellbeing');
+  await form.getByLabel('Plan description').fill('Synthetic plan for acceptance testing.');
+  await form.getByRole('button',{name:'Create benefit draft'}).click();
+  await expect(panel.getByText('Benefit plan draft created.')).toBeVisible();
+  page.once('dialog',d=>d.accept());
+  await panel.getByRole('button',{name:'Publish SYN-WELL r1'}).click();
+  await expect(panel.getByText('Benefit plan published.')).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  role='employee';await hrFixture();await page.reload();await page.getByRole('button',{name:'Benefits',exact:true}).click();
+  await expect(panel.getByText('Synthetic wellbeing',{exact:true})).toBeVisible();
+  await expect(form).toHaveCount(0);
+  await expect(panel.getByRole('button',{name:'Request enrollment'})).toBeDisabled();
+  expect(requested).toBe(0);
+  await panel.getByLabel('I request this internal benefit enrollment.').check();
+  await panel.getByRole('button',{name:'Request enrollment'}).click();
+  await expect(panel.getByText('Enrollment request recorded.')).toBeVisible();
+  await panel.getByRole('button',{name:'My enrollments'}).click();
+  await expect(panel.getByText('SYN-WELL',{exact:false})).toBeVisible();
+  expect(requested).toBe(1);
+  role='hr';await hrFixture();await page.reload();await page.getByRole('button',{name:'Benefits',exact:true}).click();
+  await panel.getByRole('button',{name:'Enrollment review'}).click();
+  await panel.getByLabel('Enrollment decision').selectOption('Approve');
+  await panel.getByLabel('Decision reason').fill('Eligibility verified');
+  await panel.getByRole('button',{name:'Confirm enrollment decision'}).click();
+  await expect(panel.getByText('Enrollment decision recorded.')).toBeVisible();
+  expect(decision).toBe(1);
+});

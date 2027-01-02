@@ -30,3 +30,9 @@
 .hcm-assets .btn{white-space:normal;overflow-wrap:anywhere;text-align:center}
 .hcm-assets .hr-ops-form .hcm-asset-check{display:flex;align-items:flex-start;gap:8px;white-space:normal}
 .hcm-assets .hcm-asset-check input{flex:none;margin-top:4px}
+
+.hcm-benefits .hr-ops-panel{grid-template-columns:minmax(0,1fr);max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
+.hcm-benefits :where(form,section,article,button,label,span){min-width:0;max-width:100%;box-sizing:border-box}
+.hcm-benefits .btn{white-space:normal;overflow-wrap:anywhere;text-align:center}
+.hcm-benefits .hr-ops-form .hcm-benefit-check{display:flex;align-items:flex-start;gap:8px;white-space:normal}
+.hcm-benefits .hcm-benefit-check input{flex:none;margin-top:4px}

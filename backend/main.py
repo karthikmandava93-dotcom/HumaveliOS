@@ -467,6 +467,8 @@ from hcm_onboarding_router import managed, managed_scope, visible_managed_filter
 app.include_router(hcm_onboarding_router)
 from hcm_assets_router import router as hcm_assets_router
 app.include_router(hcm_assets_router)
+from hcm_benefits_router import router as hcm_benefits_router
+app.include_router(hcm_benefits_router)
 
 
 # ============================================================
