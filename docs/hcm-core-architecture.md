@@ -100,3 +100,27 @@ All five GitHub workflows must pass for the exact SHA; deploy Render then
 Vercel, verify live health and protected endpoints, inspect recent logs,
 record results. Synthetic data only for state-changing acceptance; real
 production acceptance is read-only with authorized accounts.
+
+## HCM2 catalogue and health implementation
+
+The additive `hcm_org_catalog` and `hcm_org_catalog_events` tables define
+stable kind/code (department, location, job title), unique normalized names,
+active/archive state, optimistic revision, and append-only change evidence.
+HR with the existing people-record write permission can list/create/change
+catalogue entries; only HR may see catalogue names. Admin can see aggregate
+health through its existing aggregate permission; employees/managers cannot
+access either organisation endpoint. Writes lock the actor, revalidate its
+session/role, and use row version/unique database constraints. No delete,
+implicit employee relink, reporting mutation or historical record overwrite.
+
+Coverage compares trimmed/lowercased existing fields with an active catalogue
+name; it is not a persistent assignment or fuzzy equivalence. PostgreSQL
+and SQLite may differ for non-ASCII case folding. Missing/unmatched values are
+reported separately; a configured catalogue does not imply all staff are mapped.
+Explicit attendance reporting links are checked against active linked managers.
+Structurally valid links can still be part of a cycle; cycle members are
+counted separately using a bounded non-recursive traversal (10,000 links).
+A missing explicit link is not automatically a defect (e.g. top-level roles).
+Health output contains no employee identifiers or raw names. When link
+capacity is exceeded the reporting result explicitly indicates unavailable.
+No health score is invented and external AI remains disabled.

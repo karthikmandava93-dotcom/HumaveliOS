@@ -3,6 +3,7 @@ import { AlertCircle, CheckCircle2, Plus, Shield, Trash2, Eye, EyeOff } from 'lu
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { IdentityHealthPanel } from './IdentityHealthPanel';
+import { OrganisationPanel } from './OrganisationPanel';
 
 export function AdminPage() {
   const {user}=useAuth();
@@ -237,6 +238,7 @@ function AdminWorkspace({currentUser}) {
       )}
 
       <IdentityHealthPanel />
+      <OrganisationPanel readOnly />
 
       {loading ? (
         <div className="surface-card module-loading" style={{ padding: '1.25rem' }} role="status"><span className="module-loading-label">Loading users &amp; audit logs...</span><div className="workspace-skeleton" aria-hidden="true" /><div className="workspace-skeleton" aria-hidden="true" /></div>

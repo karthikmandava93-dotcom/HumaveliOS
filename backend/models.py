@@ -1166,3 +1166,33 @@ class PerformanceCheckIn(Base):
     note: Mapped[str] = mapped_column(Text)
     blocker: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+
+# HCM2: additive organisation catalogue; existing employee fields are preserved.
+class OrganisationCatalogEntry(Base):
+    __tablename__ = "hcm_org_catalog"
+    __table_args__ = (
+        UniqueConstraint("kind", "code", name="uq_hcm_org_kind_code"),
+        UniqueConstraint("kind", "name_key", name="uq_hcm_org_kind_name"),
+        CheckConstraint("kind IN ('department','location','job')", name="ck_hcm_org_kind"),
+        CheckConstraint("version >= 1", name="ck_hcm_org_version"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20), index=True)
+    code: Mapped[str] = mapped_column(String(40))
+    name: Mapped[str] = mapped_column(String(150))
+    name_key: Mapped[str] = mapped_column(String(150))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class OrganisationCatalogEvent(Base):
+    __tablename__ = "hcm_org_catalog_events"
+    __table_args__ = (UniqueConstraint("entry_id", "version", name="uq_hcm_org_event_version"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    entry_id: Mapped[int] = mapped_column(ForeignKey("hcm_org_catalog.id"), index=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    version: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String(150))
+    is_active: Mapped[bool] = mapped_column(Boolean)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

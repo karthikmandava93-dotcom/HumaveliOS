@@ -3205,3 +3205,39 @@ test('HCM identity health is administrator-only and clears stale data on failed 
   await page.goto(base+'/app/admin');
   await expect(page.getByRole('region',{name:'Identity health'})).toHaveCount(0);
 });
+
+test('HCM organisation catalogue is explicit and versioned; failed refresh clears old coverage',async({page})=>{
+  await loginFixture(page,'hr');
+  await page.route('**/api/employees**',route=>route.fulfill({json:[]}));
+  let rows=[],fail=false,writes=0;
+  await page.route('**/api/hcm-core/v1/organisation/health',route=>fail?route.fulfill({status:403,json:{detail:'Organisation capability required'}}):
+    route.fulfill({json:{schema_version:'1.0',active_employees:3,catalogue_coverage:[{kind:'department',configured_active:rows.length,recorded_matched:0,recorded_unmatched:3,missing:0}],reporting:{coverage:'complete',valid_links:2,invalid_links:0,cycle_members:2,no_explicit_link:1}}}));
+  await page.route('**/api/hcm-core/v1/organisation/catalogue**',async route=>{
+    if(route.request().method()==='GET')return route.fulfill({json:{schema_version:'1.0',items:rows,has_more:false}});
+    const body=route.request().postDataJSON();writes++;
+    if(route.request().method()==='POST'){
+      expect(body).toEqual({kind:'department',code:'ENG',name:'Engineering'});
+      rows=[{id:1,...body,is_active:true,version:1}];
+      return route.fulfill({status:201,json:rows[0]});
+    }
+    expect(body).toEqual({expected_version:1,name:'Engineering',is_active:false});
+    rows=[{...rows[0],is_active:false,version:2}];
+    return route.fulfill({json:rows[0]});
+  });
+  await page.goto(base+'/app/employees');
+  const panel=page.getByRole('region',{name:'Organisation configuration'});
+  await panel.getByRole('button',{name:'Open organisation configuration'}).click();
+  await panel.getByLabel('Stable code').fill('ENG');
+  await panel.getByLabel('Catalogue name').fill('Engineering');
+  await panel.getByRole('button',{name:'Create catalogue entry'}).click();
+  await expect(panel.getByRole('button',{name:'Edit ENG'})).toBeVisible();
+  await panel.getByRole('button',{name:'Edit ENG'}).click();
+  await panel.getByLabel('Active entry').uncheck();
+  await panel.getByRole('button',{name:'Save catalogue version'}).click();
+  await expect(panel.getByText('Department · Engineering (ENG) · Archived')).toBeVisible();
+  expect(writes).toBe(2);
+  fail=true;
+  await panel.getByRole('button',{name:'Refresh organisation'}).click();
+  await expect(panel.getByRole('alert')).toHaveText('Organisation capability required');
+  await expect(panel.getByText('3 active employees',{exact:false})).toHaveCount(0);
+});

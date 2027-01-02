@@ -8,6 +8,7 @@ import { ReportingLineReview } from './ReportingLineReview';
 import { managerReferenceReview } from '../../lib/reportingLines';
 import { SkillsInventory } from './SkillsInventory';
 import { EmployeeRecordReview } from './EmployeeRecordReview';
+import { OrganisationPanel } from './OrganisationPanel';
 
 const EMPTY_EMP = {
   employee_id: '',
@@ -272,6 +273,8 @@ export function EmployeesPage() {
           </button>
         )}
       </div>
+
+      {user?.role === 'hr' && <OrganisationPanel key={user?.email} />}
 
       {error && (
         <div className="app-alert app-alert--error" role="alert">
