@@ -16,8 +16,11 @@ def test_hcm_core_integration_v1(tmp_path):
     from fastapi.testclient import TestClient
     contract=json.loads((root/"docs/hcm-core-integration-v1.json").read_text())
     assert contract["schema_version"]=="1.0"
-    implemented={(method,route.path) for route in app.routes if hasattr(route,"methods") for method in route.methods}
-    assert all((item["method"],item["path"]) in implemented for item in contract["integrations"])
+    # FastAPI can retain included routers as nested route objects. Its flattened
+    # OpenAPI contract is the version-independent public route inventory.
+    implemented={(method.upper(),path) for path,operations in app.openapi()["paths"].items() for method in operations if method.lower() in ("get","post","put","patch","delete","head","options")}
+    missing=[(item["method"],item["path"]) for item in contract["integrations"] if (item["method"],item["path"]) not in implemented]
+    assert not missing,missing
     assert ("GET",contract["authentication"]["context"]) in implemented
     clients={};users={};people={}
     with SessionLocal() as db:
