@@ -1,0 +1,143 @@
+{
+  "schema_version": "1.0",
+  "scope": "deployment_workspace",
+  "authentication": {
+    "context": "/hcm-core/v1/context",
+    "credential": "existing_cookie_or_bearer",
+    "actor": "server_authenticated_user",
+    "employee_link": "explicit_active_UserEmployeeLink",
+    "authorization": "server_evaluated_per_operation",
+    "cache": "no-store",
+    "tenant_isolation": "not_certified"
+  },
+  "integrations": [
+    {
+      "module": "identity",
+      "method": "GET",
+      "path": "/hcm-core/v1/identity/health",
+      "capability": "admin audit.read.all",
+      "domain_owner": "identity",
+      "authority": "aggregate_read_only"
+    },
+    {
+      "module": "organisation",
+      "method": "GET",
+      "path": "/hcm-core/v1/organisation/catalogue",
+      "capability": "hr profile.write.hr",
+      "domain_owner": "organisation",
+      "authority": "catalogue_read"
+    },
+    {
+      "module": "organisation",
+      "method": "GET",
+      "path": "/hcm-core/v1/organisation/health",
+      "capability": "hr profile.write.hr OR admin analytics.read.admin_agg",
+      "domain_owner": "organisation",
+      "authority": "aggregate_read_only"
+    },
+    {
+      "module": "onboarding",
+      "method": "GET",
+      "path": "/hcm-core/v1/onboarding/templates",
+      "capability": "hr onboarding.manage.hr",
+      "domain_owner": "onboarding",
+      "authority": "template_read"
+    },
+    {
+      "module": "offboarding",
+      "method": "GET",
+      "path": "/hr-offboarding/workflow/v1",
+      "capability": "hr",
+      "domain_owner": "offboarding",
+      "authority": "case_read"
+    },
+    {
+      "module": "policy",
+      "method": "POST",
+      "path": "/compliance/knowledge/v1/search",
+      "capability": "hr OR explicitly linked active employee",
+      "domain_owner": "compliance",
+      "authority": "published_evidence_read",
+      "inference": "extractive_rules_v1"
+    },
+    {
+      "module": "assets",
+      "method": "GET",
+      "path": "/hcm-core/v1/assets/access",
+      "capability": "authenticated; manage and own independently evaluated",
+      "domain_owner": "assets",
+      "authority": "capability_read"
+    },
+    {
+      "module": "assets",
+      "method": "GET",
+      "path": "/hcm-core/v1/assets/inventory",
+      "capability": "hr profile.write.hr",
+      "domain_owner": "assets",
+      "authority": "inventory_read"
+    },
+    {
+      "module": "assets",
+      "method": "GET",
+      "path": "/hcm-core/v1/assets/mine",
+      "capability": "profile.read.own AND explicit active profile",
+      "domain_owner": "assets",
+      "authority": "own_custody_read"
+    },
+    {
+      "module": "benefits",
+      "method": "GET",
+      "path": "/hcm-core/v1/benefits/access",
+      "capability": "authenticated; manage and enroll independently evaluated",
+      "domain_owner": "benefits",
+      "authority": "capability_read"
+    },
+    {
+      "module": "benefits",
+      "method": "GET",
+      "path": "/hcm-core/v1/benefits/plans",
+      "capability": "hr profile.write.hr",
+      "domain_owner": "benefits",
+      "authority": "plan_read"
+    },
+    {
+      "module": "benefits",
+      "method": "GET",
+      "path": "/hcm-core/v1/benefits/eligible",
+      "capability": "profile.read.own AND explicit active non-exited profile",
+      "domain_owner": "benefits",
+      "authority": "eligible_plan_read"
+    },
+    {
+      "module": "benefits",
+      "method": "GET",
+      "path": "/hcm-core/v1/benefits/mine",
+      "capability": "profile.read.own AND explicit active non-exited profile",
+      "domain_owner": "benefits",
+      "authority": "own_enrollment_read"
+    },
+    {
+      "module": "benefits",
+      "method": "GET",
+      "path": "/hcm-core/v1/benefits/enrollments",
+      "capability": "hr profile.write.hr",
+      "domain_owner": "benefits",
+      "authority": "enrollment_review_read"
+    }
+  ],
+  "state": {
+    "canonical_keys": [
+      "User.id",
+      "Employee.id",
+      "UserEmployeeLink"
+    ],
+    "resource_version": "domain_owned_expected_version_or_revision",
+    "domain_store": "authoritative",
+    "read_context_is_grant": false,
+    "automatic_cross_domain_writes": false,
+    "external_event_bus": "not_implemented",
+    "external_ai": "disabled_until_approved",
+    "external_benefit_provider": "not_connected",
+    "automatic_payroll_deductions": false
+  }
+}
