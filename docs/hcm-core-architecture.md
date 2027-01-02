@@ -1,0 +1,102 @@
+# AI Native HCM Core — incremental production architecture
+
+## Current baseline and release order
+
+The application already has opaque revocable sessions, RBAC, employee links,
+lifecycle records, onboarding tasks/cohorts, offboarding cases/clearances,
+versioned policy publication and acknowledgements, HR service requests,
+work-item dependencies and payroll. Extend these authoritative records
+rather than creating parallel employee or lifecycle stores.
+
+| Phase | Scope | Acceptance criteria |
+|---|---|---|
+| HCM1 | Identity contract and security attention | Fresh credential and role; explicit link; admin-only aggregate signal monitor; expired/revoked/inactive boundaries; no raw security telemetry or automatic lockout |
+| HCM2 | Organization configuration and health | Versioned department/location/job configuration; explicit reporting edges; cycle/invalid-link checks; safe migration with existing free-text fields preserved; HR/admin aggregate monitors |
+| HCM3 | Personalized onboarding | Versioned reusable journey templates and HR-approved role/department applicability; preview then idempotent assignment; dependency/owner/due-date integrity and employee-specific progress |
+| HCM4 | Separation and offboarding | Extend existing clearances, approval and evidence; effective-date checks, access/asset review and handoff; no automatic payroll disbursement or account revocation without authorized transition |
+| HCM5 | Policy knowledge | Search only published policies visible to requesting employee; exact revision/section citations; no answers when evidence unavailable; AI off by default |
+| HCM6 | IT assets | Inventory, assignment/return history, owner and condition; versioned transitions and unique serial/asset identifiers; scoped employee self-service and offboarding clearance evidence |
+| HCM7 | Benefits | Versioned plans, eligibility and effective dates, election lifecycle and approval, employee-only information, no automatic payroll deductions |
+| HCM8 | Integration acceptance | Disposable synthetic cross-module workflows, staged migration rehearsal, RBAC matrix, rollback compatibility, read-only production acceptance |
+
+These are implementation phases, not claims that the later phases are
+already available. No frontend redesign or pricing changes.
+
+## HCM1 implemented auth/data contract (v1.0)
+
+`GET /hcm-core/v1/context`: existing cookie or bearer credential only; the
+credential is revalidated inside the read-only snapshot with the current
+user role. Reply is no-store and includes own numeric user id, current role,
+explicit **active** linked employee id (nullable), link availability, absolute
+session expiry, schema version, and deployment workspace scope. It excludes
+email, password, session id/token, permissions as grants, IP, and user agent.
+Legacy email-match identity is not canonical for new integrations. A missing
+explicit profile link never enables another profile's data. Authenticated
+context is informational, not a bearer credential or authorization grant.
+
+`GET /hcm-core/v1/identity/health`: requires active admin role and existing
+`audit.read.all` permission; no permission seeding or modification on read.
+Aggregated database-side counts in one repeatable-read snapshot. Units:
+unexpired active-account session rows (not necessarily online); unexpired
+session rows of inactive/deleted accounts (already denied by auth);
+admin accounts with 3+ unexpired sessions; all active accounts with 4+
+unexpired sessions; recorded denied login identifier clusters with 5+
+failures in 24h; active employee/manager users lacking explicit active profile.
+These counts can overlap. Thresholds are operational rules, not learned
+risk scores or proof of compromise. Failed identifiers are spoofable.
+No identities, raw IP, user agents, or hashes are sent to a model or returned.
+Admin UI runs the check explicitly, clears stale data before refresh and
+shows failure rather than a false healthy state.
+
+The existing deployment has no verified multi-tenant isolation contract;
+`deployment_workspace` explicitly identifies this boundary, not a tenant ID.
+No new shared module may accept a client-provided workspace, role, user id
+or employee id as proof of authority. Future multi-tenant support requires
+a separate schema and migration plan with tenant-qualified keys and tests.
+
+## Shared state and integration interface design for subsequent phases
+
+The following are planned contract invariants, not an implemented event bus.
+
+- Canonical identifiers: User.id for actor, Employee.id for person, explicit
+  UserEmployeeLink for association; each module owns its own stable record id.
+- Shared state envelope: schema_version, module, resource_type, resource_id,
+  resource_version, current_status, effective_at (UTC/date as domain requires),
+  recorded_at (UTC), and source reference. Caller receives only authorized
+  fields. Implementation keeps financial, medical/benefit and HR-private data
+  in their domain store; no unrestricted global employee-state dump.
+- Commands: server derives actor from current credential; enforce capability,
+  resource scope and allowed transition, require expected version for mutable
+  objects, return 409 on stale versions. Enforce idempotency for cross-module
+  requests by unique command key scoped to verified actor/workspace and
+  canonical operation; reject reused keys with different parameters.
+- Events: if a durable outbox is implemented, commit resource update and
+  event in one transaction. Include event id, event type/version, source
+  module and record id/version, occurred_at, actor id and correlation id.
+  Never copy private payload fields into shared events; event consumers must
+  reauthorize before fetching source data. At-least-once delivery requires
+  deduplication by event id, bounded retries and monitored dead letters.
+- Proposed event families: identity.link.changed, org.reporting.changed,
+  onboarding.journey.assigned, onboarding.task.completed,
+  offboarding.clearance.confirmed, policy.revision.published,
+  asset.assignment.changed, benefits.election.approved. No implicit writes
+  to downstream payroll or compensation master. Events are not proof that
+  the receiving module has authority to perform a transition.
+- AI: deterministic typed evidence first, permissions checked before retrieval,
+  citations preserved; external model transport disabled until privacy, quota,
+  region and provider approval. AI must not grant access, issue sanctions,
+  choose benefits, terminate employment or settle payroll.
+- Version compatibility: additive response fields are allowed; incompatible
+  semantics use a new API version. Read snapshots are short-lived and never
+  reused as authorization for a subsequent mutation.
+
+References for design review: OWASP Authentication and Session Management
+Cheat Sheets, NIST AI RMF 1.0. These are design inputs, not compliance
+certification. https://cheatsheetseries.owasp.org/ ; https://www.nist.gov/itl/ai-risk-management-framework
+
+## Release gate
+
+All five GitHub workflows must pass for the exact SHA; deploy Render then
+Vercel, verify live health and protected endpoints, inspect recent logs,
+record results. Synthetic data only for state-changing acceptance; real
+production acceptance is read-only with authorized accounts.

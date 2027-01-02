@@ -458,6 +458,8 @@ app.include_router(review_engine_router)
 from calibration_router import router as calibration_router, planning as compensation_planning_router
 app.include_router(calibration_router)
 app.include_router(compensation_planning_router)
+from hcm_core_router import router as hcm_core_router
+app.include_router(hcm_core_router)
 
 
 # ============================================================

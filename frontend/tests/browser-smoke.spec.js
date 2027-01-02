@@ -3175,3 +3175,33 @@ test('PE3 compensation planning shows planning-only approval and existing grant 
   await expect(panel.getByRole('heading',{name:'Synthetic plan · Approved'})).toBeVisible();
   await expect(panel.getByRole('button',{name:'Approve planning only'})).toHaveCount(0);
 });
+
+test('HCM identity health is administrator-only and clears stale data on failed refresh', async ({page}) => {
+  await loginFixture(page,'admin');
+  await page.route('**/api/users', route=>route.fulfill({json:[]}));
+  await page.route('**/api/audit-logs?**', route=>route.fulfill({json:[]}));
+  let fail=false, reads=0;
+  await page.route('**/api/hcm-core/v1/identity/health', route=>{
+    reads++;
+    if(fail)return route.fulfill({status:403,json:{detail:'Security audit capability required'}});
+    return route.fulfill({json:{schema_version:'1.0',mode:'rules_v1',as_of:'2027-01-02T08:00:00Z',
+      active_accounts:10,unexpired_sessions:12,failed_logins_24h:5,signals:[
+        {code:'inactive_account_session_rows',count:0},{code:'privileged_concurrent_sessions',count:1},
+        {code:'repeated_failed_identifiers',count:1},{code:'multiple_concurrent_sessions',count:2},
+        {code:'missing_active_employee_link',count:3}]}});
+  });
+  await page.goto(base+'/app/admin');
+  const panel=page.getByRole('region',{name:'Identity health'});
+  await expect(panel).toBeVisible();
+  expect(reads).toBe(0);
+  await panel.getByRole('button',{name:'Run identity health check'}).click();
+  await expect(panel.getByText('10 active accounts')).toBeVisible();
+  await expect(panel.getByText('Rules only',{exact:false})).toBeVisible();
+  fail=true;
+  await panel.getByRole('button',{name:'Refresh identity health'}).click();
+  await expect(panel.getByRole('alert')).toHaveText('Security audit capability required');
+  await expect(panel.getByText('10 active accounts')).toHaveCount(0);
+  await loginFixture(page,'employee');
+  await page.goto(base+'/app/admin');
+  await expect(page.getByRole('region',{name:'Identity health'})).toHaveCount(0);
+});

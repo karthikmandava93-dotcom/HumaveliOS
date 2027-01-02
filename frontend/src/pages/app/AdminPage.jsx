@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Plus, Shield, Trash2, Eye, EyeOff } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { IdentityHealthPanel } from './IdentityHealthPanel';
 
 export function AdminPage() {
   const {user}=useAuth();
@@ -234,6 +235,8 @@ function AdminWorkspace({currentUser}) {
           <span>{notice}</span>
         </div>
       )}
+
+      <IdentityHealthPanel />
 
       {loading ? (
         <div className="surface-card module-loading" style={{ padding: '1.25rem' }} role="status"><span className="module-loading-label">Loading users &amp; audit logs...</span><div className="workspace-skeleton" aria-hidden="true" /><div className="workspace-skeleton" aria-hidden="true" /></div>
