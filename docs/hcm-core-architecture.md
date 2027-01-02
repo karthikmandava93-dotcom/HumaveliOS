@@ -193,3 +193,25 @@ published source by code, and clears results on question edits/failed reads.
 No query history, embeddings or third-party AI calls are created by this feature.
 The future model integration must be explicitly enabled, independently budgeted,
 data-minimized, and restricted to this authorized published-policy evidence.
+
+
+## HCM6 inventory and IT custody
+
+The additive `hcm_it_assets`, `hcm_it_asset_custody` and
+`hcm_it_asset_events` tables establish a unique immutable asset tag, one
+current custody per asset, a versioned transition history and physical
+return condition. HR with existing people-record write capability registers,
+corrects unassigned equipment, confirms handover to an active linked account,
+and records return and maintenance/retirement. Other workspace users can read
+and acknowledge only their own custody through an explicit active profile
+and existing own-profile permission. Historical views never expose a later
+custodian, current asset version, or private serial number.
+
+The `/hcm-core/v1/assets` access, inventory, eligible employee search, mine,
+events, assign, acknowledge, return and state interfaces use current server
+authorization, bounded pages, optimistic versions, database uniqueness and
+serialized asset mutations. A damaged or incomplete return moves the inventory
+record to Maintenance, not Available. Retirement retains history. No device
+remote control, access revocation, automatic offboarding clearance, or
+financial deductions are performed. HR may query inventory by employee for
+separation handoff; physical clearance must remain independently confirmed.

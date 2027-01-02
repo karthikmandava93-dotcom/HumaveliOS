@@ -3422,3 +3422,69 @@ test('HCM policy knowledge returns cited current passages, removes stale evidenc
   await expect(page.getByText('No active linked employee profile.',{exact:false})).toBeVisible();
   await expect(page.getByRole('button',{name:'Policy knowledge base',exact:true})).toHaveCount(0);
 });
+
+
+test('HCM IT assets explicit issue and own receipt controls preserve custody boundaries',async({page})=>{
+  await page.setViewportSize({width:375,height:900});
+  await loginFixture(page,'hr');
+  await page.route('**/api/hr-operations/**',route=>route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/summary')?{total:0,by_status:{},scope:'all'}:[]}));
+  let asset=null,role='hr',issued=0,acknowledged=0;
+  const register=()=>page.route('**/api/hcm-core/v1/assets/**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/access'))return route.fulfill({json:{schema_version:'1.0',can_manage:role==='hr',can_read_own:role==='employee'}});
+    if(path.endsWith('/eligible'))return route.fulfill({json:{schema_version:'1.0',items:[{id:42,name:'Synthetic joiner',employee_code:'SYN-42'}],has_more:false}});
+    if(path.endsWith('/inventory')){
+      if(route.request().method()==='POST'){
+        expect(route.request().postDataJSON()).toEqual({tag:'SYN-LAPTOP',name:'Synthetic laptop',category:'Laptop',serial_number:'SYN-PRIVATE'});
+        asset={id:1,...route.request().postDataJSON(),version:1,status:'Available',custody:null,integrity_ok:true};
+        return route.fulfill({status:201,json:asset});
+      }
+      return route.fulfill({json:{schema_version:'1.0',items:asset?[asset]:[],has_more:false}});
+    }
+    if(path.endsWith('/assign')){
+      expect(route.request().postDataJSON()).toEqual({expected_version:1,employee_id:42,expected_return_date:null,confirmed:true});
+      issued++;asset={...asset,version:2,status:'Assigned',custody:{id:11,employee_id:42,employee_name:'Synthetic joiner',issued_at:'2027-01-02T00:00:00Z',acknowledged_at:null}};
+      return route.fulfill({json:asset});
+    }
+    if(path.endsWith('/mine'))return route.fulfill({json:{schema_version:'1.0',has_more:false,items:[{id:11,asset_tag:'SYN-LAPTOP',asset_name:'Synthetic laptop',category:'Laptop',asset_version:acknowledged?3:2,issued_at:'2027-01-02T00:00:00Z',acknowledged_at:acknowledged?'2027-01-02T01:00:00Z':null,returned_at:null}]}});
+    if(path.endsWith('/acknowledge')){
+      expect(route.request().postDataJSON()).toEqual({expected_version:2,confirmed:true});acknowledged++;
+      return route.fulfill({json:{schema_version:'1.0',custody_id:11,asset_version:3,acknowledged_at:'2027-01-02T01:00:00Z'}});
+    }
+    return route.fulfill({status:404,json:{detail:'Unavailable'}});
+  });
+  await register();
+  await page.goto(base+'/app/hr-operations');
+  await page.getByRole('button',{name:'IT Assets',exact:true}).click();
+  const workspace=page.getByRole('region',{name:'IT asset workspace'});
+  const registerForm=workspace.getByRole('region',{name:'Register asset'});
+  await registerForm.getByLabel('Asset tag',{exact:true}).fill('SYN-LAPTOP');
+  await registerForm.getByLabel('Asset name').fill('Synthetic laptop');
+  await registerForm.getByLabel('Serial number (optional)').fill('SYN-PRIVATE');
+  await registerForm.getByRole('button',{name:'Register asset'}).click();
+  await expect(workspace.getByText('Asset registered.')).toBeVisible();
+  const detail=workspace.getByRole('region',{name:'Asset details'});
+  await detail.getByLabel('Find employee name or code').fill('Synthetic');
+  await detail.getByRole('button',{name:'Search employees'}).click();
+  await detail.getByLabel('Custody employee').selectOption('42');
+  await expect(detail.getByRole('button',{name:'Confirm asset assignment'})).toBeDisabled();
+  await detail.getByLabel('I confirm physical handover to the selected employee.').check();
+  await detail.getByRole('button',{name:'Confirm asset assignment'}).click();
+  await expect(workspace.getByText('Asset custody recorded.')).toBeVisible();
+  await expect(detail.getByText('Receipt: Pending')).toBeVisible();
+  expect(issued).toBe(1);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  role='employee';
+  await loginFixture(page,'employee');
+  await page.route('**/api/hr-operations/**',route=>route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/summary')?{total:0,by_status:{},scope:'own'}:[]}));
+  await register();
+  await page.reload();await page.getByRole('button',{name:'IT Assets',exact:true}).click();
+  await expect(workspace.getByText('Receipt pending')).toBeVisible();
+  await expect(registerForm).toHaveCount(0);
+  await expect(workspace.getByText('SYN-PRIVATE',{exact:false})).toHaveCount(0);
+  await expect(workspace.getByRole('button',{name:'Acknowledge asset receipt'})).toBeDisabled();
+  await workspace.getByLabel('I confirm I received this asset.').check();
+  await workspace.getByRole('button',{name:'Acknowledge asset receipt'}).click();
+  await expect(workspace.getByText('Receipt acknowledged',{exact:true})).toBeVisible();
+  expect(acknowledged).toBe(1);
+});

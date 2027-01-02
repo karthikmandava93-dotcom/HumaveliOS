@@ -1247,3 +1247,53 @@ class OnboardingJourneyTask(Base):
     task_key: Mapped[str] = mapped_column(String(40))
     owner_role: Mapped[str] = mapped_column(String(16))
     prerequisites_json: Mapped[str] = mapped_column(Text)
+
+
+# HCM6: IT asset inventory, exclusive custody and immutable transition evidence.
+class ITAsset(Base):
+    __tablename__ = "hcm_it_assets"
+    __table_args__ = (
+        UniqueConstraint("tag",name="uq_hcm_asset_tag"),
+        CheckConstraint("status IN ('Available','Assigned','Maintenance','Retired')",name="ck_hcm_asset_status"),
+        CheckConstraint("version >= 1",name="ck_hcm_asset_version"),
+    )
+    id: Mapped[int] = mapped_column(Integer,primary_key=True)
+    tag: Mapped[str] = mapped_column(String(40),index=True)
+    name: Mapped[str] = mapped_column(String(150))
+    category: Mapped[str] = mapped_column(String(30))
+    serial_number: Mapped[str | None] = mapped_column(String(100),nullable=True)
+    status: Mapped[str] = mapped_column(String(16),default="Available",index=True)
+    version: Mapped[int] = mapped_column(Integer,default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime,default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime,default=datetime.utcnow,onupdate=datetime.utcnow)
+
+
+class ITAssetCustody(Base):
+    __tablename__ = "hcm_it_asset_custody"
+    __table_args__ = (
+        UniqueConstraint("asset_id","active_slot",name="uq_hcm_asset_active_custody"),
+        CheckConstraint("(active_slot = 1 AND active_slot IS NOT NULL AND returned_at IS NULL AND returned_condition IS NULL) OR (active_slot IS NULL AND returned_at IS NOT NULL AND returned_condition IS NOT NULL)",name="ck_hcm_asset_custody_state"),
+        CheckConstraint("returned_condition IS NULL OR returned_condition IN ('Good','Damaged','Missing parts')",name="ck_hcm_asset_return_condition"),
+    )
+    id: Mapped[int] = mapped_column(Integer,primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("hcm_it_assets.id"),index=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"),index=True)
+    active_slot: Mapped[int | None] = mapped_column(Integer,nullable=True)
+    issued_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    issued_at: Mapped[datetime] = mapped_column(DateTime,default=datetime.utcnow)
+    expected_return_date: Mapped[date | None] = mapped_column(Date,nullable=True)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime,nullable=True)
+    returned_at: Mapped[datetime | None] = mapped_column(DateTime,nullable=True)
+    returned_condition: Mapped[str | None] = mapped_column(String(20),nullable=True)
+
+
+class ITAssetEvent(Base):
+    __tablename__ = "hcm_it_asset_events"
+    __table_args__ = (UniqueConstraint("asset_id","version",name="uq_hcm_asset_event_version"),)
+    id: Mapped[int] = mapped_column(Integer,primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("hcm_it_assets.id"),index=True)
+    custody_id: Mapped[int | None] = mapped_column(ForeignKey("hcm_it_asset_custody.id"),nullable=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    action: Mapped[str] = mapped_column(String(30))
+    version: Mapped[int] = mapped_column(Integer)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime,default=datetime.utcnow)
