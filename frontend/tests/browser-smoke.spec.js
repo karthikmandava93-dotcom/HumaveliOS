@@ -3325,3 +3325,60 @@ test('HCM managed journey drafts preview and assign explicitly; task controls re
   await page.reload();
   await expect(page.getByRole('checkbox',{name:/Read handbook/})).toBeEnabled();
 });
+
+
+test('HCM exit workflow queue and routing require explicit confirmation and clear stale results',async({page})=>{
+  await page.setViewportSize({width:375,height:900});
+  await loginFixture(page,'hr');
+  await page.route('**/api/hr-operations/**',route=>route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/summary')?{total:0,by_status:{},scope:'all'}:[]}));
+  const digest='a'.repeat(64);
+  let confirmations=0,failed=false;
+  let row={id:902,employee_id:42,status:'Open',version:1,ready:false,last_day:'2027-01-02',notice_date:'2026-12-02',notice_days:31,days_remaining:0,
+    clearances:[{id:101,category:'Knowledge transfer',department:'Department',status:'Pending',owner_id:null,can_confirm:true}],feedback:[],documents:[],events:[],
+    readiness:{ready:false,pending_clearances:['Knowledge transfer'],missing_clearances:[],unexpected_clearances:[],letters:[],last_day_reached:true,independent_reviewer:false,can_complete:false}};
+  const register=()=>page.route('**/api/hr-offboarding/**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/owners'))return route.fulfill({json:[{id:7,email:'fixture-manager@example.invalid',role:'manager'}]});
+    if(path.endsWith('/cases'))return route.fulfill({json:[row]});
+    if(path.endsWith('/workflow/v1'))return failed?route.fulfill({status:403,json:{detail:'Workflow access unavailable'}}):route.fulfill({json:{schema_version:'1.0',as_of:'2027-01-02',has_more:false,items:[
+      {case_id:902,employee_id:42,version:row.version,status:'Open',last_day:'2027-01-02',days_remaining:0,deadline_state:'due_within_seven_days',
+      pending_clearances:1,unassigned_clearances:confirmations?0:1,unavailable_owners:0,letters_outstanding:2,next_action:'Assign or review clearance owners'}]}});
+    if(path.endsWith('/preview'))return route.fulfill({json:{schema_version:'1.0',case_id:902,version:row.version,preview_digest:digest,
+      suggestions:[{clearance_id:101,category:'Knowledge transfer',owner_id:7,owner_email:'fixture-manager@example.invalid',source:'explicit_reporting_link'}],
+      manual_clearances:['Asset return']}});
+    if(path.endsWith('/confirm')){
+      expect(route.request().postDataJSON()).toEqual({expected_version:1,preview_digest:digest});
+      confirmations++;row={...row,version:2,clearances:[{...row.clearances[0],owner_id:7}]};
+      return route.fulfill({json:{schema_version:'1.0',case_id:902,version:2,routed_count:1}});
+    }
+    return route.fulfill({json:row});
+  });
+  await register();
+  await page.goto(base+'/app/hr-operations');
+  await page.getByRole('button',{name:'Offboarding',exact:true}).click();
+  const queue=page.getByRole('region',{name:'Exit workflow monitor'});
+  await queue.getByRole('button',{name:'Open workflow queue'}).click();
+  await expect(queue.getByText('Case #902 · Within seven days')).toBeVisible();
+  await queue.getByRole('button',{name:'Review workflow case #902'}).click();
+  const routing=page.getByRole('region',{name:'Clearance routing'});
+  await routing.getByRole('button',{name:'Preview clearance routing'}).click();
+  await expect(routing.getByText('fixture-manager@example.invalid · Explicit reporting manager')).toBeVisible();
+  await expect(routing.getByText('Manual owner selection: Asset return')).toBeVisible();
+  expect(confirmations).toBe(0);
+  await routing.getByRole('button',{name:'Confirm suggested owners'}).click();
+  await expect(page.getByText('1 suggested owner assigned. No accounts or payments changed.')).toBeVisible();
+  expect(confirmations).toBe(1);
+  await expect(queue.getByText('Case information changed. Refresh the workflow queue.')).toBeVisible();
+  failed=true;
+  await queue.getByRole('button',{name:'Refresh workflow queue'}).click();
+  await expect(queue.getByRole('alert')).toHaveText('Workflow access unavailable');
+  await expect(queue.getByRole('button',{name:'Review workflow case #902'})).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  await loginFixture(page,'employee');
+  await page.route('**/api/hr-operations/**',route=>route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/summary')?{total:0,by_status:{},scope:'own'}:[]}));
+  await register();
+  await page.reload();
+  await page.getByRole('button',{name:'Offboarding',exact:true}).click();
+  await expect(queue).toHaveCount(0);
+  await expect(routing).toHaveCount(0);
+});

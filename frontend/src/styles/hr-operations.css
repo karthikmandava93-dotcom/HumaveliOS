@@ -15,3 +15,8 @@
 .hr-ops :is(button,input,select){min-height:44px}
 .hr-ops .hr-ops-actions button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 @media(forced-colors:active){.hr-ops.hr-ops :is(button,input,select,textarea,a):focus-visible{outline:3px solid Highlight;outline-offset:3px}}
+
+/* HCM exit workflow surfaces: wrap controls at mobile widths. */
+.hcm-exit-workflow{min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
+.hcm-exit-workflow :where(div,article,p){min-width:0;max-width:100%;box-sizing:border-box}
+.hcm-exit-workflow .btn{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center}

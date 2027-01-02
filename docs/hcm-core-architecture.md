@@ -151,3 +151,24 @@ write paths exclude managed journey tasks until an explicit owner-aware
 integration is implemented. Cancellation/reassignment, automatic workflow
 execution and external AI recommendations are not included in this revision.
 No inference service is invoked.
+
+
+## HCM4 separation workflow
+
+The HR-only `/hr-offboarding/workflow/v1` interface pages active exit cases
+ordered by recorded last working day. It calculates calendar-day attention,
+unassigned and unavailable pending clearance owners, outstanding issued letter
+references and a deterministic next action. It exposes no exit feedback. It
+does not invent deadlines or apply legal or payroll decisions.
+
+`/hr-offboarding/cases/{id}/workflow/v1/preview` suggests only unassigned
+pending knowledge-transfer clearance using the current explicit reporting link
+and exit-interview clearance using an active HR case author. All other
+clearances require manual selection. `/confirm` requires the version and
+digest of the current reviewed preview; stale assignments are rejected.
+Existing assignments remain untouched, including assignments to unavailable
+owners that require HR review. Confirmation records one atomic audited case
+event and does not complete clearances, issue documents, change employment
+status, revoke access, or move money. External IT and payroll actions remain
+integration handoffs requiring independently verified evidence. Existing
+independent completion and letter version checks continue to govern the case.

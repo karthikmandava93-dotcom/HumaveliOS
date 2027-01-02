@@ -1,13 +1,16 @@
 """Offboarding case tracking; no automatic employee deactivation, payments or external access changes."""
 from datetime import date,datetime,timedelta
+import hashlib,json
 from typing import Literal
-from fastapi import APIRouter,Depends,HTTPException,Query,Request
+from fastapi import APIRouter,Depends,HTTPException,Query,Request,Response
 from pydantic import BaseModel,ConfigDict,Field
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from database import get_db
 from hr_operations_router import principal
-from models import Employee,User,AuditLog,HRDocument,HROffboardingCase,HROffboardingClearance,HROffboardingFeedback,HROffboardingDocument,HROffboardingEvent
+from security import extract_request_token,verify_session_token
+from models import Employee,User,UserEmployeeLink,AttendanceReportingLink,AuditLog,HRDocument,HROffboardingCase,HROffboardingClearance,HROffboardingFeedback,HROffboardingDocument,HROffboardingEvent
 
 router=APIRouter(prefix="/hr-offboarding",tags=["Offboarding"])
 CHECKLIST={"Knowledge transfer":"Department","Asset return":"Administration","Access revocation":"IT","Full and final settlement":"Finance","Exit interview":"HR"}
@@ -189,3 +192,111 @@ def decide(id:int,payload:Decision,request:Request,db:Session=Depends(get_db)):
     else:row.status="Cancelled";row.active_slot=None
     record(db,p,row,payload.action.upper())
     return shape(db,p,None,row)
+
+
+# HCM4: explicit, human-confirmed workflow automation layered on existing exit cases.
+class RoutingConfirmation(Version):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    preview_digest:str=Field(pattern=r"^[a-f0-9]{64}$")
+
+
+def eligible_owner_query(db):
+    return db.query(User).filter(User.is_active.is_(True),User.deleted_at.is_(None),User.role.in_(("hr","manager","admin")))
+
+
+def routing_preview_data(db,row,lock=False):
+    if row.status!="Open":raise HTTPException(409,"Only open exit cases can be routed")
+    # Existing explicit reporting relationship only; no inference from names or titles.
+    subject=db.query(Employee).filter(Employee.id==row.employee_id,Employee.deleted_at.is_(None),Employee.is_active.is_(True))
+    if lock:subject=subject.with_for_update()
+    employee=subject.first()
+    manager=None
+    if employee:
+        q=eligible_owner_query(db).join(AttendanceReportingLink,AttendanceReportingLink.manager_user_id==User.id).join(
+            UserEmployeeLink,UserEmployeeLink.user_id==User.id).join(Employee,Employee.id==UserEmployeeLink.employee_id).filter(
+            AttendanceReportingLink.employee_id==row.employee_id,User.role=="manager",Employee.id!=row.employee_id,
+            Employee.deleted_at.is_(None),Employee.is_active.is_(True))
+        if lock:q=q.with_for_update()
+        manager=q.first()
+    q=eligible_owner_query(db).filter(User.id==row.created_by,User.role=="hr")
+    if lock:q=q.with_for_update()
+    author=q.first()
+    candidates={"Knowledge transfer":(manager,"explicit_reporting_link"),"Exit interview":(author,"active_case_author")}
+    suggestions=[];manual=[]
+    for item in clearances(db,row):
+        if item.status!="Pending" or item.owner_id is not None:continue
+        owner,reason=candidates.get(item.category,(None,None))
+        if owner:
+            suggestions.append({"clearance_id":item.id,"category":item.category,"owner_id":owner.id,
+                                "owner_email":owner.email,"source":reason})
+        else:manual.append(item.category)
+    material={"case_id":row.id,"version":row.version,"suggestions":suggestions,"manual_clearances":manual}
+    digest=hashlib.sha256(json.dumps(material,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    return {"schema_version":"1.0",**material,"preview_digest":digest}
+
+
+@router.get("/workflow/v1")
+def workflow_queue(request:Request,response:Response,db:Session=Depends(get_db),
+                   limit:int=Query(25,ge=1,le=50),offset:int=Query(0,ge=0)):
+    hr(request,db);response.headers["Cache-Control"]="private, no-store"
+    today=date.today()
+    rows=db.query(HROffboardingCase).filter(HROffboardingCase.status.in_(("Open","Review"))).order_by(
+        HROffboardingCase.last_day.asc(),HROffboardingCase.id.asc()).offset(offset).limit(limit+1).all()
+    items=[]
+    for row in rows[:limit]:
+        pending=[c for c in clearances(db,row) if c.status=="Pending"]
+        assigned={c.owner_id for c in pending if c.owner_id is not None}
+        active={u.id for u in eligible_owner_query(db).filter(User.id.in_(assigned)).all()} if assigned else set()
+        unowned=sum(c.owner_id is None for c in pending)
+        unavailable=sum(c.owner_id is not None and c.owner_id not in active for c in pending)
+        report=readiness(db,row)
+        due=(row.last_day.date()-today).days
+        if row.status=="Review":
+            next_action="Restore clearance or letter readiness" if not report["ready"] else "Independent HR review" if due<=0 else "Await last working day"
+        elif report["missing_clearances"] or report["unexpected_clearances"]:next_action="Review checklist integrity"
+        elif unowned or unavailable:next_action="Assign or review clearance owners"
+        elif pending:next_action="Collect clearance evidence"
+        elif not report["ready"]:next_action="Issue or link valid exit letters"
+        else:next_action="Submit for independent review"
+        items.append({"case_id":row.id,"employee_id":row.employee_id,"status":row.status,"version":row.version,
+                      "last_day":row.last_day.date().isoformat(),"days_remaining":due,
+                      "deadline_state":"past_last_day" if due<0 else "due_within_seven_days" if due<=7 else "upcoming",
+                      "pending_clearances":len(pending),"unassigned_clearances":unowned,"unavailable_owners":unavailable,
+                      "letters_outstanding":sum(x["state"]!="valid" for x in report["letters"]),
+                      "next_action":next_action})
+    return {"schema_version":"1.0","as_of":today.isoformat(),"items":items,"has_more":len(rows)>limit}
+
+
+@router.get("/cases/{id}/workflow/v1/preview")
+def workflow_preview(id:int,request:Request,response:Response,db:Session=Depends(get_db)):
+    p=hr(request,db);response.headers["Cache-Control"]="private, no-store"
+    return routing_preview_data(db,get_case(db,p,None,id))
+
+
+@router.post("/cases/{id}/workflow/v1/confirm")
+def workflow_confirm(id:int,payload:RoutingConfirmation,request:Request,response:Response,db:Session=Depends(get_db)):
+    # Revalidate the session before writes; SQLite serializes writers, PostgreSQL locks the case and routing sources.
+    response.headers["Cache-Control"]="private, no-store"
+    dialect=db.get_bind().dialect.name
+    if dialect=="sqlite":db.execute(text("BEGIN IMMEDIATE"))
+    elif dialect!="postgresql":raise HTTPException(503,"Workflow writes unavailable")
+    token=extract_request_token(request) or ""
+    pair=verify_session_token(db,token,touch=False)
+    if not pair:raise HTTPException(401,"Authentication required")
+    actor=db.query(User).filter_by(id=pair[0].id).populate_existing().with_for_update().first()
+    if not actor or not verify_session_token(db,token,touch=False):raise HTTPException(401,"Authentication required")
+    p=hr(request,db)
+    if actor.id!=p.user_id or actor.role!="hr":raise HTTPException(403,"HR authorization required")
+    row=get_case(db,p,None,id,True);check(row,payload)
+    preview=routing_preview_data(db,row,lock=True)
+    if preview["preview_digest"]!=payload.preview_digest:raise HTTPException(409,"Workflow preview changed; review it again")
+    suggestions=preview["suggestions"]
+    if not suggestions:raise HTTPException(409,"No unassigned clearance routes available")
+    for suggestion in suggestions:
+        c=get_clearance(db,row,suggestion["clearance_id"])
+        if c.owner_id is not None or c.status!="Pending":raise HTTPException(409,"Clearance changed; review it again")
+        c.owner_id=suggestion["owner_id"]
+    try:record(db,p,row,"WORKFLOW_ROUTED")
+    except IntegrityError:
+        db.rollback();raise HTTPException(409,"Exit case changed; review it again") from None
+    return {"schema_version":"1.0","case_id":row.id,"version":row.version,"routed_count":len(suggestions)}
