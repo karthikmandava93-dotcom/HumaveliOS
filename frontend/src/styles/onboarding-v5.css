@@ -51,3 +51,12 @@
 .ob-task-filters{display:flex;flex-wrap:wrap;gap:8px;margin:0 16px;min-width:0}
 .ob-task-filters>*{flex:1 1 150px;min-width:0;max-width:100%}
 @container(max-width:460px){.ob-task-filters{margin-inline:10px}.ob-task-filters>*{flex-basis:100%}}
+
+
+/* HCM3: allow the managed journey editor and controls to shrink and wrap. */
+.onboarding-v5 .ob-journey-panel{width:100%;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
+.ob-journey-panel :where(form,fieldset,div,ul,li,span,label){min-width:0;max-width:100%;box-sizing:border-box}
+.ob-journey-panel :where(form,fieldset){grid-template-columns:minmax(0,1fr);margin-inline:0}
+.ob-journey-panel label{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
+.ob-journey-panel :where(input,select){min-width:0;width:100%;max-width:100%;box-sizing:border-box}
+.ob-journey-panel .btn{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center}

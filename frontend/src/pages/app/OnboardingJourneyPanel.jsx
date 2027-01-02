@@ -69,7 +69,7 @@ export function OnboardingJourneyPanel({eligible,onAssigned}) {
       invalidate();setEmployee('');setNotice('Journey assigned. Existing plans were not replaced.');await onAssigned(result.plan_id);
     });
   }
-  return <section className="surface-card" aria-label="Journey templates" style={{padding:'1rem',display:'grid',gridTemplateColumns:'minmax(0,1fr)',gap:'.75rem',minWidth:0}}>
+  return <section className="surface-card ob-journey-panel" aria-label="Journey templates" style={{padding:'1rem',display:'grid',gridTemplateColumns:'minmax(0,1fr)',gap:'.75rem',minWidth:0}}>
     <div style={{display:'flex',justifyContent:'space-between',flexWrap:'wrap',alignItems:'center',gap:'.5rem'}}>
       <h2 style={{fontSize:'1.2rem'}}>Journey templates</h2>
       <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>{setOpen(true);action(signal=>refresh(signal));}}>{busy?'Working…':open?'Refresh templates':'Open journey templates'}</button>
@@ -89,7 +89,7 @@ export function OnboardingJourneyPanel({eligible,onAssigned}) {
           </li>)}
         </ul>
         {!list.items.length&&<p>No templates on this page.</p>}
-        <div style={{display:'flex',gap:'.5rem',alignItems:'center'}}>
+        <div style={{display:'flex',gap:'.5rem',alignItems:'center',flexWrap:'wrap'}}>
           <button className="btn btn-secondary btn-sm" type="button" disabled={busy||page===0} onClick={()=>action(signal=>refresh(signal,page-1))}>Previous templates</button>
           <span>Page {page+1}</span>
           <button className="btn btn-secondary btn-sm" type="button" disabled={busy||!list.has_more} onClick={()=>action(signal=>refresh(signal,page+1))}>Next templates</button>
