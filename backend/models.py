@@ -1196,3 +1196,54 @@ class OrganisationCatalogEvent(Base):
     name: Mapped[str] = mapped_column(String(150))
     is_active: Mapped[bool] = mapped_column(Boolean)
     occurred_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+# HCM3: immutable template revisions and bindings to existing onboarding records.
+class OnboardingJourneyTemplate(Base):
+    __tablename__ = "hcm_journey_templates"
+    __table_args__ = (
+        UniqueConstraint("code", "revision", name="uq_hcm_journey_revision"),
+        UniqueConstraint("code", "published_slot", name="uq_hcm_journey_published"),
+        CheckConstraint("revision >= 1", name="ck_hcm_journey_revision"),
+        CheckConstraint("(status = 'Published' AND published_slot = 1 AND published_slot IS NOT NULL) OR (status IN ('Draft','Archived') AND published_slot IS NULL)", name="ck_hcm_journey_status"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str] = mapped_column(String(40), index=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String(150))
+    department: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    job: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    tasks_json: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16), default="Draft")
+    published_slot: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class OnboardingJourneyAssignment(Base):
+    __tablename__ = "hcm_journey_assignments"
+    __table_args__ = (
+        UniqueConstraint("actor_id","request_key",name="uq_hcm_journey_request"),
+        UniqueConstraint("plan_id",name="uq_hcm_journey_plan"),
+        UniqueConstraint("employee_id",name="uq_hcm_journey_employee"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    template_id: Mapped[int] = mapped_column(ForeignKey("hcm_journey_templates.id"))
+    plan_id: Mapped[int] = mapped_column(ForeignKey("onboarding_plans.id"))
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"))
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    request_key: Mapped[str] = mapped_column(String(64))
+    preview_digest: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class OnboardingJourneyTask(Base):
+    __tablename__ = "hcm_journey_tasks"
+    __table_args__ = (
+        UniqueConstraint("assignment_id","task_key",name="uq_hcm_journey_task_key"),
+        CheckConstraint("owner_role IN ('employee','manager','hr')",name="ck_hcm_journey_task_owner"),
+    )
+    task_id: Mapped[int] = mapped_column(ForeignKey("onboarding_tasks.id"), primary_key=True)
+    assignment_id: Mapped[int] = mapped_column(ForeignKey("hcm_journey_assignments.id"), index=True)
+    task_key: Mapped[str] = mapped_column(String(40))
+    owner_role: Mapped[str] = mapped_column(String(16))
+    prerequisites_json: Mapped[str] = mapped_column(Text)

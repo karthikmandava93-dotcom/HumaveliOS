@@ -124,3 +124,30 @@ A missing explicit link is not automatically a defect (e.g. top-level roles).
 Health output contains no employee identifiers or raw names. When link
 capacity is exceeded the reporting result explicitly indicates unavailable.
 No health score is invented and external AI remains disabled.
+
+## HCM3 managed onboarding journeys
+
+HR with the existing onboarding management permission can create immutable
+template revisions, publish the latest revision, preview an eligible employee's
+personalised journey (exact department/job match and recorded joining date),
+and explicitly confirm assignment. No employee data, account access, or existing
+onboarding plan is automatically changed. One published revision per code and
+one assignment per employee are database-enforced. Assignment uses a digest of
+the current preview and an actor-scoped idempotency key, so a stale confirmation
+cannot silently create a different plan. Template tasks have unique stable keys,
+owner roles, due days (1–90), and an acyclic prerequisite graph.
+
+The versioned interface is `/hcm-core/v1/onboarding/templates` (GET/POST),
+`/templates/{id}/publish`, `/preview`, and `/assign`. Managed plans remain in
+the existing onboarding workspace, with additive journey metadata in the
+existing plan response. The latter identifies template revision, task key,
+owner role, prerequisite keys and the current actor's task-update eligibility.
+The server rechecks explicit current profile/reporting links, capability and
+prerequisites on each mutation; completed dependents must be reopened first.
+Manager authority over a report does not include the employee-owned tasks.
+
+Legacy plans remain unchanged. Legacy friction signals/actions and dependency
+write paths exclude managed journey tasks until an explicit owner-aware
+integration is implemented. Cancellation/reassignment, automatic workflow
+execution and external AI recommendations are not included in this revision.
+No inference service is invoked.

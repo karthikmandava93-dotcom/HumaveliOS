@@ -3241,3 +3241,87 @@ test('HCM organisation catalogue is explicit and versioned; failed refresh clear
   await expect(panel.getByRole('alert')).toHaveText('Organisation capability required');
   await expect(panel.getByText('3 active employees',{exact:false})).toHaveCount(0);
 });
+
+test('HCM managed journey drafts preview and assign explicitly; task controls respect ownership',async({page})=>{
+  await page.setViewportSize({width:375,height:900});
+  await loginFixture(page,'hr');
+  const employee={id:42,full_name:'Synthetic journey joiner',department:'Operations'};
+  const tasks=[{key:'SETUP',title:'Set up account',category:'Setup',due_day:1,owner_role:'hr',prerequisites:[]},
+    {key:'LEARN',title:'Read handbook',category:'Culture',due_day:5,owner_role:'employee',prerequisites:['SETUP']}];
+  let rows=[],plans=[],assignments=0,previews=0;
+  const digest='a'.repeat(64);
+  await page.route('**/api/employees/search',route=>route.fulfill({json:[employee]}));
+  await page.route('**/api/onboarding',route=>route.fulfill({json:plans}));
+  await page.route('**/api/hcm-core/v1/onboarding/**',async route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/templates')){
+      if(route.request().method()==='GET')return route.fulfill({json:{schema_version:'1.0',items:rows,has_more:false}});
+      const body=route.request().postDataJSON();
+      expect(body).toEqual({code:'OPS',expected_previous_revision:0,name:'Operations journey',department:'Operations',job:null,tasks});
+      rows=[{...body,id:3,revision:1,status:'Draft'}];
+      return route.fulfill({status:201,json:rows[0]});
+    }
+    if(path.endsWith('/publish')){
+      rows=[{...rows[0],status:'Published'}];
+      return route.fulfill({json:rows[0]});
+    }
+    if(path.endsWith('/preview')){
+      previews++;
+      expect(route.request().postDataJSON()).toEqual({template_id:3,employee_id:42});
+      return route.fulfill({json:{schema_version:'1.0',template_id:3,employee_id:42,template_name:'Operations journey',template_revision:1,
+        department:'Operations',job:'Analyst',join_date:'2027-01-02',preview_digest:digest,
+        tasks:tasks.map((t,i)=>({...t,due_date:i?'2027-01-07':'2027-01-03'}))}});
+    }
+    if(path.endsWith('/assign')){
+      assignments++;
+      expect(route.request().postDataJSON()).toEqual({template_id:3,employee_id:42,preview_digest:digest,request_key:expect.any(String)});
+      plans=[{...onboardingFixture[0],id:7,employee_id:42,employee_name:employee.full_name,progress:0,
+        tasks:tasks.map((t,i)=>({...t,id:201+i,phase:'day_30',is_completed:false})),
+        journey:{name:'Operations journey',revision:1,tasks:{201:{key:'SETUP',owner_role:'hr',prerequisites:[],can_update:true},
+          202:{key:'LEARN',owner_role:'employee',prerequisites:['SETUP'],can_update:false}}}}];
+      return route.fulfill({status:201,json:{plan_id:7,assignment_id:1,replayed:false}});
+    }
+    return route.fulfill({status:404,json:{detail:'Not found'}});
+  });
+  await page.goto(base+'/app/onboarding');
+  const panel=page.getByRole('region',{name:'Journey templates'});
+  await panel.getByRole('button',{name:'Open journey templates'}).click();
+  await panel.getByLabel('Template code').fill('OPS');
+  await panel.getByLabel('Journey name').fill('Operations journey');
+  await panel.getByLabel('Department match (optional)').fill('Operations');
+  await panel.getByLabel('Task key 1').fill('SETUP');
+  await panel.getByLabel('Task title 1').fill('Set up account');
+  await panel.getByLabel('Owner role 1').selectOption('hr');
+  await panel.getByRole('button',{name:'Add draft task'}).click();
+  await panel.getByLabel('Task key 2').fill('LEARN');
+  await panel.getByLabel('Task title 2').fill('Read handbook');
+  await panel.getByLabel('Category 2').selectOption('Culture');
+  await panel.getByLabel('Due day 2').fill('5');
+  await panel.getByLabel('Prerequisite keys 2 (comma separated)').fill('SETUP');
+  await panel.getByRole('button',{name:'Create draft revision'}).click();
+  await panel.getByRole('button',{name:'Publish OPS r1'}).click();
+  await panel.getByLabel('Published journey').selectOption('3');
+  await panel.getByLabel('Journey employee').selectOption('42');
+  await panel.getByRole('button',{name:'Preview journey'}).click();
+  await expect(panel.getByText('Read handbook — employee, due 2027-01-07 · after SETUP')).toBeVisible();
+  expect(previews).toBe(1);expect(assignments).toBe(0);
+  await panel.getByRole('button',{name:'Confirm journey assignment'}).click();
+  await expect(panel.getByText('Journey assigned. Existing plans were not replaced.')).toBeVisible();
+  await expect(page.getByText('Managed template: Operations journey · revision 1.',{exact:false})).toBeVisible();
+  await expect(page.getByRole('checkbox',{name:/Set up account/})).toBeEnabled();
+  await expect(page.getByRole('checkbox',{name:/Read handbook/})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Remove Set up account'})).toHaveCount(0);
+  expect(assignments).toBe(1);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  await loginFixture(page,'employee');
+  plans[0].journey.tasks[201].can_update=false;
+  plans[0].journey.tasks[202].can_update=true;
+  await page.route('**/api/onboarding',route=>route.fulfill({json:plans}));
+  await page.reload();
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByRole('checkbox',{name:/Set up account/})).toBeDisabled();
+  await expect(page.getByRole('checkbox',{name:/Read handbook/})).toBeDisabled();
+  plans[0].tasks[0].is_completed=true;
+  await page.reload();
+  await expect(page.getByRole('checkbox',{name:/Read handbook/})).toBeEnabled();
+});

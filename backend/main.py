@@ -16,7 +16,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from perf_observability import PerformanceMiddleware, install_sql_monitor, performance_monitor
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, Field
-from sqlalchemy import text
+from sqlalchemy import text, or_
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError, TimeoutError as DatabasePoolTimeout
 from sqlalchemy.pool import QueuePool
@@ -462,6 +462,9 @@ from hcm_core_router import router as hcm_core_router
 app.include_router(hcm_core_router)
 from hcm_org_router import router as hcm_org_router
 app.include_router(hcm_org_router)
+from hcm_onboarding_router import router as hcm_onboarding_router
+from hcm_onboarding_router import managed, managed_scope, visible_managed_filter, managed_metadata, task_guard, explicit_read, account
+app.include_router(hcm_onboarding_router)
 
 
 # ============================================================
@@ -720,6 +723,7 @@ class OnboardingPlanResponse(BaseModel):
     tasks: list[OnboardingTaskResponse] = []
     employee_name: Optional[str] = None
     employee_email: Optional[str] = None
+    journey: Optional[dict] = None
 
 
 class OnboardingGenerateRequest(BaseModel):
@@ -2430,6 +2434,8 @@ def calculate_plan_progress(plan: OnboardingPlan, db: Session) -> int:
 
 def lock_onboarding_task(task_id: int, db: Session):
     """Lock the parent plan before modifying any of its tasks on PostgreSQL."""
+    if db.get_bind().dialect.name == "sqlite" and not db.in_transaction():
+        db.execute(text("BEGIN IMMEDIATE"))
     plan_id = db.query(OnboardingTask.plan_id).filter(OnboardingTask.id == task_id).scalar()
     if plan_id is None:
         raise HTTPException(status_code=404, detail="Task not found")
@@ -2814,6 +2820,7 @@ def get_onboarding_plans(
     role = request.state.user.get("role")
 
     query = db.query(OnboardingPlan).order_by(OnboardingPlan.created_at.desc(), OnboardingPlan.id.desc())
+    journey_scope = managed_scope(db, request)
 
     if role == "employee":
         linked_employee_id = get_linked_employee_id(request, db)
@@ -2823,21 +2830,22 @@ def get_onboarding_plans(
     elif role == "manager":
         scope = get_manager_scope(request, db)
         allowed_ids = scope["allowed_employee_ids"]
+        allowed = OnboardingPlan.employee_id.in_(allowed_ids)
+        if journey_scope is not None:
+            allowed = or_(allowed, OnboardingPlan.id.in_(journey_scope))
+        query = query.filter(allowed)
         if employee_id is not None:
-            if employee_id not in allowed_ids:
+            if employee_id not in allowed_ids and not query.filter(OnboardingPlan.employee_id == employee_id).first():
                 raise HTTPException(status_code=403, detail="Managers can only access onboarding plans for their team")
             query = query.filter(OnboardingPlan.employee_id == employee_id)
-        elif not allowed_ids:
-            return []
-        else:
-            query = query.filter(OnboardingPlan.employee_id.in_(allowed_ids))
     elif employee_id is not None:
         query = query.filter(OnboardingPlan.employee_id == employee_id)
 
     if status and status != "All":
         query = query.filter(OnboardingPlan.status == status)
 
-    plans = _apply_optional_page(query, skip, limit).all()
+    plans = _apply_optional_page(visible_managed_filter(db, query, journey_scope), skip, limit).all()
+    journey_metadata = managed_metadata(db, [plan.id for plan in plans], request)
     tasks_by_plan = {plan.id: [] for plan in plans}
     for ids in _id_batches(plan.id for plan in plans):
         tasks = (
@@ -2876,6 +2884,7 @@ def get_onboarding_plans(
             "tasks": tasks,
             "employee_name": emp.full_name if emp else f"Employee #{plan.employee_id}",
             "employee_email": emp.email if emp else "",
+            "journey": journey_metadata.get(plan.id),
         }
         results.append(plan_dict)
 
@@ -2889,7 +2898,8 @@ def get_onboarding_summary(
 ):
     """Analytics and summary metrics for hyper-personalized onboarding."""
     role = request.state.user.get("role")
-    plan_query = db.query(OnboardingPlan)
+    journey_scope = managed_scope(db, request)
+    plan_query = visible_managed_filter(db, db.query(OnboardingPlan), journey_scope)
     if role == "employee":
         linked_employee_id = get_linked_employee_id(request, db)
         if linked_employee_id is None:
@@ -2899,7 +2909,10 @@ def get_onboarding_summary(
     elif role == "manager":
         scope = get_manager_scope(request, db)
         allowed_ids = scope["allowed_employee_ids"]
-        plans = plan_query.filter(OnboardingPlan.employee_id.in_(allowed_ids)).all() if allowed_ids else []
+        allowed = OnboardingPlan.employee_id.in_(allowed_ids)
+        if journey_scope is not None:
+            allowed = or_(allowed, OnboardingPlan.id.in_(journey_scope))
+        plans = plan_query.filter(allowed).all()
     else:
         plans = plan_query.all()
     total_plans = len(plans)
@@ -2948,17 +2961,19 @@ def get_employee_onboarding_plan(
 ):
     """Get the full onboarding plan and tasks for a specific employee."""
     role = request.state.user.get("role")
-    if role == "employee":
-        linked_employee_id = get_linked_employee_id(request, db)
-        if linked_employee_id != employee_id:
-            raise HTTPException(status_code=403, detail="You can only access your own onboarding roadmap")
-    elif role == "manager":
-        ensure_manager_employee_access(request, employee_id, db, allow_self=True)
-
     plan = db.query(OnboardingPlan).filter(OnboardingPlan.employee_id == employee_id).first()
+    if plan and managed(db, plan.id):
+        if not explicit_read(db, account(db, request), employee_id):
+            raise HTTPException(status_code=403, detail="Journey access required")
+    else:
+        if role == "employee":
+            linked_employee_id = get_linked_employee_id(request, db)
+            if linked_employee_id != employee_id:
+                raise HTTPException(status_code=403, detail="You can only access your own onboarding roadmap")
+        elif role == "manager":
+            ensure_manager_employee_access(request, employee_id, db, allow_self=True)
     if not plan:
         raise HTTPException(status_code=404, detail="No onboarding plan found for this employee")
-    ensure_manager_employee_access(request, plan.employee_id, db, allow_self=True)
 
     tasks = (
         db.query(OnboardingTask)
@@ -2987,6 +3002,7 @@ def get_employee_onboarding_plan(
         "tasks": tasks,
         "employee_name": emp.full_name if emp else f"Employee #{employee_id}",
         "employee_email": emp.email if emp else "",
+        "journey": managed_metadata(db, [plan.id], request).get(plan.id),
     }
 
 
@@ -3125,6 +3141,8 @@ def add_onboarding_task(
     if not plan:
         raise HTTPException(status_code=404, detail="No onboarding plan found for this employee")
     ensure_manager_employee_access(request, plan.employee_id, db, allow_self=True)
+    if managed(db, plan.id):
+        raise HTTPException(409, "Published journey task list is immutable")
 
     task = OnboardingTask(
         plan_id=plan.id,
@@ -3157,12 +3175,13 @@ def update_onboarding_task(
     """Update task completion or details. Employees can check off their own tasks."""
     plan, task = lock_onboarding_task(task_id, db)
     role = request.state.user.get("role")
+    is_managed = task_guard(db, request, plan, task, payload)
 
-    if role == "employee":
+    if not is_managed and role == "employee":
         linked_employee_id = get_linked_employee_id(request, db)
         if not plan or plan.employee_id != linked_employee_id:
             raise HTTPException(status_code=403, detail="You can only update tasks in your own onboarding plan")
-    elif role == "manager":
+    elif not is_managed and role == "manager":
         if not plan:
             raise HTTPException(status_code=404, detail="Onboarding plan not found")
         ensure_manager_employee_access(request, plan.employee_id, db, allow_self=True)
@@ -3203,6 +3222,8 @@ def delete_onboarding_task(
     plan, task = lock_onboarding_task(task_id, db)
     if role == "manager":
         ensure_manager_employee_access(request, plan.employee_id, db, allow_self=True)
+    if managed(db, plan.id):
+        raise HTTPException(409, "Published journey tasks cannot be deleted")
     db.delete(task)
     calculate_plan_progress(plan, db)
     record_onboarding_task_event(db, request, "ONBOARDING_TASK_DELETED", task_id,
@@ -3226,6 +3247,8 @@ def delete_onboarding_plan(
     if not plan:
         raise HTTPException(status_code=404, detail="Onboarding plan not found")
 
+    if managed(db, plan.id):
+        raise HTTPException(409, "Published journey cannot be deleted")
     db.delete(plan)
     db.commit()
 
@@ -3291,7 +3314,8 @@ def get_people_friction(
         employees = {e.id: e for e in all_employees}
 
     # 1. Onboarding delays (incomplete tasks past valid calculated deadline)
-    plans = db.query(OnboardingPlan).all()
+    from models import OnboardingJourneyAssignment
+    plans = db.query(OnboardingPlan).filter(~OnboardingPlan.id.in_(db.query(OnboardingJourneyAssignment.plan_id))).all()
     plans_by_id = {
         p.id: p
         for p in plans
@@ -3597,6 +3621,8 @@ def list_task_dependencies(prerequisite_id: int, request: Request, db: Session =
     task = db.get(OnboardingTask, prerequisite_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
+    if managed(db, task.plan_id):
+        raise HTTPException(409, "Managed journey dependencies are fixed by the published template")
     candidates = db.query(OnboardingTask).filter(OnboardingTask.plan_id == task.plan_id, OnboardingTask.id != task.id).order_by(OnboardingTask.id).all()
     linked = {row.dependent_id for row in db.query(FrictionTaskDependency).filter_by(prerequisite_id=task.id).all()}
     return {"prerequisite_id": task.id, "tasks": [{"id": row.id, "title": row.title, "completed": row.is_completed, "linked": row.id in linked} for row in candidates]}
@@ -3639,6 +3665,8 @@ def confirm_task_dependency(payload: TaskDependencyInput, request: Request, db: 
         raise HTTPException(status_code=404, detail="Task not found")
     if a == b or first.plan_id != second.plan_id:
         raise HTTPException(status_code=422, detail="Dependencies must link distinct tasks in the same plan")
+    if managed(db, first.plan_id):
+        raise HTTPException(409, "Managed journey dependencies are fixed by the published template")
     task_ids = db.query(OnboardingTask.id).filter(OnboardingTask.plan_id == first.plan_id)
     edges = db.query(FrictionTaskDependency).filter(FrictionTaskDependency.prerequisite_id.in_(task_ids)).all()
     graph = {}
@@ -3663,6 +3691,10 @@ def remove_task_dependency(prerequisite_id: int, dependent_id: int, request: Req
     if getattr(request.state, "user", {}).get("role") != "hr":
         raise HTTPException(status_code=403, detail="HR access required")
     begin_dependency_write(db)
+    first = db.get(OnboardingTask, prerequisite_id)
+    second = db.get(OnboardingTask, dependent_id)
+    if (first and managed(db, first.plan_id)) or (second and managed(db, second.plan_id)):
+        raise HTTPException(409, "Managed journey dependencies are fixed by the published template")
     removed = db.query(FrictionTaskDependency).filter_by(prerequisite_id=prerequisite_id, dependent_id=dependent_id).delete()
     if removed:
         commit_dependency_write(db, request, "FRICTION_DEPENDENCY_REMOVED", prerequisite_id, dependent_id)
@@ -3712,7 +3744,7 @@ def _manager_owns_friction_finding(finding_id: str, direct_report_ids: set[int],
         return False
     if kind == "onboarding_task":
         task = db.query(OnboardingTask).filter(OnboardingTask.id == rec_id).first()
-        if not task:
+        if not task or managed(db, task.plan_id):
             return False
         plan = db.query(OnboardingPlan).filter(OnboardingPlan.id == task.plan_id).first()
         return bool(plan and plan.employee_id in direct_report_ids)
@@ -3731,7 +3763,10 @@ def list_people_friction_actions(
     if role not in {"admin", "hr", "manager"}:
         raise HTTPException(status_code=403, detail="Administrator, HR, or Manager access required")
 
+    from models import OnboardingJourneyTask
+    managed_keys = {f"onboarding_task:{x[0]}" for x in db.query(OnboardingJourneyTask.task_id).all()}
     rows = db.query(PeopleFrictionAction).order_by(PeopleFrictionAction.updated_at.desc()).all()
+    rows = [row for row in rows if row.finding_id not in managed_keys]
     if role != "hr":
         rows = [r for r in rows if not r.finding_id.startswith("candidate_stage:")]
     if role == "manager":
@@ -3781,8 +3816,11 @@ def upsert_people_friction_action(
     source_query = db.query(source_model).filter(source_model.id == record_id)
     if hasattr(source_model, "deleted_at"):
         source_query = source_query.filter(source_model.deleted_at.is_(None))
-    if source_query.with_for_update().first() is None:
+    source = source_query.with_for_update().first()
+    if source is None:
         raise HTTPException(status_code=404, detail="Source record not found")
+    if kind == "onboarding_task" and managed(db, source.plan_id):
+        raise HTTPException(409, "Managed journeys use onboarding task ownership and prerequisites")
 
     normalized_status = (payload.status or "open").strip().lower()
     if normalized_status not in VALID_FRICTION_STATUSES:

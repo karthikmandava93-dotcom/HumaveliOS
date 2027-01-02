@@ -4,6 +4,7 @@ import '../../styles/onboarding-v5.css';
 import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { OnboardingCohortPanel } from './OnboardingCohortPanel';
+import { OnboardingJourneyPanel } from './OnboardingJourneyPanel';
 
 const PHASES = [{key:'day_30',title:'Days 1–30',subtitle:'Foundation',target:'target_date_30',due:30},{key:'day_60',title:'Days 31–60',subtitle:'Integration',target:'target_date_60',due:60},{key:'day_90',title:'Days 61–90',subtitle:'Ownership',target:'target_date_90',due:90}];
 const completed = plan => plan.status === 'Completed' || plan.progress === 100;
@@ -158,7 +159,15 @@ export function OnboardingPage() {
     } finally {setMutationBusy(false);}
   };
 
-  const renderTask = task => <div className="ob-task" key={task.id}><label><input type="checkbox" checked={task.is_completed} disabled={mutationBusy} onChange={()=>handleToggleTask(task)}/><span><strong className={task.is_completed?'ob-task-done':''}>{task.title}</strong><small>{task.category} · Due day {task.due_day}</small>{task.description&&<small>{task.description}</small>}</span></label>{canManage&&<button type="button" className="btn btn-ghost btn-sm" aria-label={'Remove '+task.title} disabled={mutationBusy} onClick={()=>handleDeleteTask(task)}><Trash2 size={15} color="var(--status-danger)"/></button>}</div>;
+  const renderTask = task => {
+    const binding=selected?.journey?.tasks?.[String(task.id)];
+    const entries=selected?.journey?.tasks||{};
+    const completedKeys=new Set(selectedTasks.filter(t=>t.is_completed).map(t=>entries[String(t.id)]?.key));
+    const blocked=binding&&(task.is_completed?Object.values(entries).some(b=>completedKeys.has(b.key)&&b.prerequisites.includes(binding.key)):
+      binding.prerequisites.some(k=>!completedKeys.has(k)));
+    const roleMatch=!binding||binding.can_update===true;
+    return <div className="ob-task" key={task.id}><label><input type="checkbox" checked={task.is_completed} disabled={mutationBusy||!roleMatch||!!blocked} onChange={()=>handleToggleTask(task)}/><span><strong className={task.is_completed?'ob-task-done':''}>{task.title}</strong><small>{task.category} · Due day {task.due_day}</small>{task.description&&<small>{task.description}</small>}{binding&&<small>Owner: {binding.owner_role}{binding.prerequisites.length?' · After: '+binding.prerequisites.join(', '):''}{blocked?' · Blocked by dependency':''}</small>}</span></label>{canManage&&!selected?.journey&&<button type="button" className="btn btn-ghost btn-sm" aria-label={'Remove '+task.title} disabled={mutationBusy} onClick={()=>handleDeleteTask(task)}><Trash2 size={15} color="var(--status-danger)"/></button>}</div>;
+  };
 
   return (
     <div className="onboarding-v5">
@@ -166,6 +175,7 @@ export function OnboardingPage() {
         <div><div className="module-header-kicker">Employee experience</div><h1 className="app-page-title">30-60-90 Day Onboarding</h1><p>Personalized milestones, ownership and task completion.</p></div>
         {canManage && <button type="button" className="btn btn-primary" onClick={showGenerate} disabled={loading||!eligible.length}><Plus size={16}/> Create onboarding plan</button>}
       </div>
+      {user?.role==='hr'&&<OnboardingJourneyPanel key={user?.email} eligible={eligible} onAssigned={async id=>{setSelectedId(id);setSearch('');setStatusFilter('');await loadData();}}/>}
       {error&&<div className="app-alert app-alert--error" role="alert"><AlertCircle size={16}/>{error}</div>}
       {notice&&<div className="app-alert app-alert--success" role="status"><CheckCircle2 size={16}/>{notice}</div>}
       {!loading&&!error&&<div className="app-kpi-grid ob-kpis" aria-label="Onboarding metrics">{[[ 'Total plans',plans.length,Users],['Active plans',plans.length-doneCount,Clock],['Completed plans',doneCount,CheckCircle2],['Tasks completed',taskCount+' / '+allTasks.length,ClipboardList]].map(([name,value,Icon])=><div key={name} className="app-kpi-card"><div className="ob-kpi-head"><span className="kpi-tile-label">{name}</span><Icon size={18} aria-hidden="true"/></div><div className="kpi-tile-value">{value}</div></div>)}</div>}
@@ -183,13 +193,14 @@ export function OnboardingPage() {
         {selected&&<section className="surface-card ob-detail">
           <header className="ob-panel-head"><div><div className="module-header-kicker">Onboarding journey</div><h2>{selected.employee_name}</h2><p>{selected.role_title} · {selected.department}</p></div><span className={'status-pill '+(completed(selected)?'status-pill--resolved':'status-pill--in-progress')}>{selected.status}</span></header>
           <div className="ob-overview"><div><small>Overall progress</small><strong>{progress(selected)}%</strong><progress value={progress(selected)} max="100" aria-label="Overall plan progress"/></div><div><small>Mentor</small><strong>{selected.mentor_name||'Unassigned'}</strong></div><div><small>Experience level</small><strong>{selected.experience_level||'Not recorded'}</strong></div></div>
+          {selected.journey&&<p className="ob-note">Managed template: {selected.journey.name} · revision {selected.journey.revision}. Task ownership and prerequisites are enforced by the server.</p>}
           {selected.ai_summary&&<div className="ob-summary"><strong>Personalized plan summary</strong><p>{selected.ai_summary}</p></div>}
           <div className="ob-task-heading"><div><h3>Milestones & tasks</h3><p role="status">{visibleTaskCount} of {selectedTasks.length} tasks shown</p></div><button type="button" className="btn btn-secondary btn-sm" disabled={taskFilter==='all'&&taskPhase==='all'&&!taskSearch} onClick={clearTaskFilters}>Clear task filters</button></div>
           <div className="ob-task-filters" role="group" aria-label="Onboarding task filters"><label className="ob-search"><Search size={16}/><input className="form-input" type="search" maxLength={200} aria-label="Search onboarding tasks" placeholder="Search tasks..." value={taskSearch} onChange={e=>setTaskSearch(e.target.value)}/></label>
             <select className="form-select" aria-label="Filter onboarding tasks" value={taskFilter} onChange={e=>setTaskFilter(e.target.value)}><option value="all">All tasks</option><option value="pending">Pending tasks</option><option value="completed">Completed tasks</option></select>
             <select className="form-select" aria-label="Filter onboarding milestone" value={taskPhase} onChange={e=>setTaskPhase(e.target.value)}><option value="all">All milestones</option>{PHASES.map(phase=><option key={phase.key} value={phase.key}>{phase.title}</option>)}{selectedTasks.some(task=>!hasStandardPhase(task))&&<option value="other">Other tasks</option>}</select>
           </div>
-          {PHASES.filter(phase=>taskPhase==='all'||taskPhase===phase.key).map(phase=>{const tasks=selectedTasks.filter(task=>task.phase===phase.key);const count=tasks.filter(task=>task.is_completed).length;const key=selected.employee_id+':'+phase.key;return <section className="ob-phase" key={phase.key}><div className="ob-phase-heading"><div><h3>{phase.title} · {phase.subtitle}</h3><p>Target: {dateLabel(selected[phase.target])}</p></div><span>{count}/{tasks.length} complete</span></div><progress value={tasks.length?count:0} max={tasks.length||1} aria-label={phase.title+' completion'}/><div className="ob-tasks">{tasks.filter(visibleTask).map(renderTask)}{!tasks.filter(visibleTask).length&&<p className="ob-note">No matching tasks in this milestone.</p>}</div>{canManage&&<form className="ob-add-task" onSubmit={e=>handleAddTask(e,selected.employee_id,phase)}><input className="form-input" maxLength={255} aria-label={'New task for '+phase.title} placeholder="Add task..." value={taskDrafts[key]||''} onChange={e=>setTaskDrafts(prev=>({...prev,[key]:e.target.value}))}/><button type="submit" className="btn btn-secondary btn-sm" disabled={mutationBusy||!(taskDrafts[key]||'').trim()}><Plus size={14}/> Add</button></form>}</section>;})}
+          {PHASES.filter(phase=>taskPhase==='all'||taskPhase===phase.key).map(phase=>{const tasks=selectedTasks.filter(task=>task.phase===phase.key);const count=tasks.filter(task=>task.is_completed).length;const key=selected.employee_id+':'+phase.key;return <section className="ob-phase" key={phase.key}><div className="ob-phase-heading"><div><h3>{phase.title} · {phase.subtitle}</h3><p>Target: {dateLabel(selected[phase.target])}</p></div><span>{count}/{tasks.length} complete</span></div><progress value={tasks.length?count:0} max={tasks.length||1} aria-label={phase.title+' completion'}/><div className="ob-tasks">{tasks.filter(visibleTask).map(renderTask)}{!tasks.filter(visibleTask).length&&<p className="ob-note">No matching tasks in this milestone.</p>}</div>{canManage&&!selected.journey&&<form className="ob-add-task" onSubmit={e=>handleAddTask(e,selected.employee_id,phase)}><input className="form-input" maxLength={255} aria-label={'New task for '+phase.title} placeholder="Add task..." value={taskDrafts[key]||''} onChange={e=>setTaskDrafts(prev=>({...prev,[key]:e.target.value}))}/><button type="submit" className="btn btn-secondary btn-sm" disabled={mutationBusy||!(taskDrafts[key]||'').trim()}><Plus size={14}/> Add</button></form>}</section>;})}
           {(taskPhase==='all'||taskPhase==='other')&&selectedTasks.some(task=>!hasStandardPhase(task))&&<section className="ob-phase"><h3>Other tasks</h3>{selectedTasks.filter(task=>!hasStandardPhase(task)&&visibleTask(task)).map(renderTask)}{!selectedTasks.some(task=>!hasStandardPhase(task)&&visibleTask(task))&&<p className="ob-note">No matching tasks in this milestone.</p>}</section>}
         </section>}
       </div>}
